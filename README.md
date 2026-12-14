@@ -11,7 +11,7 @@
 ```text
 ├─ frontend/        # 前端应用
 ├─ backend/         # 后端 API 与服务
-├─ docs/            # 项目文档与长期记忆
+├─ docs/            # 项目文档
 ├─ AGENTS.md        # Codex 项目级指引
 └─ README.md
 ```
