@@ -1,0 +1,9 @@
+{
+  "id": "plan",
+  "name": "工作规划",
+  "description": "拆解目标，安排每天的待办事项。",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "main.js",
+  "permissions": ["storage.read", "storage.write"]
+}

@@ -1,0 +1,9 @@
+{
+  "id": "note",
+  "name": "智能笔记",
+  "description": "随手记录想法，整理笔记和文档。",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "main.js",
+  "permissions": ["storage.read", "storage.write"]
+}

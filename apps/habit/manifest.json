@@ -1,0 +1,9 @@
+{
+  "id": "habit",
+  "name": "习惯打卡",
+  "description": "为每天的习惯打卡，记录完成情况。",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "main.js",
+  "permissions": ["storage.read", "storage.write"]
+}

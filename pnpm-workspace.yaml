@@ -1,0 +1,11 @@
+packages:
+  - frontend
+  - backend
+  - apps/*
+  - packages/*
+allowBuilds:
+  electron: true
+  esbuild: true
+  electron-winstaller: false
+  '@parcel/watcher': false
+  node-pty: false

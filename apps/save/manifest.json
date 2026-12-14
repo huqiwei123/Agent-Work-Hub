@@ -1,0 +1,9 @@
+{
+  "id": "save",
+  "name": "灵感收藏",
+  "description": "整理灵感、链接与摘录。",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "main.js",
+  "permissions": ["storage.read", "storage.write"]
+}

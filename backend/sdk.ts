@@ -1,0 +1,14 @@
+import { contextBridge, ipcRenderer } from 'electron'
+import type { SDK } from '../packages/sdk'
+const bridge: SDK = {
+  read: () => ipcRenderer.invoke('storage', 'read'),
+  save: (data) => ipcRenderer.invoke('storage', 'write', data),
+  ready: () => ipcRenderer.send('app-action', 'ready'),
+  request: (action, data) => ipcRenderer.send('app-action', action, data),
+  listen: (callback) => {
+    const handle = (_: unknown, message: any) => callback(message)
+    ipcRenderer.on('app-message', handle)
+    return () => ipcRenderer.removeListener('app-message', handle)
+  },
+}
+contextBridge.exposeInMainWorld('awh', bridge)

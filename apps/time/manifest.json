@@ -1,0 +1,9 @@
+{
+  "id": "time",
+  "name": "专注时钟",
+  "description": "用专注计时器安排工作与休息。",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "main.js",
+  "permissions": ["storage.read", "storage.write"]
+}

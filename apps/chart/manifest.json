@@ -1,0 +1,9 @@
+{
+  "id": "chart",
+  "name": "数据看板",
+  "description": "输入各项数值，生成对比条形图。",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "main.js",
+  "permissions": ["storage.read", "storage.write"]
+}

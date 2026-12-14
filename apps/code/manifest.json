@@ -1,0 +1,9 @@
+{
+  "id": "code",
+  "name": "代码片段",
+  "description": "保存常用代码，按关键词搜索。",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "main.js",
+  "permissions": ["storage.read", "storage.write"]
+}

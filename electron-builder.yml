@@ -1,0 +1,17 @@
+appId: com.awh.desktop
+productName: Agent Work Hub
+directories:
+  output: release
+files:
+  - out/**/*
+  - package.json
+extraResources:
+  - from: build/builtin-apps
+    to: builtin-apps
+win:
+  icon: resources/icon.png
+  signExecutable: false
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  deleteAppDataOnUninstall: false

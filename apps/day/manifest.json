@@ -1,0 +1,9 @@
+{
+  "id": "day",
+  "name": "日历",
+  "description": "集中查看日程和会议安排。",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "main.js",
+  "permissions": ["storage.read", "storage.write"]
+}

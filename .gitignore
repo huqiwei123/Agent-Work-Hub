@@ -3,6 +3,10 @@
 .env.*
 !.env.example
 node_modules/
+out/
+release/
+.awh/
+test-results/
 dist/
 build/
 coverage/

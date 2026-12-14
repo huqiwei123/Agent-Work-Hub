@@ -1,0 +1,117 @@
+<script setup lang="ts">
+import I from '../../packages/ui/Icon.vue'
+import TaskRow from '../../packages/ui/TaskRow.vue'
+import { dayKey, offset, week, weekdays, tags, type Item } from '../../packages/shared/model'
+import { ref, computed } from 'vue'
+const p = defineProps<{ items: Item[]; save: (items: Item[]) => Promise<boolean> }>()
+const date = ref(dayKey()),
+  tab = ref(0),
+  layout = ref('list'),
+  sort = ref(false),
+  collapsed = ref(false)
+const rows = computed(() =>
+  p.items
+    .filter((t) => tab.value !== 0 || t.date === date.value)
+    .sort((a, b) =>
+      sort.value ? (a.tag || 0) - (b.tag || 0) : (a.date + a.time).localeCompare(b.date + b.time)
+    )
+)
+const groups = computed(() =>
+  tab.value === 2
+    ? tags.map((t, i) => ({ label: t[0], items: rows.value.filter((x) => x.tag === i) }))
+    : ['待完成', '已完成'].map((label, i) => ({
+        label,
+        items: rows.value.filter((t) => !!t.done === !!i),
+      }))
+)
+function windowAction() {
+  window.awh.request('assistant')
+}
+function edit(task?: Item) {
+  window.awh.request('edit', task || { date: date.value })
+}
+function toggle(t: Item) {
+  p.save(p.items.map((x) => (x.id === t.id ? { ...x, done: !x.done } : x)))
+}
+function setLayout(value: string) {
+  if (value === 'calendar') window.awh.request('calendar', date.value)
+  else layout.value = value
+}
+</script>
+<template>
+  <section class="planner">
+    <div class="r titlebar">
+      <h1>工作规划</h1>
+      <div class="sp"></div>
+      <button class="btn primary" @click="edit()"><I name="plus" :size="17" />新建任务</button>
+    </div>
+    <div class="switch">
+      <button
+        v-for="(text, i) in ['我的一天', '全部任务', '项目']"
+        :key="text"
+        :class="{ chosen: tab === i }"
+        @click="tab = i"
+      >
+        {{ text }}
+      </button>
+      <div class="sp"></div>
+      <div class="r viewtoggle">
+        <button
+          v-for="(mode, i) in ['list', 'columns', 'calendar']"
+          :key="mode"
+          :title="['列表', '分栏', '打开日历'][i]"
+          :class="{ mode: layout === mode }"
+          @click="setLayout(mode)"
+        >
+          <I :name="mode" :size="17" />
+        </button>
+      </div>
+    </div>
+    <template v-if="tab === 0">
+      <div class="r month">
+        {{ date.slice(0, 4) }} 年 {{ +date.slice(5, 7) }} 月
+        <label class="datepick"
+          ><I name="down" :size="15" /><input v-model="date" type="date" aria-label="选择日期"
+        /></label>
+        <div class="sp"></div>
+        <div class="r chevs">
+          <button title="上周" @click="date = offset(date, -7)"><I name="left" :size="16" /></button
+          ><button @click="date = dayKey()">今天</button
+          ><button title="下周" @click="date = offset(date, 7)"><I name="right" :size="16" /></button>
+        </div>
+      </div>
+      <div class="week r">
+        <div v-for="(d, i) in week(date)" :key="d" class="datecell" :class="{ today: date === d }">
+          <button @click="date = d">
+            周{{ weekdays[i] }}<b>{{ +d.slice(8) }}</b>
+          </button>
+        </div>
+      </div></template
+    >
+    <div :class="{ split: layout === 'columns', gapTop: tab !== 0 }">
+      <div v-for="(g, i) in groups" :key="g.label">
+        <div class="section" :class="{ sec2: i > 0 }">
+          <button v-if="i === 1 && tab !== 2" @click="collapsed = !collapsed" aria-label="展开或折叠">
+            <I :name="collapsed ? 'right' : 'down'" :size="16" />
+          </button>
+          <h2>{{ g.label }}</h2>
+          <span class="count">{{ g.items.length }}</span>
+          <div class="sp"></div>
+          <div v-if="!i" class="tool">
+            <button :class="{ blue: sort }" @click="sort = !sort" title="按分类排序">
+              <I name="filter" /></button
+            ><button @click="windowAction()" title="使用助手规划"><I name="spark" /></button>
+          </div>
+        </div>
+        <template v-if="!(i === 1 && collapsed && tab !== 2)"
+          ><div v-for="t in g.items" :key="t.id">
+            <small v-if="tab">{{ t.date }}</small
+            ><TaskRow :item="t" detail @toggle="toggle(t)" @edit="edit(t)" />
+          </div>
+          <div v-if="!g.items.length" class="muted empty">暂无任务</div></template
+        >
+        <button v-if="i === 0" class="r add" @click="edit()"><I name="plus" />添加待办</button>
+      </div>
+    </div>
+  </section>
+</template>

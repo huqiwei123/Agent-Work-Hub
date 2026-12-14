@@ -1,0 +1,36 @@
+{
+  "name": "agent-work-hub",
+  "version": "0.1.0",
+  "description": "AWH 本地智能体工作台",
+  "author": "Agent Work Hub",
+  "private": true,
+  "type": "module",
+  "main": "out/main/index.js",
+  "packageManager": "pnpm@11.25.0",
+  "scripts": {
+    "dev": "pnpm apps && electron-vite dev",
+    "apps": "node scripts/apps.mjs",
+    "check": "vue-tsc --noEmit",
+    "build": "pnpm apps && electron-vite build",
+    "start": "electron .",
+    "test": "node --test tests/*.test.mjs",
+    "e2e": "node tests/desktop.mjs",
+    "pack:win": "pnpm build && electron-builder --win --x64 --dir",
+    "release:win": "pnpm build && electron-builder --win nsis --x64 --publish never"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.0",
+    "@vitejs/plugin-vue": "6.1.1",
+    "ajv": "^8.17.1",
+    "chokidar": "^5.0.0",
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0",
+    "electron-vite": "6.0.0",
+    "pinia": "^3.0.3",
+    "playwright-core": "1.66.0",
+    "typescript": "~5.9.3",
+    "vite": "^7.3.0",
+    "vue": "^3.5.24",
+    "vue-tsc": "^3.4.1"
+  }
+}
