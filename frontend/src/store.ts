@@ -1,25 +1,132 @@
 import { defineStore } from 'pinia'
-import { ref, computed } from 'vue'
-import { dayKey, type AppInfo, type Catalog, type Item } from '../../packages/shared/model'
+import { validAvatar } from './avatars'
+import { ref, computed, shallowRef, watch } from 'vue'
+import { recordActivity, type Activity } from '../../packages/shared/activity'
+import {
+  addWidget,
+  type Placement,
+  type WidgetBackgrounds,
+  type WidgetId,
+} from '../../packages/shared/widgets'
+import {
+  profileDefaults,
+  agentDefaults,
+  habitsDefaults,
+  alertDefaults,
+  shareDefaults,
+  devicePreferences,
+  values,
+  loadUsage,
+  type Page,
+} from './preferences'
+import { dayKey, type AppInfo, type Catalog, type Item, type UninstallOptions } from '../../packages/shared/model'
 export const call = window.desktop.call
-export const order = ['plan', 'note', 'day', 'time', 'wallet', 'save', 'chart', 'code', 'habit']
-export const icon = (id: string) => './' + (order.includes(id) ? id : 'code') + '.svg'
+export const signedOut = localStorage.getItem('awh:signedOut') === '1'
+export function setSignedOut(value: boolean) {
+  if (value) localStorage.setItem('awh:signedOut', '1')
+  else localStorage.removeItem('awh:signedOut')
+  return call('reload')
+}
+export function icon(id: string): string {
+  return useHub().find(id)?.iconImage ?? (id === 'plan' ? './plan.png' : './code.svg')
+}
 export const useHub = defineStore('hub', () => {
   const apps = ref<AppInfo[]>([]),
     issues = ref<string[]>([]),
     root = ref('')
   const active = ref('home'),
-    tabs = ref(['home', 'plan', 'note']),
+    tabs = ref(['home', 'plan']),
     modal = ref(''),
-    assistant = ref(false),
+    rightOpen = ref(false),
     mini = ref(false)
   const history = ref(['home']),
     pos = ref(0),
-    user = ref('Hu'),
     status = ref(''),
     ready = ref(false)
+  const page = ref<Page>(),
+    configAppId = ref(''),
+    profile = ref({ ...profileDefaults }),
+    agent = ref({ ...agentDefaults }),
+    share = ref({ ...shareDefaults }),
+    habits = ref({ ...habitsDefaults }),
+    alerts = ref({ ...alertDefaults })
+  const user = computed(() => profile.value.name)
+  const device = devicePreferences()
+  const usage = ref<Activity>({ since: dayKey(), paused: false, apps: [] })
+  const usageError = ref('')
+  function saveUsage(data: Activity) {
+    localStorage.setItem('awh:usage:' + root.value, JSON.stringify(data))
+    usage.value = data
+    usageError.value = ''
+  }
+  function countVisit(id: string) {
+    const app = find(id)
+    if (!app || usage.value.paused || usageError.value) return
+    try {
+      const data: Activity = JSON.parse(JSON.stringify(usage.value))
+      recordActivity(data, app, dayKey())
+      saveUsage(data)
+    } catch {
+      usageError.value = '使用记录保存失败，已暂停计数。'
+    }
+  }
+  async function saveSettings(patch: Record<string, unknown>) {
+    await call('settings', JSON.parse(JSON.stringify(patch)))
+  }
+  const widgets = ref<Placement[]>([])
+  const widgetBackgrounds = ref<WidgetBackgrounds>({})
+  const widgetError = ref('')
+  // Both settings pages share the latest selection while a workspace write is in flight.
+  type WidgetUpdate = { layout: Placement[]; images?: WidgetBackgrounds }
+  const pendingWidgets = shallowRef<WidgetUpdate>()
+  const selectionLayout = computed(() => pendingWidgets.value?.layout ?? widgets.value)
+  const selectionImages = computed(() => pendingWidgets.value?.images ?? widgetBackgrounds.value)
+  function toggleWidget(id: WidgetId) {
+    const current = selectionLayout.value
+    const next = current.some((item) => item.id === id)
+      ? current.filter((item) => item.id !== id)
+      : addWidget(current, id)
+    return applyWidgets(next, pendingWidgets.value?.images)
+  }
+  function setWidgetImage(id: WidgetId, image?: string) {
+    const images = { ...selectionImages.value }
+    if (image) images[id] = image
+    else delete images[id]
+    return applyWidgets(selectionLayout.value, images)
+  }
+  async function applyWidgets(layout: Placement[], images?: WidgetBackgrounds) {
+    const writing = !!pendingWidgets.value
+    pendingWidgets.value = { layout, images }
+    if (writing) return
+    while (pendingWidgets.value) {
+      const next: WidgetUpdate = pendingWidgets.value
+      try {
+        await saveWidgets(next.layout, next.images)
+      } catch (e) {
+        if (next === pendingWidgets.value) fail(e)
+      }
+      // A newer selection includes all preceding changes. Only the last write clears it.
+      if (next === pendingWidgets.value) pendingWidgets.value = undefined
+    }
+  }
+  async function saveWidgets(layout: Placement[], backgrounds?: WidgetBackgrounds) {
+    const images = backgrounds && { ...backgrounds }
+    widgets.value = await call('widgets', layout.map(({ id, slot }) => ({ id, slot })), images)
+    if (images) widgetBackgrounds.value = images
+    widgetError.value = ''
+  }
+  async function loadWidgets() {
+    try {
+      const layout = await call('widgets')
+      widgets.value = layout.widgets
+      widgetBackgrounds.value = layout.backgrounds
+      widgetError.value = ''
+    } catch (error) {
+      widgetError.value = '无法读取工作台布局。' + String(error)
+    }
+  }
   const today = ref(dayKey()),
-    items = ref<Record<string, Item[]>>({ plan: [], note: [], day: [], wallet: [] })
+    items = ref<Record<string, Item[]>>({ plan: [] })
   const date = ref(today.value),
     selection = ref<AppInfo>(),
     draft = ref<Item>(),
@@ -29,20 +136,39 @@ export const useHub = defineStore('hub', () => {
     token = ref(0),
     model = ref({ url: '', model: '', key: '' })
   const loaded = computed(() => apps.value.filter((a) => a.enabled))
+  const activeApp = computed(() => loaded.value.find((app) => app.id === active.value))
+  const instructions = computed(() => {
+    const a = agent.value,
+      p = profile.value
+    return [
+      a.language !== agentDefaults.language && '回复语言：' + a.language,
+      a.style !== agentDefaults.style && '回复风格：' + a.style,
+      a.instructions.trim(),
+      share.value.name && '称呼：' + p.name,
+      share.value.occupation && p.occupation && '职业：' + p.occupation,
+      share.value.bio && p.bio && '个人简介：' + p.bio,
+    ]
+      .filter(Boolean)
+      .join('\n')
+  })
   const tasks = computed(() =>
     items.value.plan
       .filter((t) => t.date === today.value)
       .sort(
-        (a, b) => Number(!!a.done) - Number(!!b.done) || String(a.time).localeCompare(String(b.time))
+        (a, b) =>
+          Number(!!a.done) - Number(!!b.done) || String(a.time).localeCompare(String(b.time))
       )
-  )
-  const events = computed(() =>
-    items.value.day
-      .filter((t) => t.date === date.value)
-      .sort((a, b) => String(a.time).localeCompare(String(b.time)))
   )
   const find = (id: string) => apps.value.find((a) => a.id === id)
   const enabled = (id: string) => !!find(id)?.enabled
+  // A pinned timer and its tab share one isolated app and one writer.
+  const pinnedTimers = computed(() => new Set(
+    loaded.value.filter(a => a.widget && widgets.value.some(w => w.id === 'app:' + a.id)).map(a => a.id)
+  ))
+  watch(pinnedTimers, (current, previous) => {
+    for (const id of previous)
+      if (!current.has(id) && !tabs.value.includes(id)) void call('close', id)
+  })
   let timer = 0
   function toast(msg: string) {
     status.value = msg
@@ -54,6 +180,10 @@ export const useHub = defineStore('hub', () => {
   }
   function show(name: string) {
     status.value = ''
+    if (name === 'profile' || name === 'settings' || name === 'model') {
+      page.value = name === 'settings' ? 'general' : name
+      return
+    }
     query.value = ''
     modal.value = name
   }
@@ -62,11 +192,7 @@ export const useHub = defineStore('hub', () => {
     items.value[id] = enabled(id) && find(id)?.builtin ? await call('get', id) : []
   }
   async function applyCatalog(c: Catalog) {
-    apps.value = c.apps.sort(
-      (a, b) =>
-        (order.indexOf(a.id) < 0 ? 99 : order.indexOf(a.id)) -
-        (order.indexOf(b.id) < 0 ? 99 : order.indexOf(b.id))
-    )
+    apps.value = c.apps
     issues.value = c.issues
     root.value = c.root
     const ok = (id: string) => ['home', 'market'].includes(id) || enabled(id)
@@ -77,8 +203,32 @@ export const useHub = defineStore('hub', () => {
   async function init() {
     const settings = await call('settings')
     const name = await call('name')
-    user.value = settings.name || name.charAt(0).toUpperCase() + name.slice(1)
+    profile.value = values(profileDefaults, settings)
+    if (!profile.value.name.trim())
+      profile.value.name = name.charAt(0).toUpperCase() + name.slice(1)
+    if (!validAvatar(profile.value.avatar)) profile.value.avatar = ''
+    agent.value = values(agentDefaults, settings.agent)
+    habits.value = values(habitsDefaults, settings.habits)
+    alerts.value = values(alertDefaults, settings.alerts)
     await applyCatalog(await call('scan'))
+    await loadWidgets()
+    try {
+      usage.value = loadUsage(root.value)
+      if (!localStorage.getItem('awh:usage:' + root.value)) saveUsage(usage.value)
+    } catch {
+      usageError.value = '使用记录读取失败，请在数据管理中重置。'
+    }
+    const prefs = device.general.value
+    mini.value = prefs.collapsed
+    if (prefs.startup === '应用市场') navigate('market')
+    if (
+      prefs.startup === '上次打开的标签页' ||
+      (import.meta.env.DEV && !localStorage.getItem('awh:general'))
+    ) {
+      const previous = localStorage.getItem('awh:last:' + root.value)
+      if (previous && (previous === 'market' || enabled(previous))) navigate(previous)
+    }
+    rightOpen.value = prefs.assistant
     ready.value = true
   }
   function navigate(id: string, remember = true) {
@@ -86,14 +236,21 @@ export const useHub = defineStore('hub', () => {
       navigate('market')
       return
     }
-    if (!tabs.value.includes(id)) id === 'market' ? tabs.value.splice(1, 0, id) : tabs.value.push(id)
+    if (!tabs.value.includes(id))
+      id === 'market' ? tabs.value.splice(1, 0, id) : tabs.value.push(id)
     modal.value = ''
     active.value = id
+    if (root.value) {
+      try {
+        localStorage.setItem('awh:last:' + root.value, id)
+      } catch {
+        toast('本机存储空间不足，无法记住上次打开的页面')
+      }
+    }
     if (remember && id !== history.value[pos.value]) {
       history.value.splice(pos.value + 1, Infinity, id)
       pos.value++
     }
-    if (id === 'market') assistant.value = false
   }
   function jump(n: number) {
     const next = pos.value + n
@@ -107,27 +264,31 @@ export const useHub = defineStore('hub', () => {
     const index = tabs.value.indexOf(id)
     if (index >= 0) tabs.value.splice(index, 1)
     if (active.value === id) navigate(tabs.value[Math.max(index - 1, 0)])
-    if (id !== 'market') void call('close', id)
+    if (id !== 'market' && !pinnedTimers.value.has(id)) void call('close', id)
   }
-  async function launch(id: string, key?: string, type = 'open') {
-    if (!enabled(id)) {
-      navigate('market')
-      return
-    }
-    navigate(id)
-    await call('open', id)
-    if (key) await call('tell', id, type, key)
-  }
-  function manage(app: AppInfo) {
+  function manage(app: AppInfo, action: 'app' | 'removeApp' = 'app') {
     selection.value = app
-    show('app')
+    show(action)
   }
-  async function toggleApp() {
-    const a = selection.value!
-    const catalog = await call('toggle', a.id, a.hash, !a.enabled)
+  async function removeApp(app: AppInfo, removeData: boolean) {
+    const catalog = await call('removeApp', app.id, app.hash, app.enabled, removeData)
     await applyCatalog(catalog)
-    modal.value = ''
-    toast(a.enabled ? '已卸载，应用数据已保留' : '已加载到我的应用')
+    if (catalog.failed.length) toast('未能完整删除' + catalog.failed.join('和') + '，请检查应用目录')
+    else toast(removeData ? '已从市场移除并删除应用数据' : '已从市场移除，应用数据已保留')
+  }
+  function configureApp(id: string) {
+    if (!enabled(id)) return
+    status.value = ''
+    configAppId.value = id
+    page.value = 'appConfig'
+  }
+  async function toggleApp(a: AppInfo, options: UninstallOptions) {
+    const catalog = await call('toggle', a.id, a.hash, !a.enabled, { ...options })
+    await applyCatalog(catalog)
+    if (!a.enabled) toast('已安装到我的应用')
+    else if (catalog.failed.length) toast('已卸载，未能完整删除' + catalog.failed.join('和'))
+    else if (options.removeFiles) toast(options.removeData ? '已卸载并删除应用文件和数据' : '已删除应用文件，数据已保留')
+    else toast(options.removeData ? '已卸载并删除应用数据' : '已卸载，应用文件和数据已保留')
   }
   function edit(id: string, row?: Partial<Item>) {
     if (!enabled(id)) {
@@ -136,9 +297,8 @@ export const useHub = defineStore('hub', () => {
     }
     draft.value = {
       title: '',
-      date: id === 'day' ? date.value : today.value,
+      date: today.value,
       time: '10:00',
-      end: '10:30',
       id: crypto.randomUUID(),
       tag: 0,
       ...row,
@@ -152,19 +312,22 @@ export const useHub = defineStore('hub', () => {
   }
   async function update(id: string, t: Item, remove = false) {
     const list = items.value[id].filter((x) => x.id !== t.id)
-    if (!remove) list.push({ ...t, title: t.title.trim() })
+    if (!remove) list.push({ ...t, title: t.title.trim(), changed: Date.now() })
     await put(id, list)
   }
   function ask(text = '') {
     request.value = text.trim()
     token.value++
-    assistant.value = true
-    modal.value = ''
+    if (activeApp.value) {
+      rightOpen.value = true
+      modal.value = ''
+    } else show('assistant')
   }
   function keyboard(key: string) {
+    if (page.value) return
     if (key === 'Escape') {
       if (modal.value) modal.value = ''
-      else assistant.value = false
+      else if (activeApp.value) rightOpen.value = false
     } else if (key.toLowerCase() === 'k') show('search')
   }
   window.desktop.listen(async ({ type, payload }) => {
@@ -181,20 +344,34 @@ export const useHub = defineStore('hub', () => {
         const { id, type: action, data } = payload
         if (action === 'edit') edit(id, data)
         if (action === 'assistant') ask('帮我安排今天的工作')
-        if (action === 'calendar') await launch('day', data, 'date')
       }
     } catch (e) {
       fail(e)
     }
   })
   return {
+    page,
+    configAppId,
+    configureApp,
+    profile,
+    agent,
+    share,
+    habits,
+    alerts,
+    instructions,
+    ...device,
+    usage,
+    usageError,
+    saveUsage,
+    countVisit,
+    saveSettings,
     apps,
     issues,
     root,
     active,
     tabs,
     modal,
-    assistant,
+    rightOpen,
     mini,
     history,
     pos,
@@ -212,8 +389,17 @@ export const useHub = defineStore('hub', () => {
     request,
     token,
     loaded,
+    activeApp,
     tasks,
-    events,
+    widgets,
+    selectionLayout,
+    selectionImages,
+    toggleWidget,
+    setWidgetImage,
+    widgetBackgrounds,
+    widgetError,
+    saveWidgets,
+    loadWidgets,
     find,
     enabled,
     show,
@@ -224,8 +410,8 @@ export const useHub = defineStore('hub', () => {
     navigate,
     jump,
     close,
-    launch,
     manage,
+    removeApp,
     toggleApp,
     edit,
     put,

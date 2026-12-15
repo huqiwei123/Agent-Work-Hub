@@ -1,12 +1,15 @@
 <script setup lang="ts">
-import { computed, ref, onMounted } from 'vue'
-import { useHub, call, icon } from './store'
+import { computed, ref, onMounted, watch } from 'vue'
+import { useHub, call, icon, setSignedOut } from './store'
 import I from '../../packages/ui/Icon.vue'
+import UninstallOptions from './UninstallOptions.vue'
+import Help from './Help.vue'
 import { tags } from '../../packages/shared/model'
 const s = useHub(),
   title: Record<string, string> = {
-    settings: '设置',
-    app: '应用管理',
+    logout: '退出登录',
+    app: s.selection?.enabled ? '卸载应用' : '安装应用',
+    removeApp: '从应用市场移除',
     create: '创建本地应用',
     search: '搜索工作空间',
     bot: '智能体',
@@ -16,31 +19,14 @@ const s = useHub(),
 const edit = s.draft,
   selected = s.selection
 const starters = ref('')
-const name = ref(s.user),
-  config = ref({ ...s.model }),
-  localName = ref(''),
+const removing = s.modal === 'removeApp'
+const removal = ref({ removeFiles: removing, removeData: false })
+const localName = ref(''),
   text = ref(''),
   confirm = ref(false),
   busy = ref(false)
-const clear = ref(false)
-async function clearSamples() {
-  if (!clear.value) {
-    clear.value = true
-    return
-  }
-  for (const id of ['plan', 'note', 'day']) {
-    if (s.enabled(id))
-      await s.put(
-        id,
-        s.items[id].filter((t) => !t.id.startsWith('sample-'))
-      )
-  }
-  s.modal = ''
-  s.toast('已清除已加载应用的示例记录')
-}
 const dialog = ref<HTMLDialogElement>()
 const matches = (v: string) => v.toLowerCase().includes(s.query.toLowerCase().trim())
-const notes = computed(() => s.items.note.filter((t) => matches(t.title + ' ' + t.body)))
 const tasks = computed(() =>
   s.items.plan.filter(
     (t) => matches(t.title) && (s.modal !== 'alerts' || (!t.done && t.date === s.today))
@@ -48,6 +34,10 @@ const tasks = computed(() =>
 )
 const results = computed(() => s.loaded.filter((t) => matches(t.name)))
 const exists = computed(() => s.items[s.editId]?.some((t) => t.id === edit?.id))
+watch(()=>s.page, page=>{
+  if(page)dialog.value?.close()
+  else dialog.value?.showModal()
+})
 onMounted(() => {
   dialog.value?.showModal()
   dialog.value?.querySelector('input')?.focus()
@@ -58,25 +48,18 @@ async function save() {
   try {
     switch (s.modal) {
       case 'edit':
-        if (
-          !edit?.title.trim() ||
-          !edit.date ||
-          (s.editId === 'day' && String(edit.end) <= String(edit.time))
-        )
-          return
+        if (!edit?.title.trim() || !edit.date || (edit.end && (!edit.time || edit.end <= edit.time))) return
         await s.update(s.editId, edit)
-        if (s.editId === 'day') s.date = edit.date
         break
       case 'app':
-        await s.toggleApp()
+        await s.toggleApp(selected!, removal.value)
         break
-      case 'settings':
-        if (!name.value.trim()) return
-        await call('settings', { name: name.value.trim() })
-        s.user = name.value.trim()
-        s.model = { ...config.value }
-        s.toast('设置已保存')
+      case 'removeApp':
+        await s.removeApp(selected!, removal.value.removeData)
         break
+      case 'logout':
+        await setSignedOut(true)
+        return
       case 'create':
         if (!localName.value.trim()) return
         await s.applyCatalog(
@@ -90,7 +73,7 @@ async function save() {
               .slice(0, 30)
           )
         )
-        s.toast('已登记到本地应用，请在市场中确认加载')
+        s.toast('已登记到本地应用，请在市场中确认安装')
         break
       default:
         return
@@ -129,13 +112,22 @@ async function suggest() {
 }
 </script>
 <template>
-  <dialog ref="dialog" @cancel.prevent="s.modal = ''" @click.self="s.modal = ''">
-    <form class="modal" @submit.prevent="save">
+  <dialog ref="dialog" :aria-labelledby="s.modal === 'help' ? 'help-title' : undefined"
+    @cancel.prevent="s.modal = ''" @click.self="s.modal = ''">
+    <Help v-if="s.modal === 'help'" />
+    <div v-else-if="s.modal === 'assistant'" id="assistant-dialog">
+      <div class="r titlebar">
+        <h2>AI 助手</h2>
+        <div class="sp"></div>
+        <button @click="s.modal = ''">返回</button>
+      </div>
+    </div>
+    <form v-else class="modal" @submit.prevent="save">
       <div class="r titlebar">
         <h2>
           {{
             s.modal === 'edit'
-              ? (exists ? '编辑' : '新建') + (s.editId === 'plan' ? '任务' : '日程')
+              ? (exists ? '编辑任务' : '新建任务')
               : title[s.modal]
           }}
         </h2>
@@ -145,18 +137,20 @@ async function suggest() {
       <template v-if="s.modal === 'edit' && edit">
         <input v-model="edit.title" placeholder="输入标题" maxlength="100" required />
         <div class="r fields">
-          <label>日期<input v-model="edit.date" type="date" required /></label
-          ><label>时间<input v-model="edit.time" type="time" required /></label>
-          <label v-if="s.editId === 'day'">结束<input v-model="edit.end" type="time" required /></label>
-          <label v-else
+          <label>日期<input v-model="edit.date" type="date" required /></label>
+          <label
             >分类<select v-model="edit.tag">
               <option v-for="(t, i) in tags" :value="i" :key="i">{{ t[0] }}</option>
             </select></label
           >
         </div>
-        <p class="danger" v-if="s.editId === 'day' && String(edit.time) >= String(edit.end)">
-          结束时间需晚于开始时间
-        </p>
+        <div class="r fields">
+          <label>开始时间<input v-model="edit.time" type="time" /></label>
+          <label>结束时间<input v-model="edit.end" type="time" /></label>
+        </div>
+        <div v-if="edit.end && (!edit.time || edit.end <= edit.time)" role="alert">
+          结束时间须晚于开始时间，且在同一天。
+        </div>
         <div class="r">
           <button type="button" v-if="exists" class="danger" @click="remove">
             {{ confirm ? '确认删除' : '删除' }}
@@ -165,9 +159,9 @@ async function suggest() {
           <button class="btn primary" :disabled="busy || !edit.title.trim()">保存</button>
         </div>
       </template>
-      <template v-else-if="s.modal === 'app' && selected">
+      <template v-else-if="(s.modal === 'app' || removing) && selected">
         <div class="r fields">
-          <img :src="icon(selected.id)" width="48" />
+          <img class="app-icon" :src="icon(selected.id)" width="48" alt="" />
           <div>
             <h3>{{ selected.name }}</h3>
             <p class="muted">
@@ -177,8 +171,9 @@ async function suggest() {
             </p>
           </div>
         </div>
-        <p>{{ selected.description }}</p>
-        <p v-if="selected.enabled">卸载将关闭应用并撤销权限，应用文件和已保存的数据会保留。</p>
+        <p v-if="selected.description">{{ selected.description }}</p>
+        <UninstallOptions v-if="selected.enabled || removing" v-model="removal"
+          :builtin="selected.builtin" :removing="removing ? selected : undefined" />
         <template v-else
           ><div>
             申请权限：{{
@@ -187,39 +182,30 @@ async function suggest() {
                 .join('、') || '无'
             }}
           </div>
-          <small class="muted">只加载你信任的应用。重新加载时可使用此前保存的数据。</small></template
+          <small class="muted">只安装你信任的应用。重新安装时可使用此前保留的数据。</small></template
         >
-        <button class="btn" :class="selected.enabled ? 'danger' : 'primary'" :disabled="busy">
-          {{ selected.enabled ? '卸载应用' : '确认加载' }}
+        <div v-if="removing" class="r fields">
+          <div class="sp"></div>
+          <button type="button" class="btn" :disabled="busy" @click="s.modal = ''">取消</button>
+          <button class="btn danger" :disabled="busy">
+            {{ removal.removeData ? '确认移除并删除数据' : '确认移除' }}
+          </button>
+        </div>
+        <button v-else class="btn" :class="selected.enabled ? 'danger' : 'primary'" :disabled="busy">
+          {{ !selected.enabled ? '确认安装' : removal.removeData || removal.removeFiles ? '确认卸载并删除' : '确认卸载' }}
         </button>
       </template>
-      <template v-else-if="s.modal === 'settings'">
-        <label>显示名称<input v-model="name" maxlength="16" required /></label>
-        <div>
-          <div class="sm">当前工作空间</div>
-          {{ s.root }}
+      <template v-else-if="s.modal === 'logout'">
+        <p>退出后将关闭所有应用并返回欢迎页。已保存的工作空间数据会保留，临时模型配置会清除。</p>
+        <div class="r fields">
+          <span class="sp"></span>
+          <button type="button" class="btn" @click="s.modal = ''">取消</button>
+          <button class="btn primary">退出登录</button>
         </div>
-        <button type="button" class="btn" @click="call('choose')">选择其他工作空间并重启</button>
-        <button type="button" class="btn danger" @click="clearSamples">
-          {{ clear ? '确认清除（含修改过的示例）' : '清除已加载应用的示例数据' }}
-        </button>
-        <details>
-          <summary>模型连接 · 可选</summary>
-          <p class="sm">仅当前会话生效。仅发送你提交的提问。默认在本机按规则排程。</p>
-          <label
-            >兼容 Chat Completions 的完整地址<input
-              type="url"
-              v-model="config.url"
-              placeholder="http://localhost:11434/v1/chat/completions"
-          /></label>
-          <label>模型名称<input v-model="config.model" :required="!!config.url" /></label>
-          <label>API Key<input v-model="config.key" autocomplete="off" type="password" /></label>
-        </details>
-        <button class="btn primary">保存设置</button>
       </template>
       <template v-else-if="s.modal === 'create'">
         <p>
-          首版使用清单模板，支持新增、搜索和打卡。确认创建后会在本地应用目录生成独立应用，加载前不会运行。
+          首版使用清单模板，支持新增、搜索和打卡。确认创建后会在本地应用目录生成独立应用，安装前不会运行。
         </p>
         <template v-if="s.model.url">
           <textarea v-model="text" placeholder="描述清单用途"></textarea
@@ -227,7 +213,7 @@ async function suggest() {
             发送描述给模型并生成清单
           </button></template
         >
-        <button v-else type="button" class="sm blue" @click="s.show('settings')">
+        <button v-else type="button" class="sm blue" @click="s.show('model')">
           配置模型以使用 AI 生成清单
         </button>
         <input v-model="localName" maxlength="35" placeholder="清单名称，如旅行准备" required /><textarea
@@ -245,7 +231,7 @@ async function suggest() {
         <button type="button" class="result" @click="s.show('create')">
           <I name="market" />开发助手 · 从清单模板创建应用
         </button>
-        <button type="button" class="result" @click="s.show('settings')">
+        <button type="button" class="result" @click="s.show('model')">
           <I name="settings" />配置对话模型
         </button></template
       >
@@ -263,41 +249,19 @@ async function suggest() {
               :key="a.id"
               @click="s.navigate(a.id)"
             >
-              <img :src="icon(a.id)" width="18" />{{ a.name }}
+              <img class="app-icon" :src="icon(a.id)" width="18" alt="" />{{ a.name }}
             </button></template
           >
-          <template v-if="s.modal !== 'alerts'"
-            ><button
-              class="result"
-              type="button"
-              v-for="n in notes"
-              :key="n.id"
-              @click="s.launch('note', n.id)"
-            >
-              <I name="edit" />{{ n.title }}
-            </button></template
+          <button
+            class="result"
+            type="button"
+            v-for="t in tasks"
+            :key="t.id"
+            @click="s.edit('plan', t)"
           >
-          <template v-if="s.modal !== 'folder'"
-            ><button
-              class="result"
-              type="button"
-              v-for="t in tasks"
-              :key="t.id"
-              @click="s.edit('plan', t)"
-            >
-              <I name="tasks" />{{ t.title }}<span class="sp"></span>{{ t.time }}
-            </button></template
-          >
-          <p
-            v-if="
-              !(
-                (s.modal === 'search' && results.length) ||
-                (s.modal !== 'alerts' && notes.length) ||
-                (s.modal !== 'folder' && tasks.length)
-              )
-            "
-            class="muted"
-          >
+            <I name="tasks" />{{ t.title }}<span class="sp"></span>{{ t.time }}
+          </button>
+          <p v-if="!tasks.length && !(s.modal === 'search' && results.length)" class="muted">
             暂无匹配内容
           </p>
         </div></template

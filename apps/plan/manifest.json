@@ -5,5 +5,7 @@
   "version": "1.0.0",
   "apiVersion": 1,
   "entry": "main.js",
+  "cardBackground": { "light": "card.webp" },
+  "assistantTools": ["plan_find_tasks", "plan_create_task", "plan_update_task", "plan_schedule_today"],
   "permissions": ["storage.read", "storage.write"]
 }

@@ -1,6 +1,7 @@
 import { defineConfig } from 'electron-vite'
 import vue from '@vitejs/plugin-vue'
 import { resolve } from 'node:path'
+import { watchApps } from './scripts/bundles'
 export default defineConfig({
   main: {
     build: {
@@ -20,7 +21,8 @@ export default defineConfig({
   },
   renderer: {
     root: 'frontend',
-    plugins: [vue()],
+    server: { host: '127.0.0.1' },
+    plugins: [vue(), { name: 'awh-dev-apps', configureServer: watchApps }],
     publicDir: resolve('frontend/public'),
     build: { rollupOptions: { input: resolve('frontend/index.html') } },
   },

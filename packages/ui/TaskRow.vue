@@ -14,7 +14,7 @@ const tag = computed(() => tags[p.item.tag || 0] || tags[0])
     <button class="label cut" :title="item.title" @click="$emit('edit')">{{ item.title }}</button>
     <div class="sp"></div>
     <div class="tag" :style="{ background: tag[1], color: tag[2] }">{{ tag[0] }}</div>
-    <div class="sm" style="margin-left: 5px"><I name="clock" :size="14" />{{ item.time || '全天' }}</div>
+    <div class="sm" style="margin-left: 5px"><I name="clock" :size="14" />{{ item.time || '全天' }}{{ item.end ? '–' + item.end : '' }}</div>
     <button v-if="detail" class="muted" aria-label="编辑任务" @click="$emit('edit')">
       <I name="more" :size="17" />
     </button>

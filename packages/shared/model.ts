@@ -7,9 +7,11 @@ export type Item = {
   tag?: number
   done?: boolean
   body?: string
-  amount?: number
   changed?: number
 }
+export const cardImageName = /^[^./\\:*?"<>|\x00-\x1f][^/\\:*?"<>|\x00-\x1f]{0,94}\.(?:webp|png|jpe?g)$/i
+export const planTools = ['plan_find_tasks', 'plan_create_task', 'plan_update_task', 'plan_schedule_today'] as const
+export type PlanTool = (typeof planTools)[number]
 export type Manifest = {
   id: string
   name: string
@@ -18,8 +20,18 @@ export type Manifest = {
   apiVersion: 1
   entry: 'main.js'
   permissions: string[]
+  assistantTools?: PlanTool[]
+  widget?: { type: 'countdown'; size: 'medium'; previewSeconds: number }
+  cardBackground?: { light: string; dark?: string }
 }
-export type AppInfo = Manifest & { builtin: boolean; enabled: boolean; hash: string }
+export type AppInfo = Manifest & {
+  builtin: boolean
+  enabled: boolean
+  hash: string
+  iconImage?: string
+  cardImages?: { light?: string; dark?: string }
+}
+export type UninstallOptions = { removeFiles: boolean; removeData: boolean }
 export type Catalog = { apps: AppInfo[]; issues: string[]; root: string }
 export type Bounds = { x: number; y: number; width: number; height: number }
 export function dayKey(d = new Date()) {
@@ -54,23 +66,6 @@ export function initialItems(app: string, date = dayKey()): Item[] {
       { title: '阅读《设计心理学》', tag: 3, time: '20:00', done: false },
       { title: '梳理本周工作目标', tag: 0, time: '09:00', done: true },
       { title: '同步上周会议纪要', tag: 0, time: '08:30', done: true },
-    ],
-    day: [
-      { title: '产品需求讨论', time: '10:30', end: '11:00', tag: 0 },
-      { title: '工作台界面设计', time: '14:00', end: '15:30', tag: 1 },
-      { title: '项目进度复盘', time: '17:00', end: '17:30', tag: 2 },
-    ],
-    note: [
-      {
-        title: 'AWH 产品规划书',
-        body: '个人工作台 · 初版规划\n\n让每个人都能在自己的电脑上搭建工作空间。\n\n01  从应用市场发现并加载工具\n02  在工作台上管理任务与日程\n03  由助手提出计划，确认后再写入日历',
-        changed: Date.now() - 600000,
-      },
-      {
-        title: '界面设计灵感收集',
-        body: '雾蓝山景、清晰的侧边栏和可收起的助手。\n\n保留呼吸感，让工作内容成为视觉重点。',
-        changed: Date.now() - 2100000,
-      },
     ],
   }
   return (values[app] || []).map((e, i) => ({ title: '', id: 'sample-' + app + i, date, ...e }))

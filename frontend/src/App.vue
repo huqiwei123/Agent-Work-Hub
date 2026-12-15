@@ -1,14 +1,61 @@
 <script setup lang="ts">
-import { onMounted, watch, ref, nextTick } from 'vue'
+import { onMounted, onUnmounted, watch, ref, nextTick } from 'vue'
 import I from '../../packages/ui/Icon.vue'
+import GlassTrack from '../../packages/ui/GlassTrack.vue'
+import WindowControls from './WindowControls.vue'
 import Home from './Home.vue'
 import Market from './Market.vue'
 import Modal from './Modal.vue'
-import Assistant from './Assistant.vue'
+import RightSidebar from './RightSidebar.vue'
+import Preferences from './Preferences.vue'
+import UserAvatar from './UserAvatar.vue'
 import { useHub, call, icon } from './store'
 import { dayKey } from '../../packages/shared/model'
 const s = useHub()
 const host = ref<HTMLElement>()
+const userMenu = ref<HTMLElement>()
+const menuOpen = ref(false)
+const opener = ref<HTMLButtonElement>()
+const preferences = ref<InstanceType<typeof Preferences>>()
+watch(
+  () => s.page,
+  (page, old) => {
+    if (!page && old && !s.modal) opener.value?.focus()
+  },
+  { flush: 'post' }
+)
+watch(
+  [() => s.themeSource, () => s.dark, () => (s.preview ?? s.appearance).reduce],
+  ([source, dark, reduce]) => call('theme', source, dark, reduce),
+  { immediate: true }
+)
+watch(
+  () => s.appearance.zoom,
+  (zoom) => call('zoom', zoom),
+  { immediate: true }
+)
+watch(
+  () => s.general.rememberSize,
+  (on) => call('windowPreference', on),
+  { immediate: true }
+)
+function hideMenu() {
+  userMenu.value?.hidePopover()
+}
+function selectUserAction(action: string) {
+  hideMenu()
+  s.show(action)
+}
+function moveFocus(step: number) {
+  const buttons = Array.from(userMenu.value!.querySelectorAll('button'))
+  const index = buttons.findIndex((button) => button === document.activeElement)
+  buttons[(index + step + buttons.length) % buttons.length].focus()
+}
+watch(() => s.modal, hideMenu)
+watch(() => s.modal, (current, previous) => {
+  if (previous === 'help' && !current && !s.page) opener.value?.focus()
+}, { flush: 'post' })
+onUnmounted(() => window.removeEventListener('blur', hideMenu))
 const nav = [
   ['home', 'grid', '工作台'],
   ['market', 'store', '应用市场'],
@@ -22,23 +69,43 @@ function go(id: string) {
 }
 function place() {
   const el = host.value
-  if (!el || s.modal) return call('place', '')
+  if (!el || s.page || s.modal || (s.mini && menuOpen.value)) return call('place', '')
   const { x, y, width, height } = el.getBoundingClientRect()
+  const scale = s.appearance.zoom / 100
   return call('place', s.active, {
-    x: Math.round(x),
-    y: Math.round(y),
-    width: Math.round(width),
-    height: Math.round(height),
+    x: Math.round(x * scale),
+    y: Math.round(y * scale),
+    width: Math.round(width * scale),
+    height: Math.round(height * scale),
   })
 }
 const observer = new ResizeObserver(() => void place())
+// In the collapsed sidebar the popover overlaps the native app view.
+watch(menuOpen, () => {
+  if (s.mini && host.value) void place()
+})
+let counted = ''
 watch(
-  [host, () => s.active, () => s.modal, () => s.mini, () => s.assistant],
+  () => s.active,
+  () => {
+    counted = ''
+  }
+)
+watch(
+  [
+    host,
+    () => s.active,
+    () => s.find(s.active)?.hash,
+    () => s.modal,
+    () => s.mini,
+    () => s.rightOpen,
+    () => s.page,
+  ],
   async () => {
     observer.disconnect()
     await nextTick()
     document.querySelector('.tab.live')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-    if (!host.value || s.modal) {
+    if (!host.value || s.modal || s.page) {
       await place()
       return
     }
@@ -47,6 +114,10 @@ watch(
     try {
       await call('open', id)
       await place()
+      if (id === s.active && counted !== id && !s.page && !s.modal) {
+        counted = id
+        s.countVisit(id)
+      }
     } catch (error) {
       s.close(id)
       s.fail(error)
@@ -55,28 +126,61 @@ watch(
   { flush: 'post' }
 )
 onMounted(async () => {
+  window.addEventListener('blur', hideMenu)
   window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && document.querySelector('select:open')) return
+    if (s.page) {
+      if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing) {
+        // The same Escape must not cancel the create dialog restored on return.
+        e.preventDefault()
+        preferences.value?.back()
+      }
+      return
+    }
+    if (e.key === 'Escape' && menuOpen.value) return
     if (e.key === 'Escape' || (e.ctrlKey && e.key.toLowerCase() === 'k')) {
       e.preventDefault()
       s.keyboard(e.key)
     }
   })
+  const reminded = new Set<string>()
   setInterval(() => {
     const now = dayKey()
     if (now !== s.today) {
       s.today = s.date = now
+      reminded.clear()
     }
+    const time = new Date()
+    if (!s.alerts.enabled || (s.alerts.quiet && (time.getHours() >= 22 || time.getHours() < 8)))
+      return
+    const due = s.tasks.filter((t) => {
+      const key = t.id + '@' + t.time
+      const left = Date.parse(now + 'T' + t.time) - time.getTime()
+      if (
+        t.done ||
+        !t.time ||
+        !(left >= -30000 && left <= s.alerts.lead * 60000) ||
+        reminded.has(key)
+      )
+        return false
+      reminded.add(key)
+      return true
+    })
+    if (due.length) s.toast(due.map((t) => t.time + ' ' + t.title).join('、'))
   }, 30000)
   await s.init()
 })
 </script>
 <template>
-  <div class="shell" :class="{ compact: s.mini }">
+  <Preferences v-if="s.page" ref="preferences" />
+  <div v-show="!s.page" class="shell" :class="{ compact: s.mini }">
     <aside class="sidebar">
       <div class="brand">
-        <img v-if="!s.mini" src="/logo.svg" width="35" alt="" /><span v-if="!s.mini">AWH</span
+        <img v-if="!s.mini" class="app-icon" src="/icon.png" width="40" alt="" /><span v-if="!s.mini">AWH</span
         ><span class="sp"></span
-        ><button title="切换侧栏" class="muted" @click="s.mini = !s.mini"><I name="panel" /></button>
+        ><button title="切换侧栏" class="muted" @click="s.mini = !s.mini">
+          <I name="panel" />
+        </button>
       </div>
       <button class="search" title="搜索" @click="s.show('search')">
         <I name="search" :size="17" /><template v-if="!s.mini"
@@ -108,71 +212,102 @@ onMounted(async () => {
           @click="s.navigate(a.id)"
           @contextmenu.prevent="s.manage(a)"
         >
-          <img :src="icon(a.id)" width="19" alt="" /><span v-if="!s.mini" class="cut">{{ a.name }}</span>
+          <img class="app-icon" :src="icon(a.id)" width="19" alt="" /><span v-if="!s.mini" class="cut">{{
+            a.name
+          }}</span>
         </button>
       </div>
-      <button class="nav" title="设置" @click="s.show('settings')">
-        <I name="settings" :size="19" /><span v-if="!s.mini">设置</span>
+      <button
+        class="workspace"
+        :disabled="!s.ready"
+        ref="opener"
+        popovertarget="user-menu"
+        :aria-label="s.user + '，用户菜单'"
+        :title="s.user"
+      >
+        <UserAvatar :name="s.user" :avatar="s.profile.avatar" />
+        <span v-if="!s.mini" class="cut">{{ s.user }}</span>
+        <I v-if="!s.mini" name="down" :size="16" />
       </button>
-      <div class="hair"></div>
-      <button class="workspace" title="工作空间" @click="s.show('settings')">
-        <span class="avatar">{{ s.user[0] }}</span>
-        <div v-if="!s.mini" class="cut">
-          {{ s.user }} 的工作空间
-          <div class="sm"><span class="dot"></span>本地运行</div>
+      <div
+        id="user-menu"
+        class="menu-panel"
+        ref="userMenu"
+        popover="auto"
+        role="group"
+        aria-label="用户菜单"
+        @beforetoggle="menuOpen = $event.newState === 'open'"
+        @keydown.down.prevent="moveFocus(1)"
+        @keydown.up.prevent="moveFocus(-1)"
+      >
+        <div class="r user-heading">
+          <UserAvatar :name="s.user" :avatar="s.profile.avatar" />
+          <span class="cut" :title="s.user">{{ s.user }}</span>
         </div>
-        <span class="sp"></span><I v-if="!s.mini" name="swap" :size="16" />
-      </button>
+        <hr />
+        <button autofocus @click="selectUserAction('profile')"><I name="profile" />个人资料</button>
+        <button @click="selectUserAction('settings')"><I name="settings" />设置</button>
+        <button aria-haspopup="dialog" @click="selectUserAction('help')"><I name="help" />帮助</button>
+        <hr />
+        <button @click="selectUserAction('logout')"><I name="logout" />退出登录</button>
+      </div>
     </aside>
     <main>
       <header @dblclick.self="call('max')">
-        <div class="arr">
+        <GlassTrack actions class="arr" aria-label="浏览历史">
           <button title="后退" :disabled="s.pos === 0" @click="s.jump(-1)">
             <I name="left" :size="17" /></button
           ><button title="前进" :disabled="s.pos === s.history.length - 1" @click="s.jump(1)">
             <I name="right" :size="17" />
           </button>
-        </div>
-        <div class="r tabs">
+        </GlassTrack>
+        <GlassTrack class="tabs" aria-label="应用标签">
           <div v-for="id in s.tabs" :key="id" class="tab" :class="{ live: id === s.active }">
-            <button class="r" @click="go(id)">
+            <button
+              class="r"
+              :aria-current="id === s.active ? 'page' : undefined"
+              @click="go(id)"
+            >
               <I
                 v-if="id === 'home' || id === 'market'"
                 :name="id === 'home' ? 'home' : 'store'"
                 :size="16"
-              /><img v-else :src="icon(id)" width="16" alt="" /><span class="cut">{{ title(id) }}</span>
+              /><img v-else class="app-icon" :src="icon(id)" width="16" alt="" /><span class="cut">{{
+                title(id)
+              }}</span>
             </button>
             <button v-if="id !== 'home'" :aria-label="'关闭' + title(id)" @click="s.close(id)">
               <I name="close" :size="13" />
             </button>
           </div>
-        </div>
+        </GlassTrack>
         <button title="打开应用" @click="s.show('search')"><I name="plus" :size="17" /></button
         ><span class="sp"></span>
         <button class="notify" title="今日提醒" @click="s.show('alerts')">
-          <I name="bell" :size="19" /></button
-        ><button class="aik r" @click="s.assistant = !s.assistant"><I name="spark" />AI 助手</button>
+          <I name="bell" :size="19" />
+        </button>
+        <button
+          v-if="s.activeApp"
+          class="right-toggle"
+          aria-controls="right-sidebar"
+          :aria-expanded="s.rightOpen"
+          :title="s.rightOpen ? '收起右侧栏' : '展开右侧栏'"
+          @click="s.rightOpen = !s.rightOpen"
+        >
+          <I name="panel" :size="20" />
+        </button>
         <div class="sep"></div>
-        <div class="controls r">
-          <button
-            v-for="(id, j) in ['min', 'max', 'quit']"
-            :key="id"
-            :title="['最小化', '最大化或还原', '关闭'][j]"
-            @click="call(id)"
-          >
-            <I :name="id === 'quit' ? 'close' : id" :size="16" />
-          </button>
-        </div>
+        <WindowControls />
       </header>
-      <div class="work" :class="{ withAI: s.assistant }">
+      <div class="work">
         <section v-if="!s.ready" class="surface empty">正在读取工作空间…</section>
         <Home v-else-if="s.active === 'home'" />
         <Market v-else-if="s.active === 'market'" />
         <div v-else ref="host" class="surface"></div>
-        <Assistant v-show="s.assistant" />
+        <RightSidebar />
       </div>
     </main>
     <Modal v-if="s.modal" :key="s.modal" />
-    <div v-if="s.status && !s.modal" class="toast" role="status">{{ s.status }}</div>
   </div>
+  <div v-if="s.status && (!s.modal || s.page)" class="toast" role="status">{{ s.status }}</div>
 </template>

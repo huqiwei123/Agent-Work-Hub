@@ -1,14 +1,21 @@
 <script setup lang="ts">
 import I from '../../packages/ui/Icon.vue'
+import GlassTrack from '../../packages/ui/GlassTrack.vue'
 import TaskRow from '../../packages/ui/TaskRow.vue'
 import { dayKey, offset, week, weekdays, tags, type Item } from '../../packages/shared/model'
-import { ref, computed } from 'vue'
+import { ref, computed, onUnmounted } from 'vue'
 const p = defineProps<{ items: Item[]; save: (items: Item[]) => Promise<boolean> }>()
 const date = ref(dayKey()),
   tab = ref(0),
   layout = ref('list'),
   sort = ref(false),
   collapsed = ref(false)
+onUnmounted(window.awh.listen(({ type, payload }) => {
+  if (type === 'show-date') {
+    date.value = payload
+    tab.value = 0
+  }
+}))
 const rows = computed(() =>
   p.items
     .filter((t) => tab.value !== 0 || t.date === date.value)
@@ -28,14 +35,10 @@ function windowAction() {
   window.awh.request('assistant')
 }
 function edit(task?: Item) {
-  window.awh.request('edit', task || { date: date.value })
+  window.awh.request('edit', task ? { ...task } : { date: date.value })
 }
 function toggle(t: Item) {
   p.save(p.items.map((x) => (x.id === t.id ? { ...x, done: !x.done } : x)))
-}
-function setLayout(value: string) {
-  if (value === 'calendar') window.awh.request('calendar', date.value)
-  else layout.value = value
 }
 </script>
 <template>
@@ -46,26 +49,28 @@ function setLayout(value: string) {
       <button class="btn primary" @click="edit()"><I name="plus" :size="17" />新建任务</button>
     </div>
     <div class="switch">
-      <button
-        v-for="(text, i) in ['我的一天', '全部任务', '项目']"
-        :key="text"
-        :class="{ chosen: tab === i }"
-        @click="tab = i"
-      >
-        {{ text }}
-      </button>
-      <div class="sp"></div>
-      <div class="r viewtoggle">
+      <GlassTrack class="segments" aria-label="任务筛选">
         <button
-          v-for="(mode, i) in ['list', 'columns', 'calendar']"
+          v-for="(text, i) in ['我的一天', '全部任务', '项目']"
+          :key="text"
+          :aria-pressed="tab === i"
+          @click="tab = i"
+        >
+          {{ text }}
+        </button>
+      </GlassTrack>
+      <div class="sp"></div>
+      <GlassTrack class="viewtoggle" aria-label="视图布局">
+        <button
+          v-for="(mode, i) in ['list', 'columns']"
           :key="mode"
-          :title="['列表', '分栏', '打开日历'][i]"
-          :class="{ mode: layout === mode }"
-          @click="setLayout(mode)"
+          :title="['列表', '分栏'][i]"
+          :aria-pressed="layout === mode"
+          @click="layout = mode"
         >
           <I :name="mode" :size="17" />
         </button>
-      </div>
+      </GlassTrack>
     </div>
     <template v-if="tab === 0">
       <div class="r month">
@@ -74,19 +79,19 @@ function setLayout(value: string) {
           ><I name="down" :size="15" /><input v-model="date" type="date" aria-label="选择日期"
         /></label>
         <div class="sp"></div>
-        <div class="r chevs">
+        <GlassTrack actions class="chevs" aria-label="切换周">
           <button title="上周" @click="date = offset(date, -7)"><I name="left" :size="16" /></button
           ><button @click="date = dayKey()">今天</button
           ><button title="下周" @click="date = offset(date, 7)"><I name="right" :size="16" /></button>
-        </div>
+        </GlassTrack>
       </div>
-      <div class="week r">
+      <GlassTrack liquid class="week" aria-label="选择日期">
         <div v-for="(d, i) in week(date)" :key="d" class="datecell" :class="{ today: date === d }">
-          <button @click="date = d">
+          <button :aria-pressed="date === d" @click="date = d">
             周{{ weekdays[i] }}<b>{{ +d.slice(8) }}</b>
           </button>
         </div>
-      </div></template
+      </GlassTrack></template
     >
     <div :class="{ split: layout === 'columns', gapTop: tab !== 0 }">
       <div v-for="(g, i) in groups" :key="g.label">
@@ -96,6 +101,9 @@ function setLayout(value: string) {
           </button>
           <h2>{{ g.label }}</h2>
           <span class="count">{{ g.items.length }}</span>
+          <button v-if="!i && tab !== 2" class="r add" @click="edit()">
+            <I name="plus" :size="16" />添加待办
+          </button>
           <div class="sp"></div>
           <div v-if="!i" class="tool">
             <button :class="{ blue: sort }" @click="sort = !sort" title="按分类排序">
@@ -110,8 +118,25 @@ function setLayout(value: string) {
           </div>
           <div v-if="!g.items.length" class="muted empty">暂无任务</div></template
         >
-        <button v-if="i === 0" class="r add" @click="edit()"><I name="plus" />添加待办</button>
+        <button v-if="!i && tab === 2" class="r add" @click="edit()"><I name="plus" />添加待办</button>
       </div>
     </div>
   </section>
 </template>
+
+<style scoped>
+.empty {
+  text-align: center;
+}
+.section .add {
+  gap: 4px;
+  padding: 5px 7px;
+  border-radius: 8px;
+  white-space: nowrap;
+  font-size: 14px;
+}
+.section .add:hover {
+  background: var(--tint);
+  color: var(--blue);
+}
+</style>

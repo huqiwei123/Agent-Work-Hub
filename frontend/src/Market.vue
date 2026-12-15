@@ -1,10 +1,16 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { call, icon, useHub } from './store'
+import { computed, nextTick, ref } from 'vue'
+import type { Catalog } from '../../packages/shared/model'
+import { call, useHub } from './store'
+import { cardPhoto, resetCard, tiltCard } from './cardEffects'
+import CardIcon from './CardIcon.vue'
 import I from '../../packages/ui/Icon.vue'
+import GlassTrack from '../../packages/ui/GlassTrack.vue'
 const s = useHub(),
   filter = ref(0),
   q = ref('')
+const uploading = ref(false)
+const shelf = ref<HTMLElement>()
 const list = computed(() =>
   s.apps.filter(
     (a) =>
@@ -20,12 +26,36 @@ async function folder() {
   const err = await call('folder', 'apps')
   if (err) s.toast(err)
 }
+async function upload() {
+  if (uploading.value) return
+  uploading.value = true
+  try {
+    const result: { id: string; catalog: Catalog } | null = await call('importApp')
+    if (!result) return
+    await s.applyCatalog(result.catalog)
+    filter.value = 2
+    q.value = ''
+    await nextTick()
+    const card = shelf.value?.querySelector('[data-app="' + result.id + '"]')
+    card?.scrollIntoView({ block: 'nearest' })
+    card?.querySelector('button')?.focus({ preventScroll: true })
+    s.toast('已添加到本地应用，请确认安装')
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    s.toast(message.replace(/^Error invoking remote method 'host': Error: /, ''))
+  } finally {
+    uploading.value = false
+  }
+}
 </script>
 <template>
   <div class="content market surface scroll">
     <div class="r titlebar">
       <h1>应用市场</h1>
       <div class="sp"></div>
+      <button class="btn" :disabled="uploading" @click="upload" title="选择 .js 脚本或应用包中的 manifest.json">
+        <I name="arrow" :size="16" />上传应用
+      </button>
       <button class="btn" @click="folder"><I name="folder" :size="16" />打开应用目录</button
       ><button class="btn" title="刷新" @click="scan"><I name="refresh" :size="16" /></button>
     </div>
@@ -38,14 +68,16 @@ async function folder() {
       </button>
     </div>
     <div class="switch">
-      <button
-        v-for="(title, i) in ['全部应用', '官方内置', '本地应用', '已加载']"
-        :key="i"
-        :class="{ chosen: filter === i }"
-        @click="filter = i"
-      >
-        {{ title }}
-      </button>
+      <GlassTrack class="segments" aria-label="应用筛选">
+        <button
+          v-for="(title, i) in ['全部应用', '官方内置', '本地应用', '已安装']"
+          :key="i"
+          :aria-pressed="filter === i"
+          @click="filter = i"
+        >
+          {{ title }}
+        </button>
+      </GlassTrack>
       <div class="sp"></div>
       <label class="search"
         ><I name="search" :size="16" /><input v-model="q" type="search" placeholder="搜索应用"
@@ -55,30 +87,46 @@ async function folder() {
       <summary>有 {{ s.issues.length }} 个应用无法注册</summary>
       <p v-for="issue in s.issues" :key="issue">{{ issue }}</p>
     </details>
-    <div class="shelf">
-      <div v-for="a in list" :key="a.id" class="product">
-        <div class="r">
-          <img :src="icon(a.id)" width="46" alt="" /><button class="cut" @click="s.manage(a)">
-            <h3 :title="a.name">{{ a.name }}</h3>
-            <div class="sm">{{ a.builtin ? '官方内置' : '本地应用' }}</div>
-          </button>
-          <div class="sp"></div>
-          <button
-            class="chip"
-            :class="{ open: a.enabled }"
-            @click="a.enabled ? s.navigate(a.id) : s.manage(a)"
-          >
-            {{ a.enabled ? '打开' : '加载' }}</button
-          ><button :title="'管理' + a.name" @click="s.manage(a)"><I name="more" /></button>
+    <div ref="shelf" class="shelf">
+      <div
+        v-for="a in list"
+        :key="a.id"
+        :data-app="a.id"
+        class="product-slot card-slot"
+        @pointermove="tiltCard"
+        @pointerleave="resetCard"
+        @pointercancel="resetCard"
+      >
+        <div class="product glass-marker tilt-card">
+          <span v-if="a.cardImages?.light || a.cardImages?.dark" class="card-photo"
+            aria-hidden="true" :style="{ backgroundImage: 'url(' + cardPhoto(a, s.dark) + ')' }"></span>
+          <div class="r">
+            <CardIcon :app="a.id" :size="46" />
+            <div class="sp cut">
+              <h3 class="cut" :title="a.name">{{ a.name }}</h3>
+              <div class="sm">{{ a.builtin ? '官方内置' : '本地应用' }}</div>
+            </div>
+          </div>
+          <p class="cut">{{ a.description || a.id }}</p>
+          <div class="product-actions" role="group" :aria-label="a.name">
+            <button v-if="a.enabled" class="chip glass-marker configure" @click="s.configureApp(a.id)">
+              配置
+            </button>
+            <button class="chip glass-marker" :class="{ uninstall: a.enabled }" @click="s.manage(a)">
+              {{ a.enabled ? '卸载' : '安装' }}
+            </button>
+            <button v-if="!a.builtin" class="chip glass-marker uninstall" @click="s.manage(a, 'removeApp')">
+              移除
+            </button>
+          </div>
         </div>
-        <p class="cut">{{ a.description || a.id }}</p>
       </div>
     </div>
     <div v-if="!list.length" class="empty muted">
       {{
         q
           ? '未找到匹配的应用，请更换关键词。'
-          : '没有此类应用。可以打开应用目录，放入包含 manifest.json 和 main.js 的子目录。'
+          : '没有此类应用。可点击「上传应用」选择 .js 脚本或 manifest.json。'
       }}
     </div>
   </div>

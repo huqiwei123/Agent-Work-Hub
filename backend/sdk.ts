@@ -1,5 +1,12 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { SDK } from '../packages/sdk'
+// Keep theme updates independent of when an app registers its SDK listeners.
+ipcRenderer.on('awh-theme', (_, theme, reduce) => {
+  if (document.documentElement && (theme === 'dark' || theme === 'light')) {
+    document.documentElement.dataset.awhTheme = theme
+    document.documentElement.toggleAttribute('data-awh-reduce', reduce === true)
+  }
+})
 const bridge: SDK = {
   read: () => ipcRenderer.invoke('storage', 'read'),
   save: (data) => ipcRenderer.invoke('storage', 'write', data),
