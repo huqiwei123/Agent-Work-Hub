@@ -65,9 +65,16 @@ Agent-Work-Hub/
 - 开发时在仓库根目录执行 `pnpm dev` 或双击 `dev.cmd`。工作台使用 Vite 热更新，后台和预加载使用 electron-vite 的 `--watch`。开发预览使用独立配置和默认工作空间 `AWH Dev Workspace`。
 - `scripts/bundles.ts` 负责构建内置应用和清单模板。开发时监听 `apps/` 和 `packages/`，输出到 `build/dev/`，构建成功后自动刷新受影响的应用视图。正式构建由 `pnpm apps` 输出到 `build/builtin-apps/` 和 `build/templates/`。
 - 验证顺序为 `pnpm check`、`pnpm test`、`pnpm build`、`pnpm e2e`。桌面回归测试使用独立临时工作空间。通过 `pnpm release:win` 生成本地安装包，默认不发布。
-- 默认开发分支为 `main`。
-- 功能开发优先使用短生命周期的 `feature/*` 分支，并通过 Pull Request 合并。
 - 使用清晰的 Conventional Commits 提交信息。
+
+## Git 分支与版本发布（长期规则）
+
+- 长期保留 `develop` 和 `main`。`develop` 是日常开发、集成和测试的默认分支。`main` 保存正式版本，禁止直接提交日常改动或合入功能分支。
+- 开始任务前检查当前分支和工作区，保留未提交的改动。新任务以最新的 `develop` 为起点。继续已有任务时沿用对应分支。Codex 遵循本节命名规则，不自动创建 `codex/*` 分支。
+- 每个新功能从 `develop` 单独创建 `feature/<简短名称>`，开发阶段的缺陷修复使用 `fix/<简短名称>`。完成开发并按上述顺序验证后，提交 Pull Request（PR），明确将目标分支设为 `develop`。
+- PR 合并后切回并同步 `develop`。确认改动已合入且临时分支没有新增的未合并提交后，删除对应的本地和远程临时分支。
+- 正式发布时，在 `develop` 更新版本号和更新日志，完成回归测试。需要单独稳定版本时可从 `develop` 创建 `release/<版本号>`。通过 PR 将待发布分支合入 `main`，在合并后的提交上创建 `v主版本号.次版本号.修订号` 标签，从该标签构建安装包并发布 GitHub Release。发布后将版本变更同步回 `develop`。
+- 已发布版本的紧急修复从 `main` 创建 `hotfix/<简短名称>`，验证后通过 PR 合入 `main`，按补丁版本发布并同步回 `develop`。`release/*` 和 `hotfix/*` 分支在两条长期分支均已包含相关改动后清理。
 
 ## 仓库信息
 
