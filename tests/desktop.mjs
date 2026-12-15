@@ -1,14 +1,167 @@
 import { _electron as electron } from 'playwright-core'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
+import { createServer } from 'node:http'
 const require = createRequire(import.meta.url)
 mkdirSync('test-results', { recursive: true })
 const root = mkdtempSync(resolve('test-results/work-'))
 const exe = process.env.AWH_EXE || require('electron')
 writeFileSync(join(root, 'workspace.txt'), root)
 let app, page
+async function toggleRight() {
+  await click('header [aria-controls="right-sidebar"]')
+  // Let ResizeObserver measure the newly visible track before checking its slider.
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+}
+const sideTab = (name) => page.locator('#right-sidebar').getByRole('tab', { name })
+async function checkNoRightSidebar() {
+  assert.equal(await page.locator('header [aria-controls="right-sidebar"], #right-sidebar').count(), 0)
+}
+async function verifyHomeAssistant() {
+  await checkNoRightSidebar()
+  await page.locator('.hero .ask input').fill('搜索侧栏测试')
+  await page.locator('.hero .ask input').press('Enter')
+  const dialog = page.locator('dialog[open] #assistant-dialog')
+  await dialog.getByText('没有找到相关任务。').waitFor()
+  await dialog.locator('.compose textarea').fill('今天5点开一个小时的会议')
+  await dialog.locator('.compose .send').click()
+  const proposal = dialog.getByRole('form', { name: '工作规划草稿' })
+  await proposal.getByText('17:00–18:00', { exact: false }).waitFor()
+  await proposal.getByText('取消').click()
+  await dialog.getByText('已取消，工作规划未更改。').waitFor()
+  await checkNoRightSidebar()
+  await shot('home-assistant')
+  await dialog.getByTitle('新对话').click()
+  await dialog.getByText('返回').click()
+  await checkNoRightSidebar()
+}
+async function verifyModelPreferences() {
+  const requests = []
+  let tool
+  const server = createServer(async (req, res) => {
+    if (req.url === '/missing') {
+      res.writeHead(404).end()
+      return
+    }
+    let text = ''
+    for await (const part of req) text += part
+    requests.push(JSON.parse(text))
+    res.setHeader('Content-Type', 'application/json')
+    const message = tool ? {
+      content: '已添加，不应展示这条回复',
+      tool_calls: [{ id: 'test', type: 'function', function: tool }],
+    } : { content: '测试回复' + requests.length }
+    res.end(JSON.stringify({ choices: [{ message }] }))
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  try {
+    const pref = page.locator('.prefs')
+    const url = 'http://127.0.0.1:' + server.address().port + '/v1/chat/completions'
+    async function saveAndExit() {
+      await click('.prefs form .primary')
+      await pref.locator('fieldset:enabled .primary:disabled').waitFor()
+      await page.keyboard.press('Escape')
+      await pref.waitFor({ state: 'hidden' })
+    }
+    async function send(n) {
+      await page.locator('.compose textarea').fill('你好')
+      await click('.compose .send')
+      await page.getByText('测试回复' + n, { exact: true }).waitFor()
+      return requests[n - 1].messages
+    }
+    await click('.tabs .tab:has-text("工作规划") button')
+    await toggleRight()
+    await sideTab('AI 助手').click()
+    await click('[title=模型设置]')
+    const address = pref.getByLabel('完整请求地址')
+    await address.fill('https://api.deepseek.com')
+    await pref.getByLabel('模型名称').fill('deepseek-flash')
+    await click('.prefs form .primary')
+    await pref.locator('fieldset:enabled .primary:disabled').waitFor()
+    assert.equal(await address.inputValue(), 'https://api.deepseek.com/chat/completions')
+    await address.fill(new URL('/missing', url).href)
+    await pref.getByLabel('模型名称').fill('local-test')
+    await pref.getByRole('button', { name: '测试连接' }).click()
+    await pref.getByText('未找到模型接口（404），请检查请求地址和模型名称。', { exact: true }).waitFor()
+    await address.fill(url)
+    await saveAndExit()
+    const first = await send(1)
+    const context = first[0].content.split('\n').at(-1)
+    assert.match(context, /^当前页面为工作规划，本地日期为\d{4}-\d\d-\d\d/)
+    assert.deepEqual(first, [
+      { role: 'system', content: '回复风格：先给结论\n分步骤说明\n' + context },
+      { role: 'user', content: '你好' },
+    ])
+    await click('.workspace')
+    await click('#user-menu button:has-text("个人资料")')
+    await pref.locator('nav').getByText('智能体偏好').click()
+    await pref.getByRole('switch', { name: /职业/ }).check()
+    await saveAndExit()
+    const shared = await send(2)
+    assert.equal(shared[0].content, '回复风格：先给结论\n分步骤说明\n职业：产品设计师\n' + context)
+    await click('[title=模型设置]')
+    await pref.getByLabel('完整请求地址').fill(url + '-changed')
+    await saveAndExit()
+    assert.deepEqual(await send(3), first)
+    const date = context.match(/\d{4}-\d\d-\d\d/)[0]
+    let planner
+    for (const view of app.context().pages()) {
+      if (view.url().startsWith('awh:') && await view.locator('.planner').count()) planner = view
+    }
+    assert.ok(planner)
+    const meeting = planner.locator('.trow').filter({ hasText: '工具验证会议' })
+    const proposal = page.getByRole('form', { name: '工作规划草稿' })
+    async function invoke(name, args, input) {
+      tool = { name, arguments: JSON.stringify(args) }
+      await page.locator('.compose textarea').fill(input)
+      await click('.compose .send')
+    }
+    await invoke('plan_create_task', { title: '会议', date, time: '17:00', end: '18:00' },
+      '今天5点开一个小时的会议')
+    await proposal.getByText('17:00–18:00', { exact: false }).waitFor()
+    assert.deepEqual(requests.at(-1).tools.map(t => t.function.name).sort(),
+      ['plan_create_task', 'plan_find_tasks', 'plan_schedule_today', 'plan_update_task'])
+    assert.ok(!JSON.stringify(requests).includes('本地保存验证'))
+    assert.equal(await page.getByText('已添加，不应展示这条回复').count(), 0)
+    assert.equal(await planner.getByText('会议', { exact: true }).count(), 0)
+    await proposal.screenshot({ path: 'test-results/task-proposal.png', scale: 'css' })
+    await proposal.getByText('修改', { exact: true }).click()
+    await proposal.getByLabel('任务名称').fill('工具验证会议')
+    await proposal.getByLabel('结束时间').fill('16:00')
+    assert.ok(await proposal.getByText('确认添加').isDisabled())
+    await proposal.getByLabel('结束时间').fill('18:00')
+    await proposal.screenshot({ path: 'test-results/task-edit.png', scale: 'css' })
+    await proposal.getByText('确认添加').click()
+    await page.locator('.answer').filter({ hasText: '已添加到工作规划' }).waitFor()
+    await meeting.getByText('17:00–18:00').waitFor()
+    await meeting.locator('.label').click()
+    await page.locator('.modal').getByLabel('结束时间').waitFor()
+    assert.equal(await page.locator('.modal').getByLabel('开始时间').inputValue(), '17:00')
+    assert.equal(await page.locator('.modal').getByLabel('结束时间').inputValue(), '18:00')
+    await page.keyboard.press('Escape')
+    await page.locator('.modal').waitFor({ state: 'hidden' })
+    await invoke('plan_update_task', { originalTitle: '工具验证会议', time: '18:30' },
+      '把工具验证会议改到下午六点半')
+    await proposal.getByText('确认修改').click()
+    await meeting.getByText('18:30–19:30').waitFor()
+    await invoke('plan_find_tasks', { date, keyword: '工具验证会议' }, '今天的工具验证会议几点？')
+    await page.locator('.answer').filter({ hasText: '工作规划 · 1 项' }).filter({ hasText: '18:30–19:30' }).waitFor()
+    assert.equal(await meeting.count(), 1)
+    await invoke('plan_delete_task', {}, '测试未知工具')
+    await page.getByText('助手请求的工具不可用。').waitFor()
+    assert.equal(await meeting.count(), 1)
+    await invoke('plan_schedule_today', {}, '重新安排剩下的工作')
+    const latest = page.locator('.message').last()
+    await latest.locator('.answer').filter({ hasText: /避开已有的固定日程|没有需要安排的任务/ }).waitFor()
+    assert.equal(await latest.locator('.evt').filter({ hasText: '工具验证会议' }).count(), 0)
+    if (await latest.locator('.chatcard').count()) await latest.getByText('取消').click()
+    await toggleRight()
+  } finally {
+    server.close()
+  }
+}
 async function run() {
   app = await electron.launch({
     executablePath: exe,
@@ -41,21 +194,723 @@ const shot = async (name) => {
 }
 const click = async (selector) => page.locator(selector).first().click()
 const go = (name) => click('.sidebar button:has-text("' + name + '")')
+async function applyTheme(theme) {
+  await click('.workspace')
+  await click('#user-menu button:has-text("设置")')
+  await page.locator('.prefs nav').getByText('外观').click()
+  await page.locator('.prefs').getByText(theme, { exact: true }).click()
+  await click('.prefs form .primary')
+  await page.getByText('外观已保存').waitFor()
+  await page.keyboard.press('Escape')
+}
+async function checkLiquidDates(view, strip) {
+  const selected = strip.locator('button[aria-pressed=true]')
+  await view.emulateMedia({ reducedMotion: 'no-preference' })
+  try {
+    const result = await strip.evaluate(async (track) => {
+      const buttons = track.querySelectorAll('button')
+      const original = track.querySelector('[aria-pressed=true]')
+      const target = original === buttons[0] ? buttons[6] : buttons[0]
+      const path = track.querySelector('.water path')
+      target.click()
+      await Promise.resolve()
+      for (const animation of track.getAnimations({ subtree: true })) {
+        animation.pause()
+        animation.currentTime = animation.effect.getTiming().duration * 0.38
+      }
+      const width = path.getBBox().width
+      original.click()
+      await Promise.resolve()
+      return { width, cell: target.offsetWidth, reversed: path.getBBox().width }
+    })
+    assert.ok(result.width > result.cell * 1.4, 'The liquid bridge should stretch beyond one day')
+    assert.ok(Math.abs(result.width - result.reversed) < 1, 'Reversing should preserve the outline')
+    await checkGlass(selected)
+    await view.emulateMedia({ reducedMotion: 'reduce' })
+    const count = await strip.evaluate(async (track) => {
+      const original = track.querySelector('[aria-pressed=true]')
+      track.querySelector('[aria-pressed=false]').click()
+      await Promise.resolve()
+      const animations = track.querySelector('.water path').getAnimations().length
+      original.click()
+      return animations
+    })
+    assert.equal(count, 0)
+    await checkGlass(selected)
+  } finally {
+    await view.emulateMedia({ reducedMotion: null })
+  }
+}
+async function checkTodayFlow(strip) {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  try {
+    const today = strip.locator('[aria-current=date]')
+    const neighbor = strip.locator('button:has(+ [aria-current=date]), [aria-current=date] + button').first()
+    for (const target of [neighbor, today]) {
+      const sample = await target.evaluate(async (button) => {
+        const track = button.closest('.glass-track')
+        const marker = track.querySelector('[aria-current=date]')
+        const opacity = () => Number(getComputedStyle(marker, '::before').opacity)
+        const before = opacity()
+        button.click()
+        await Promise.resolve()
+        const animations = track.getAnimations({ subtree: true })
+        const seek = (fraction) => {
+          for (const a of animations) {
+            a.pause()
+            a.currentTime = a.effect.getTiming().duration * fraction
+          }
+          return opacity()
+        }
+        const start = seek(0)
+        const middle = seek(0.38)
+        const width = track.querySelector('.water path').getBBox().width
+        const end = seek(0.95)
+        animations.forEach((a) => a.finish())
+        return { before, start, middle, end, width, cell: button.offsetWidth }
+      })
+      assert.equal(sample.start, sample.before, 'Today should not flash when switching dates')
+      assert.ok(sample.middle < 0.01, 'The today marker must not obscure the liquid bridge')
+      assert.ok(sample.width > sample.cell * 1.4)
+      assert.equal(sample.end, target === today ? 0 : 1)
+      await checkGlass(target)
+    }
+  } finally {
+    await page.emulateMedia({ reducedMotion: null })
+  }
+}
+async function checkWidgetScroll() {
+  const grid = page.getByRole('region', { name: '我的组件' })
+  const bounds = await grid.boundingBox()
+  const positions = () => page.locator('.hero, .board .toolbar, .widget-grid .tile:first-child')
+    .evaluateAll((items) => items.map((el) => el.getBoundingClientRect().top))
+  const [hero, toolbar, card] = await positions()
+  await page.mouse.move(bounds.x + 10, bounds.y + bounds.height / 2)
+  await page.mouse.wheel(0, 500)
+  await page.waitForFunction(() => document.querySelector('.widget-grid').scrollTop > 0)
+  const [newHero, newToolbar, newCard] = await positions()
+  assert.deepEqual([newHero, newToolbar], [hero, toolbar])
+  assert.ok(newCard < card)
+  await grid.evaluate((el) => el.scrollTo(0, 0))
+}
+async function verifyWidgets() {
+  const board = page.locator('.board')
+  const edit = board.getByRole('button', { name:'编辑', exact:true })
+  const month = board.locator('.plan-month')
+  const agenda = board.locator('.plan-agenda')
+  const monthFirst = async () => (await month.boundingBox()).x < (await agenda.boundingBox()).x
+  assert.equal(await monthFirst(), false)
+  assert.equal(await board.locator('.widget-photo').count(), 2)
+  await checkCardTilt(board.locator('.frost.large'))
+  await checkLiquidDates(page, agenda.locator('.strip'))
+  await checkTodayFlow(agenda.locator('.strip'))
+  for (const dates of [agenda.locator('.strip'), month.locator('.dates')]) {
+    const today = dates.locator('[aria-current=date]')
+    await dates.locator('button:not([aria-current=date])').last().click()
+    await checkGlass(dates.locator('[aria-pressed=true]'))
+    assert.ok(await today.evaluate((el) => getComputedStyle(el, '::before').backdropFilter.includes('blur')))
+    await today.click()
+    await checkGlass(today)
+    assert.ok(await today.evaluate((el) => {
+      const marker = getComputedStyle(el, '::before')
+      return marker.content === 'none' || marker.opacity === '0'
+    }))
+  }
+  await month.getByTitle('下月').click()
+  await checkGlass(month.locator('[aria-pressed=true]'))
+  assert.equal(await month.locator('[aria-pressed=true]').getAttribute('aria-label'),
+    await agenda.locator('[aria-pressed=true]').getAttribute('aria-label'))
+  await agenda.getByText('今天', {exact:true}).click()
+  const checked = agenda.getByRole('checkbox').first()
+  const title = await checked.getAttribute('aria-label')
+  await checked.click()
+  const changed = agenda.getByRole('checkbox',{name:title})
+  await board.locator('.finished').getByText(title).waitFor()
+  await changed.click()
+  await board.locator('.entry:not(.finished)').getByText(title).waitFor()
+  await edit.click()
+  const agendaHandle = board.getByRole('button', {name:'移动每周日程'})
+  await agendaHandle.press('ArrowRight')
+  assert.equal(await monthFirst(), true)
+  await board.getByText('取消').click()
+  assert.equal(await monthFirst(), false)
+  await edit.click()
+  await shot('widget-edit')
+  await agendaHandle.dragTo(board.getByRole('button',{name:'移动月历概览'}))
+  assert.equal(await monthFirst(), true)
+  await board.getByRole('button', { name:'保存', exact:true }).click()
+  await edit.waitFor()
+  await page.reload()
+  await edit.waitFor()
+  assert.equal(await monthFirst(), true)
+  await board.getByText('管理组件').click()
+  const settings = page.locator('.prefs')
+  const option = settings.getByRole('switch',{name:'每周日程'})
+  await option.waitFor()
+  await shot('widget-settings')
+  // Change both switches before the first workspace write resolves.
+  await settings.locator('.library input:checked').evaluateAll((inputs) => {
+    for (const input of inputs) input.click()
+  })
+  assert.equal(await settings.locator('.library input:checked').count(), 0)
+  assert.equal(await settings.locator('.savebar').count(), 0)
+  await page.keyboard.press('Escape')
+  await board.getByText('添加组件').click()
+  await settings.getByRole('switch',{name:'月历概览'}).check()
+  await option.check()
+  await page.keyboard.press('Escape')
+  await edit.waitFor()
+  await agenda.waitFor()
+  await page.reload()
+  await agenda.waitFor()
+  assert.equal(await monthFirst(), true)
+}
+async function checkGlass(target) {
+  const aligned = await target.evaluate(async (element) => {
+    const track = element.closest('.glass-track')
+    const item = element.closest('.glass-track > *')
+    // A focus transition can replace an in-flight hover transition.
+    await Promise.allSettled(track.getAnimations({ subtree: true }).map((a) => a.finished))
+    const style = getComputedStyle(track, '::before')
+    const transform = new DOMMatrix(style.transform)
+    return (
+      style.opacity === '1' &&
+      Math.abs(transform.m41 - item.offsetLeft) < 1 &&
+      Math.abs(transform.m42 - item.offsetTop) < 1 &&
+      Math.abs(parseFloat(style.width) - item.offsetWidth) < 1 &&
+      Math.abs(parseFloat(style.height) - item.offsetHeight) < 1
+    )
+  })
+  assert.ok(aligned, 'Glass slider should match ' + target)
+}
+async function checkMarketGlass() {
+  const cards = await page.locator('.market .product').evaluateAll((items) =>
+    items.map((item) => {
+      const glass = getComputedStyle(item, '::before')
+      const edge = getComputedStyle(item, '::after')
+      const actions = item.querySelector('.product-actions')
+      const description = item.querySelector('p')
+      const buttons = [...actions.querySelectorAll('button')]
+      return actions.offsetLeft === description.offsetLeft &&
+        actions.offsetTop >= description.offsetTop + description.offsetHeight &&
+        item.lastElementChild === actions && buttons.length > 0 && buttons.every((button) =>
+        getComputedStyle(button, '::before').backdropFilter.includes('blur')
+      ) && glass.content !== 'none' && glass.backdropFilter.includes('blur') &&
+        edge.content !== 'none' && edge.pointerEvents === 'none'
+    })
+  )
+  assert.ok(cards.length && cards.every(Boolean), 'Each glass card should have its actions at bottom left')
+}
+async function checkCardTilt(card) {
+  await card.scrollIntoViewIfNeeded()
+  const icon = card.locator('.app-icon')
+  const iconGlint = () =>
+    icon.evaluate((el) => {
+      const style = getComputedStyle(el, '::after')
+      return {
+        masked: style.maskImage.includes(el.querySelector('img').currentSrc),
+        position: style.backgroundPosition,
+        content: style.content,
+      }
+    })
+  const { x, y, width, height } = await card.boundingBox()
+  const reflection = await card.evaluate((el) => getComputedStyle(el, '::before').backgroundPosition)
+  async function move(u, v) {
+    await page.mouse.move(x + width * u, y + height * v)
+    return card.evaluate(async (el) => {
+      await new Promise(requestAnimationFrame)
+      await Promise.allSettled(el.getAnimations().map((animation) => animation.finished))
+      const transform = getComputedStyle(el).transform
+      const matrix = new DOMMatrix(transform === 'none' ? undefined : transform)
+      return { horizontal: matrix.m13, vertical: matrix.m23, flat: matrix.isIdentity }
+    })
+  }
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  try {
+    for (const u of [0.1, 0.9]) {
+      for (const v of [0.1, 0.9]) {
+        const { horizontal, vertical } = await move(u, v)
+        assert.ok(horizontal * (u - 0.5) > 0 && vertical * (v - 0.5) > 0)
+      }
+    }
+    assert.equal(await card.evaluate((el) => getComputedStyle(el, '::before').backgroundPosition), reflection)
+    const center = await move(0.5, 0.5)
+    assert.ok(Math.abs(center.horizontal) < 0.005 && Math.abs(center.vertical) < 0.005)
+    const glint = await iconGlint()
+    assert.ok(glint.masked, 'The highlight mask must resolve to the displayed icon')
+    await move(0.9, 0.1)
+    assert.notEqual((await iconGlint()).position, glint.position)
+    assert.ok((await move(-0.05, 0.5)).flat)
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    assert.ok((await move(0.1, 0.1)).flat)
+    assert.equal((await iconGlint()).content, 'none')
+  } finally {
+    await page.emulateMedia({ reducedMotion: null })
+  }
+}
+async function checkAppTheme(view, dark) {
+  await view.waitForFunction(
+    (expected) => document.documentElement.dataset.awhTheme === expected,
+    dark ? 'dark' : 'light',
+    { timeout: 2500, polling: 100 }
+  )
+  const style = await view.evaluate(() => {
+    const root = getComputedStyle(document.documentElement)
+    return { foreground: root.color, background: root.backgroundColor }
+  })
+  if (dark) {
+    assert.equal(style.background, 'rgb(27, 32, 43)')
+    assert.equal(style.foreground, 'rgb(237, 241, 252)')
+  } else {
+    assert.equal(style.foreground, 'rgb(29, 35, 49)')
+  }
+}
+async function checkDropdown(select, name) {
+  await select.click()
+  await page.locator('select:open').waitFor()
+  const option = select.locator('option').first()
+  await option.hover()
+  const first = await option.boundingBox()
+  const last = await select.locator('option').last().boundingBox()
+  const trigger = await select.boundingBox()
+  const panel = await select.evaluate((el) => {
+    const picker = getComputedStyle(el, '::picker(select)')
+    return {
+      width: parseFloat(picker.width),
+      inset: parseFloat(picker.paddingLeft) + parseFloat(picker.borderLeftWidth),
+    }
+  })
+  assert.ok(Math.abs(panel.width - trigger.width) < 1, name + ' menu width')
+  assert.ok(Math.abs(first.x - panel.inset - trigger.x) < 1, name + ' menu alignment')
+  const y = Math.min(trigger.y, first.y) - 20
+  await page.screenshot({
+    path: 'test-results/dropdown-' + name + '.png',
+    scale: 'css',
+    clip: {
+      x: Math.min(first.x, trigger.x) - 26,
+      y,
+      width: Math.max(first.width, trigger.width) + 52,
+      height: Math.max(trigger.y + trigger.height, last.y + last.height) - y + 28,
+    },
+  })
+  assert.equal(await option.evaluate((opt) => getComputedStyle(opt).borderRadius), '8px')
+  await page.keyboard.press('Escape')
+  await page.locator('select:open').waitFor({ state: 'hidden' })
+  assert.ok(await select.isVisible())
+}
 try {
   await run()
   await shot('home')
+  const weekArrows = page.getByRole('group', { name: '切换周' })
+  await weekArrows.getByTitle('上周').hover()
+  await checkGlass(weekArrows.getByTitle('上周'))
+  await weekArrows.getByTitle('下周').hover()
+  await checkGlass(weekArrows.getByTitle('下周'))
+  await page.locator('.hero h1').hover()
+  await weekArrows.locator('button').first().focus()
+  await page.keyboard.press('Tab')
+  await checkGlass(weekArrows.getByTitle('下周'))
+  await verifyWidgets()
+  const menu = page.locator('#user-menu')
+  const checkUserArea = async (compact = false) => {
+    const user = await page.locator('.workspace').boundingBox()
+    const avatar = await page.locator('.workspace .avatar').boundingBox()
+    const list = await page.locator('.sidebar .appList').boundingBox()
+    const rail = await page.locator('.sidebar').boundingBox()
+    assert.ok(rail.y + rail.height - (list.y + list.height) <= 46)
+    assert.ok(user.height >= 32 && user.height <= 36)
+    assert.equal(avatar.width, 22)
+    assert.equal(avatar.height, 22)
+    assert.equal(user.x, rail.x)
+    const border = await page
+      .locator('.sidebar')
+      .evaluate((el) => parseFloat(getComputedStyle(el).borderRightWidth))
+    assert.ok(Math.abs(user.width + border - rail.width) < 0.1)
+    if (compact) {
+      assert.equal(await page.locator('.workspace > .i').count(), 0)
+      assert.ok(Math.abs(avatar.x + avatar.width / 2 - user.x - user.width / 2) < 1)
+    } else {
+      const arrow = await page.locator('.workspace > .i').boundingBox()
+      assert.ok(Math.abs(user.x + user.width - arrow.x - arrow.width - 8) < 0.1)
+    }
+    for (const x of [user.x + 1, user.x + user.width - 1]) {
+      await page.mouse.move(x, user.y + user.height / 2)
+      assert.equal(await page.locator('.workspace:hover').count(), 1)
+    }
+    const highlight = await page.locator('.workspace').evaluate((el) => {
+      const css = getComputedStyle(el)
+      return [css.backgroundClip, css.borderLeftWidth, css.borderRightWidth, css.borderRadius]
+    })
+    assert.deepEqual(highlight, ['padding-box', '4px', '4px', '13px / 9px'])
+  }
+  await checkUserArea()
+  assert.equal(await page.locator('.sidebar .nav:has-text("设置")').count(), 0)
+  await click('.workspace')
+  await menu.waitFor()
+  assert.deepEqual(await menu.locator('button').allTextContents(), ['个人资料', '设置', '帮助', '退出登录'])
+  const bounds = await menu.boundingBox()
+  const opener = await page.locator('.workspace').boundingBox()
+  assert.equal(bounds.x - opener.x, 4)
+  assert.ok(Math.abs(opener.x + opener.width - bounds.x - bounds.width - 4) < 0.1)
+  assert.ok(bounds.y + bounds.height < opener.y)
+  const checkMenuHeader = async () => {
+    const rows = await page
+      .locator('.workspace, #user-menu .user-heading, #user-menu button')
+      .evaluateAll((elements) =>
+        elements.map((el) => {
+          const icon = el.querySelector('.avatar, .i').getBoundingClientRect()
+          const label = el.querySelector('.cut') ?? el.lastChild
+          const range = document.createRange()
+          range.selectNodeContents(label)
+          const style = getComputedStyle(label instanceof Element ? label : el)
+          return [
+            icon.width,
+            icon.height,
+            Math.round(icon.x),
+            Math.round(range.getBoundingClientRect().x),
+            style.fontSize,
+            style.fontWeight,
+          ]
+        })
+      )
+    assert.equal(rows[0][4], '15px')
+    for (const row of rows.slice(1)) assert.deepEqual(rows[0], row)
+    const divider = await menu.locator('hr').first().boundingBox()
+    assert.ok(divider.y - (await menu.boundingBox()).y <= 36)
+  }
+  await checkMenuHeader()
+  await shot('user-menu')
+  await page.keyboard.press('ArrowDown')
+  assert.equal(await page.locator(':focus').innerText(), '设置')
+  await page.keyboard.press('Escape')
+  await menu.waitFor({ state: 'hidden' })
+  const checkUserFocus = async () => {
+    const button = page.locator('.workspace:focus-visible')
+    await button.waitFor()
+    assert.equal(await button.evaluate((el) => getComputedStyle(el).outlineStyle), 'none')
+    const outline = await button
+      .locator('.avatar')
+      .evaluate((el) => getComputedStyle(el).outlineWidth)
+    assert.equal(outline, '2px')
+  }
+  await checkUserFocus()
+  await click('.workspace')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('ArrowDown')
+  assert.equal(await page.locator(':focus').innerText(), '帮助')
+  await page.keyboard.press('Enter')
+  const help = page.getByRole('dialog', { name: '帮助', exact: true })
+  const guideTopic = help.getByRole('button', { name: /上传应用指南/ })
+  await guideTopic.waitFor()
+  await shot('help')
+  await guideTopic.click()
+  const guide = page.getByRole('dialog', { name: '上传应用指南', exact: true })
+  const chapters = guide.getByRole('group', { name: '指南章节' })
+  await guide.getByRole('heading', { name: '从一份脚本开始' }).waitFor()
+  await shot('upload-guide')
+  await guide.getByRole('button', { name: '下一节，编写脚本' }).click()
+  // Do not replace the user's clipboard while exercising both copy buttons.
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText: async (text) => { window.copiedText = text } },
+  }))
+  await guide.getByRole('button', { name: '复制示例脚本' }).click()
+  await guide.getByRole('status').getByText('已复制').waitFor()
+  const guideScript = await page.evaluate(() => window.copiedText)
+  assert.equal(guideScript, readFileSync('docs/examples/我的便签.js', 'utf8'))
+  await chapters.getByText('应用包结构').click()
+  await guide.getByRole('button', { name: '复制清单' }).click()
+  const guideManifest = await page.evaluate(() => window.copiedText)
+  assert.equal(JSON.parse(guideManifest).entry, 'main.js')
+  await page.evaluate(() => { delete navigator.clipboard; delete window.copiedText })
+  await chapters.getByText('权限与数据').click()
+  await guide.getByText(/local-my-notes/).waitFor()
+  await chapters.getByText('更新与排错').click()
+  await guide.getByRole('button', { name: '返回帮助' }).click()
+  assert.ok(await guideTopic.evaluate((el) => document.activeElement === el))
+  await page.keyboard.press('Escape')
+  await checkUserFocus()
+  await click('.workspace')
+  await menu.getByText('个人资料').click()
+  const pref = page.locator('.prefs')
+  const category = (name) => pref.locator('nav').getByText(name, { exact: true }).click()
+  const editProfile = () => page.getByRole('button', { name: '编辑', exact: true })
+  const saveProfile = () => page.getByRole('button', { name: '保存', exact: true })
+  const profileLayout = () =>
+    page.locator('.prefs .person .avatar, .formgrid :is(dd, input, textarea), .usage').evaluateAll(
+      (elements) => elements.map((el) => {
+        const style = getComputedStyle(el)
+        return {
+          bounds: el.getBoundingClientRect().toJSON(),
+          textLeft: parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft),
+          textRight: parseFloat(style.borderRightWidth) + parseFloat(style.paddingRight),
+        }
+      })
+    )
+  const checkReadOnlyProfile = async () => {
+    await editProfile().waitFor()
+    assert.equal(await page.locator('.formgrid dd').count(), 3)
+    assert.equal(await page.locator('.formgrid input, .formgrid textarea').count(), 0)
+    assert.equal(await page.locator('.person button, .person input, .gallery, .crop').count(), 0)
+    assert.equal(await saveProfile().count(), 0)
+  }
+  const checkProfileHeader = async () => {
+    const centered = await page.locator('.person').evaluate((header) => {
+      const bounds = header.getBoundingClientRect()
+      const center = bounds.x + bounds.width / 2
+      const avatar = header.querySelector('.avatar').getBoundingClientRect()
+      const range = document.createRange()
+      const text = (selector) => {
+        range.selectNodeContents(header.querySelector(selector))
+        return range.getBoundingClientRect()
+      }
+      const name = text('strong')
+      const job = text('p')
+      return (
+        [avatar, name, job].every((rect) => Math.abs(rect.x + rect.width / 2 - center) < 1) &&
+        avatar.bottom < name.top && name.bottom < job.top
+      )
+    })
+    assert.ok(centered, 'Avatar, name and occupation should be stacked and centered')
+  }
+  await checkReadOnlyProfile()
+  const initialLayout = await profileLayout()
+  for (const field of await pref.locator('.formgrid dd').all()) {
+    await field.click()
+    assert.deepEqual(
+      await field.evaluate((el) => {
+        const style = getComputedStyle(el)
+        return [style.outlineStyle, style.borderColor]
+      }),
+      ['none', 'rgba(0, 0, 0, 0)']
+    )
+  }
+  await editProfile().click()
+  assert.equal(await pref.locator('.formgrid dd').count(), 0)
+  assert.deepEqual(
+    await pref.locator('.formgrid input, .formgrid textarea').evaluateAll((fields) =>
+      fields.map((field) => field.spellcheck)
+    ),
+    [false, false, false]
+  )
+  assert.notEqual(await pref.getByLabel('称呼').evaluate((el) => getComputedStyle(el).outlineStyle), 'none')
+  assert.deepEqual(await profileLayout(), initialLayout)
+  await saveProfile().click()
+  await editProfile().click()
+  assert.equal(await editProfile().count(), 0)
+  await pref.getByLabel('称呼').fill('胡琪炜')
+  assert.equal(await pref.locator('.portrait .avatar').innerText(), 'H')
+  await pref.getByRole('button', { name: '更换头像' }).click()
+  const gallery = pref.locator('#avatars')
+  assert.equal(await gallery.locator('.choices button').count(), 16)
+  await gallery.getByRole('button', { name: '青绿微风' }).click()
+  await pref.locator('.portrait [data-preset="preset:oil-1"]').waitFor()
+  await gallery
+    .locator('.preset img')
+    .first()
+    .evaluate((img) => img.decode())
+  await shot('avatar-library')
+  await gallery.getByRole('button', { name: '默认首字母' }).click()
+  await pref.getByLabel('称呼').fill('小胡')
+  assert.equal(await pref.locator('.portrait .avatar').innerText(), 'X')
+  await pref.getByLabel('职业').fill('产品设计师')
+  await pref.getByLabel('个人简介').fill('喜欢设计桌面工作台')
+  await pref.locator('input[type=file]').setInputFiles('frontend/public/icon.png')
+  await pref.locator('.crop img').waitFor()
+  await category('使用活动')
+  await pref.getByText('继续编辑').click()
+  await saveProfile().click()
+  await page.getByText('基本资料已保存').waitFor()
+  await checkReadOnlyProfile()
+  assert.deepEqual(await pref.locator('.formgrid dd').allTextContents(), [
+    '小胡',
+    '产品设计师',
+    '喜欢设计桌面工作台',
+  ])
+  await checkProfileHeader()
+  assert.deepEqual(await profileLayout(), initialLayout)
+  await shot('profile')
+  await category('使用活动')
+  await pref.getByText('暂无使用记录。', { exact: false }).waitFor()
+  await category('智能体偏好')
+  assert.equal(await pref.locator('[role=switch]:disabled').count(), 3)
+  await pref.getByLabel('回复风格').selectOption({ label: '先给结论' })
+  await pref.getByLabel('自定义指令').fill('分步骤说明')
+  await click('.prefs form .primary')
+  await page.getByText('智能体偏好已保存').waitFor()
+  await shot('agent')
+  await page.keyboard.press('Escape')
+  await page.locator('.workspace img.avatar').waitFor()
+  await page.locator('.workspace .cut', { hasText: '小胡' }).waitFor()
+  await click('.workspace')
+  await menu.getByText('设置').click()
+  await pref.getByText('启动与窗口').waitFor()
+  const startup = pref.getByRole('combobox', { name: /启动时打开/ })
+  await checkDropdown(startup, 'light')
+  await startup.press('Space')
+  await page.locator('select:open').waitFor()
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  assert.equal(await startup.inputValue(), '上次打开的标签页')
+  await checkDropdown(startup, 'long')
+  await pref.getByRole('button', { name: '取消', exact: true }).click()
+  assert.equal(await startup.inputValue(), '工作台首页')
+  await category('外观')
+  const backgrounds = pref.getByRole('group', { name: '工作台背景' })
+  const background = (name) => backgrounds.getByRole('button', { name })
+  assert.equal(await background('云山日出').getAttribute('aria-pressed'), 'true')
+  assert.equal(await backgrounds.locator('img').count(), 7)
+  await backgrounds
+    .locator('img')
+    .evaluateAll((images) => Promise.all(images.map((im) => im.decode())))
+  await background('无背景').click()
+  await pref.getByRole('button', { name: '取消', exact: true }).click()
+  assert.equal(await background('云山日出').getAttribute('aria-pressed'), 'true')
+  await background('动漫列车').click()
+  await backgrounds.screenshot({ path: 'test-results/backgrounds.png', scale: 'css' })
+  await pref.getByText('深色', { exact: true }).click()
+  await page.locator('html.night').waitFor()
+  assert.equal(
+    await pref.locator('h1').evaluate((el) => getComputedStyle(el).color),
+    'rgb(237, 241, 252)'
+  )
+  await shot('appearance')
+  await click('.prefs form .primary')
+  await page.getByText('外观已保存').waitFor()
+  await page.keyboard.press('Escape')
+  await page.locator('.hero img[src$="train.webp"]').evaluate((img) => img.decode())
+  await shot('dark-home')
+  await page.locator('.hero').screenshot({ path: 'test-results/train-banner.png', scale: 'css' })
+  await click('.workspace')
+  await menu.getByText('个人资料').click()
+  await editProfile().click()
+  await pref.getByRole('button', { name: '更换头像' }).click()
+  await pref.getByRole('button', { name: '蓝调耳机' }).click()
+  await shot('avatar-library-dark')
+  await pref.getByRole('button', { name: '取消', exact: true }).click()
+  await pref.locator('.person img.avatar').waitFor()
+  await checkReadOnlyProfile()
+  await page.keyboard.press('Escape')
+  const userButton = page.locator('.workspace')
+  await userButton.hover()
+  const userRect = await userButton.boundingBox()
+  const clip = { ...userRect, y: userRect.y - 16, height: userRect.height + 20 }
+  await page.screenshot({ path: 'test-results/user-hover.png', clip, animations: 'disabled' })
+  await userButton.click()
+  await menu.waitFor()
+  await checkMenuHeader()
+  const menuTop = (await menu.boundingBox()).y - 8
+  await page.screenshot({
+    path: 'test-results/user-menu-dark.png',
+    clip: {
+      x: userRect.x,
+      y: menuTop,
+      width: userRect.width,
+      height: userRect.y + userRect.height + 4 - menuTop,
+    },
+    animations: 'disabled',
+  })
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Escape')
+  await checkUserFocus()
+  await page.screenshot({ path: 'test-results/user-focus.png', clip, animations: 'disabled' })
+  await click('.workspace')
+  await menu.getByText('设置').click()
+  await checkDropdown(startup, 'dark')
+  await category('外观')
+  assert.equal(await background('动漫列车').getAttribute('aria-pressed'), 'true')
+  await background('卡通双猫').click()
+  await pref.getByText('浅色', { exact: true }).click()
+  await click('.prefs form .primary')
+  await page.locator('html:not(.night)').waitFor()
+  await category('工作空间')
+  await pref.getByText('当前位置').waitFor()
+  await page.keyboard.press('Escape')
+  await page.locator('.hero img[src$="cats.webp"]').evaluate((img) => img.decode())
+  await page.locator('.hero').screenshot({ path: 'test-results/cats-banner.png', scale: 'css' })
   await click('[title=新建待办]')
+  await checkDropdown(page.locator('.modal select'), 'task')
   await page.fill('input[placeholder=输入标题]', '本地保存验证')
   await click('.modal .primary')
   await page.getByText('本地保存验证').first().waitFor()
+  await verifyHomeAssistant()
   await go('应用市场')
+  await checkNoRightSidebar()
+  await page.locator('.product').first().waitFor()
+  assert.deepEqual(await page.locator('.product h3').allTextContents(), ['工作规划'])
+  assert.deepEqual(await page.locator('.appList .cut').allTextContents(), ['工作规划'])
+  await click('[title=刷新]')
+  await page.getByText('应用目录已刷新').waitFor()
+  assert.deepEqual(await page.locator('.product h3').allTextContents(), ['工作规划'])
   await shot('market')
+  await checkMarketGlass()
+  await checkCardTilt(page.locator('.market .product').first())
+  await checkGlass(page.locator('.tab.live'))
+  const filters = page.getByRole('group', { name: '应用筛选' })
+  const official = filters.getByText('官方内置')
+  await official.click()
+  await checkGlass(official)
+  await filters.screenshot({ path: 'test-results/glass-tabs.png', scale: 'css' })
+  await filters.getByText('本地应用').click()
+  await filters.getByText('已安装').click()
+  await checkGlass(filters.getByText('已安装'))
+  await filters.getByText('全部应用').click()
+  const marketCard = (name) => page.locator('.product').filter({ has: page.getByText(name, { exact: true }) })
+  const cardAction = (name, action) => marketCard(name).getByRole('button', { name: action, exact: true })
+  const actionLabels = (name) => marketCard(name).getByRole('button').allInnerTexts()
+  assert.deepEqual(await actionLabels('工作规划'), ['配置', '卸载'])
+  const cover = (name) => marketCard(name).locator('.card-photo').evaluate((el) => getComputedStyle(el).backgroundImage)
+  const planCover = await cover('工作规划')
+  assert.match(planCover, /^url\("data:image\/webp;base64,/)
+  await cardAction('工作规划', '配置').click()
+  await pref.getByRole('heading', { name: '工作规划', exact: true }).waitFor()
+  await pref.getByRole('switch', { name: '月历概览' }).waitFor()
+  await shot('app-config')
+  await pref.getByRole('switch', { name: '今日待办' }).check()
+  await pref.getByLabel('小号卡片背景图').setInputFiles('frontend/public/plan.png')
+  await pref.getByRole('button', { name: '恢复小号默认背景' }).waitFor()
+  assert.equal(await pref.locator('.savebar').count(), 0)
+  await page.keyboard.press('Escape')
+  await go('工作台')
+  const customCover = page.locator('.board .small .widget-photo')
+  assert.notEqual('url("' + await customCover.getAttribute('src') + '")', planCover)
+  await go('应用市场')
+  await cardAction('工作规划', '配置').click()
+  await pref.getByRole('switch', { name: '今日待办' }).uncheck()
+  await pref.getByRole('button', { name: '恢复小号默认背景' }).click()
+  await pref.getByText('全部应用', { exact: true }).click()
+  await pref.locator('.app-entry').filter({ hasText: '工作规划' }).click()
+  await pref.getByText('返回应用市场').click()
   await click('.meet .primary')
+  await page.fill('input[placeholder*=清单名称]', '草稿验证')
+  await click('.modal button:has-text("配置模型")')
+  await pref.getByLabel('完整请求地址').waitFor()
+  await page.keyboard.press('Escape')
+  await page.locator('dialog[open] input[placeholder*=清单名称]').waitFor()
+  assert.equal(await page.locator('input[placeholder*=清单名称]').inputValue(), '草稿验证')
   await page.fill('input[placeholder*=清单名称]', '出差准备')
   await page.fill('textarea[placeholder*=初始事项]', '整理文件')
   await click('.modal .primary')
-  await click('[title=管理出差准备]')
+  assert.notEqual(await cover('出差准备'), planCover)
+  assert.deepEqual(await actionLabels('出差准备'), ['安装', '移除'])
+  await checkMarketGlass()
+  await shot('market-with-covers')
+  await cardAction('工作规划', '配置').click()
+  await pref.getByText('全部应用', { exact: true }).click()
+  await pref.locator('.app-entry').filter({ hasText: '工作规划' }).waitFor()
+  assert.equal(await pref.locator('.app-entry').filter({ hasText: '出差准备' }).count(), 0)
+  await page.keyboard.press('Escape')
+  await cardAction('出差准备', '安装').click()
   await click('.modal .primary')
+  await cardAction('出差准备', '配置').waitFor()
+  assert.deepEqual(await actionLabels('出差准备'), ['配置', '卸载', '移除'])
+  await cardAction('出差准备', '配置').click()
+  await pref.getByRole('switch', { name: '快捷入口' }).check()
+  await page.keyboard.press('Escape')
+  await cardAction('出差准备', '配置').click()
+  assert.ok(await pref.getByRole('switch', { name: '快捷入口' }).isChecked())
+  await pref.getByRole('switch', { name: '快捷入口' }).uncheck()
+  await page.keyboard.press('Escape')
   await go('出差准备')
   await page.waitForTimeout(500)
   const custom = app
@@ -63,30 +918,149 @@ try {
     .pages()
     .find((w) => w.url().startsWith('awh:'))
   await custom.getByText('整理文件').first().waitFor({ timeout: 3000 })
+  await toggleRight()
+  assert.equal(await sideTab('今日待办').count(), 0)
+  await checkGlass(sideTab('应用信息'))
+  await page.locator('#right-sidebar').getByRole('heading', { name: '出差准备' }).waitFor()
+  await toggleRight()
+  await checkAppTheme(custom, false)
+  await applyTheme('深色')
+  await checkAppTheme(custom, true)
+  await click('.workspace')
+  await menu.getByText('设置').click()
+  await category('外观')
+  await pref.getByText('浅色', { exact: true }).click()
+  await checkAppTheme(custom, false)
+  await pref.getByRole('switch', { name: '减少动态效果' }).check()
+  await custom.locator('html[data-awh-reduce]').waitFor({ state: 'attached' })
+  assert.equal(
+    await page.locator('.tabs').evaluate((el) => getComputedStyle(el, '::before').transitionDuration),
+    '0s'
+  )
+  await pref.getByText('取消', { exact: true }).click()
+  await custom.locator('html[data-awh-reduce]').waitFor({ state: 'detached' })
+  await page.keyboard.press('Escape')
+  await checkAppTheme(custom, true)
+  await custom.screenshot({ path: 'test-results/dark-checklist.png', scale: 'css' })
   await custom.locator('.box').first().click()
   await custom.getByText('累计 1 天').first().waitFor({ timeout: 3000 })
   await click('[aria-label=关闭出差准备]')
   await go('应用市场')
-  await click('[title=管理智能笔记]')
+  await cardAction('出差准备', '卸载').waitFor()
+  await checkMarketGlass()
+  await shot('dark-market')
+  await click('.workspace')
+  await menu.getByText('帮助').click()
+  await guideTopic.click()
+  await chapters.getByText('应用包结构').click()
+  await page.waitForTimeout(350)
+  await shot('upload-guide-dark')
+  await guide.getByRole('button', { name: '关闭帮助' }).click()
+  await cardAction('出差准备', '卸载').click()
+  const retention = page.locator('.modal .retention')
+  assert.ok(await retention.getByLabel('保留应用文件').isChecked())
+  assert.ok(await retention.getByLabel('保留应用数据').isChecked())
+  await retention.getByLabel('保留应用数据').uncheck()
+  await retention.getByRole('alert').waitFor()
+  await shot('uninstall-local')
+  await page.keyboard.press('Escape')
+  await cardAction('工作规划', '卸载').click()
+  assert.equal(await retention.getByLabel('保留应用文件').count(), 0)
+  assert.ok(await retention.getByLabel('保留应用数据').isChecked())
   await click('.modal .btn.danger')
-  await page.locator('.sidebar button:has-text("智能笔记")').waitFor({ state: 'hidden' })
-  await click('[title=管理智能笔记]')
+  await page.locator('.sidebar button:has-text("工作规划")').waitFor({ state: 'hidden' })
+  assert.deepEqual(await actionLabels('工作规划'), ['安装'])
+  await cardAction('工作规划', '安装').click()
   await click('.modal .primary')
-  await page.locator('.sidebar button:has-text("智能笔记")').waitFor()
+  await page.locator('.sidebar button:has-text("工作规划")').waitFor()
   await go('工作规划')
+  const toggle = page.locator('header [aria-controls="right-sidebar"]')
+  assert.equal(await toggle.innerText(), '')
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
+  await toggleRight()
+  await checkGlass(sideTab('今日待办'))
+  await sideTab('应用信息').click()
+  await page.locator('#right-sidebar').getByText('应用配置').waitFor()
+  await sideTab('应用信息').press('ArrowRight')
+  await checkGlass(sideTab('AI 助手'))
+  const draftInput = page.locator('#right-sidebar textarea')
+  await draftInput.fill('未发送的草稿')
+  await go('工作台')
+  await checkNoRightSidebar()
+  await go('应用市场')
+  await checkNoRightSidebar()
+  await go('工作规划')
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true')
+  await sideTab('AI 助手').click()
+  assert.equal(await draftInput.inputValue(), '未发送的草稿')
+  await draftInput.fill('')
+  await sideTab('今日待办').click()
+  await toggleRight()
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
   await page.waitForTimeout(550)
-  await click('button.aik')
+  await go('工作规划')
+  await click('.workspace')
+  await menu.getByText('个人资料').click()
+  await pref.getByText('查看详情').click()
+  await pref.locator('tbody tr').first().waitFor()
+  assert.equal(await pref.locator('tbody tr').count(), 2)
+  await shot('activity')
+  const topCell = pref.locator('.heat b:nth-child(7n + 1):not(.v-1)').first()
+  await topCell.hover()
+  const outlineVisible = await topCell.evaluate((cell) => {
+    const style = getComputedStyle(cell)
+    const extent = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset)
+    const top = cell.getBoundingClientRect().top
+    return extent > 0 && top - extent >= cell.closest('.diagram').getBoundingClientRect().top
+  })
+  assert.ok(outlineVisible, 'The first heatmap row must have room for its hover outline')
+  await pref.locator('.diagram').screenshot({ path: 'test-results/heat-hover.png', scale: 'css' })
+  await pref.getByText('每周', { exact: true }).click()
+  await checkGlass(pref.locator('.modes button[aria-pressed=true]'))
+  await pref.locator('.bars').waitFor()
+  await pref.getByLabel('应用范围').selectOption('plan')
+  assert.equal(await pref.locator('tbody tr td').nth(2).innerText(), '2 次')
+  await page.keyboard.press('Escape')
+  await toggleRight()
+  await checkGlass(sideTab('今日待办'))
+  assert.ok(await page.locator('#right-sidebar [role=tablist]').evaluate((list) => {
+    const drawer = list.closest('aside').getBoundingClientRect()
+    const tabs = [...list.children].map((tab) => tab.getBoundingClientRect())
+    return tabs[0].left - drawer.left < 25 && tabs.every((tab) => tab.width < 120) &&
+      tabs.at(-1).right < drawer.right && list.scrollWidth === list.clientWidth
+  }))
+  await shot('right-sidebar')
+  await sideTab('AI 助手').click()
   await click('button:has-text("帮我安排今天")')
   await shot('planner')
   if (await page.locator('.chatcard .primary').count()) {
     await click('.chatcard .primary')
-    await page.locator('.answer').filter({ hasText: '添加到今天的日历' }).waitFor()
+    await page.locator('.answer').filter({ hasText: '已在工作规划中更新' }).waitFor()
   }
   const planner = app
     .context()
     .pages()
     .find((p) => p.url().startsWith('awh:'))
 
+  await checkAppTheme(planner, true)
+  await planner.getByTitle('分栏').click()
+  await checkGlass(planner.getByTitle('分栏'))
+  await planner.getByText('项目', { exact: true }).click()
+  await checkGlass(planner.getByText('项目', { exact: true }))
+  await planner.locator('.switch').screenshot({ path: 'test-results/glass-plan.png', scale: 'css' })
+  await planner.getByTitle('列表').click()
+  await planner.getByText('我的一天', { exact: true }).click()
+  await checkLiquidDates(planner, planner.locator('.week'))
+  await checkGlass(planner.getByTitle('列表'))
+  await planner.screenshot({ path: 'test-results/dark-plan.png', scale: 'css' })
+  await applyTheme('跟随系统')
+  assert.equal(await app.evaluate(({ nativeTheme }) => nativeTheme.themeSource), 'system')
+  await checkAppTheme(
+    planner,
+    await page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches)
+  )
+  await applyTheme('浅色')
+  await checkAppTheme(planner, false)
   await planner.screenshot({ path: 'test-results/inside.png', scale: 'css' })
   assert.ok(
     await app.evaluate(({ BrowserWindow }) =>
@@ -100,21 +1074,11 @@ try {
   await page.locator('dialog').waitFor()
   await page.keyboard.press('Escape')
   await page.locator('dialog').waitFor({ state: 'hidden' })
-  await click('button.aik')
+  await toggleRight()
   await go('工作台')
-  await click('.item')
-  await page.waitForTimeout(400)
-  const note = app
-    .context()
-    .pages()
-    .filter((p) => p.url().startsWith('awh:'))
-    .at(-1)
-  await note.locator('.editor').waitFor({ timeout: 3000 })
-  assert.equal(await note.locator('.editor input').first().inputValue(), 'AWH 产品规划书')
-  console.log('opened recent note')
-  await note.locator('.editor textarea').fill('本地笔记')
-  await note.locator('.editor .primary').click()
-  await note.getByText('本地笔记', { exact: false }).first().waitFor({ timeout: 3000 })
+  await click('.entry .cut:has-text("本地保存验证")')
+  assert.equal(await page.locator('input[placeholder=输入标题]').inputValue(), '本地保存验证')
+  await page.keyboard.press('Escape')
   const findApp = async () =>
     app.evaluate(({ webContents }) =>
       webContents
@@ -126,8 +1090,12 @@ try {
   await app.close()
   await run()
   await page.getByText('本地保存验证').first().waitFor()
-  assert.equal(await page.locator('.item:has-text("AWH 产品规划书")').count(), 1)
+  assert.equal(await page.locator('.entry:has-text("本地保存验证")').count(), 1)
+  assert.ok((await page.locator('.plan-month').boundingBox()).x < (await page.locator('.plan-agenda').boundingBox()).x)
   await go('应用市场')
+  await click('.switch button:has-text("官方内置")')
+  assert.deepEqual(await page.locator('.product h3').allTextContents(), ['工作规划'])
+  await click('.switch button:has-text("全部应用")')
   const dir = join(root, '.awh', 'apps', 'first-local')
   mkdirSync(dir)
   writeFileSync(
@@ -142,9 +1110,10 @@ try {
     })
   )
   writeFileSync(join(dir, 'main.js'), 'document.body.textContent="ready"')
-  await page.locator('[title=管理本地测试]').waitFor({ timeout: 7000 })
+  await cardAction('本地测试', '安装').waitFor({ timeout: 7000 })
+  assert.equal(await marketCard('本地测试').locator('.card-photo').count(), 0)
   assert.equal((await findApp()).length, 0)
-  await click('[title=管理本地测试]')
+  await cardAction('本地测试', '安装').click()
   await shot('permission')
   await click('.modal .primary')
   await go('本地测试')
@@ -168,8 +1137,51 @@ try {
   writeFileSync(join(dir, 'main.js'), 'document.body.textContent="replacement"')
   await page.locator('.appList').getByText('本地测试').waitFor({ state: 'detached', timeout: 6000 })
   assert.equal((await findApp()).length, 0)
+  await go('应用市场')
+  await cardAction('本地测试', '安装').click()
+  await click('.modal .primary')
+  const dataDir = join(root, '.awh', 'data', 'local-first-local')
+  mkdirSync(dataDir, { recursive: true })
+  writeFileSync(join(dataDir, 'test.txt'), 'test')
+  await cardAction('本地测试', '卸载').click()
+  await page.getByLabel('保留应用文件').uncheck()
+  await page.getByLabel('保留应用数据').uncheck()
+  await page.getByRole('button', { name: '确认卸载并删除' }).click()
+  await marketCard('本地测试').waitFor({ state: 'detached' })
+  assert.ok(!existsSync(dir) && !existsSync(dataDir))
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1100, 730))
   await go('工作台')
+  await page.locator('.board').getByText('管理组件').click()
+  const widgetPrefs = page.locator('.prefs')
+  const filtersByApp = widgetPrefs.getByRole('group', { name: '按应用筛选组件' })
+  const categoryButton = (name) => filtersByApp.getByRole('button', { name, exact: true })
+  const widgetTitles = () =>
+    widgetPrefs.getByRole('switch').evaluateAll((controls) =>
+      controls.map((control) => control.getAttribute('aria-label'))
+    )
+  assert.equal(await categoryButton('全部组件').getAttribute('aria-pressed'), 'true')
+  assert.deepEqual(await widgetTitles(), ['今日待办', '月历概览', '每周日程', '出差准备'])
+  await categoryButton('出差准备').click()
+  assert.equal(await widgetPrefs.locator('.savebar').count(), 0)
+  assert.deepEqual(await widgetTitles(), ['出差准备'])
+  await widgetPrefs.getByRole('switch', { name: '出差准备' }).check()
+  await categoryButton('工作规划').press('Enter')
+  await checkGlass(categoryButton('工作规划'))
+  assert.deepEqual(await widgetTitles(), ['今日待办', '月历概览', '每周日程'])
+  await shot('widgets-plan')
+  await categoryButton('全部组件').click()
+  assert.ok(await widgetPrefs.getByRole('switch', { name: '出差准备' }).isChecked())
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 932))
+  await shot('widgets-all')
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1100, 730))
+  await categoryButton('出差准备').click()
+  await page.keyboard.press('Escape')
+  await checkWidgetScroll()
+  await page.locator('.board').getByText('编辑', { exact:true }).click()
+  await page.getByRole('button',{name:'移动出差准备'}).dragTo(page.getByRole('button',{name:'移动月历概览'}))
+  await page.locator('.board').getByRole('button', { name:'保存', exact:true }).click()
+  await page.locator('.board').getByText('管理组件').waitFor()
+  assert.ok((await page.locator('.shortcut').boundingBox()).y < (await page.locator('.plan-month').boundingBox()).y)
   await shot('compact')
   await go('应用市场')
   await page.fill('[placeholder=搜索应用]', '并不存在的应用')
@@ -177,8 +1189,269 @@ try {
   await shot('empty')
   await page.keyboard.press('Control+k')
   await page.getByPlaceholder('输入关键词').waitFor()
-  assert.ok(await page.getByPlaceholder('输入关键词').evaluate((el) => document.activeElement === el))
+  assert.ok(
+    await page.getByPlaceholder('输入关键词').evaluate((el) => document.activeElement === el)
+  )
   await page.keyboard.press('Escape')
+  await go('工作规划')
+  await click('[title=切换侧栏]')
+  await checkUserArea(true)
+  await click('.workspace')
+  assert.ok((await page.locator('#user-menu').boundingBox()).width >= 192)
+  await click('#user-menu button:has-text("退出登录")')
+  await click('.modal button:has-text("取消")')
+  await click('.workspace')
+  await click('#user-menu button:has-text("退出登录")')
+  await click('.modal .primary')
+  await page.getByText('使用本机账号登录').waitFor()
+  assert.equal((await findApp()).length, 0)
+  await page.reload()
+  await page.getByText('使用本机账号登录').click()
+  await page.locator('.hero').waitFor()
+  await page.locator('.hero img[src$="cats.webp"]').waitFor()
+  assert.equal(await page.locator('.workspace .cut').innerText(), '小胡')
+  await page.getByText('本地保存验证').first().waitFor()
+  await page.locator('.workspace img.avatar').waitFor()
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(980, 660))
+  await click('.workspace')
+  await click('#user-menu button:has-text("个人资料")')
+  await shot('profile-small')
+  const small = page.locator('.prefs')
+  const smallLayout = await profileLayout()
+  await editProfile().click()
+  await checkProfileHeader()
+  await shot('profile-edit-small')
+  assert.deepEqual(await profileLayout(), smallLayout)
+  await small.getByLabel('称呼').fill('   ')
+  await saveProfile().click()
+  assert.equal(await small.getByLabel('称呼').evaluate((el) => el.validity.valid), false)
+  assert.ok(await saveProfile().isVisible())
+  await page.keyboard.press('Escape')
+  await small.getByText('放弃更改').click()
+  await click('.workspace')
+  await click('#user-menu button:has-text("个人资料")')
+  await checkReadOnlyProfile()
+  assert.equal(await small.locator('.formgrid dd').first().innerText(), '小胡')
+  for (const name of [
+    '使用活动',
+    '智能体偏好',
+    '通用',
+    '外观',
+    '工作台',
+    '工作习惯',
+    '通知',
+    '模型连接',
+    '工作空间',
+    '应用配置',
+    '应用权限',
+    '数据管理',
+  ]) {
+    await small.locator('nav').getByText(name, { exact: true }).click()
+    await small.getByRole('heading', { level: 1, name, exact: true }).waitFor()
+    if (name === '外观') await shot('backgrounds-small')
+    if (name === '工作台') await shot('widgets-small')
+    assert.ok(
+      await small.locator('.prefcontent > .scroll').evaluate((el) => el.scrollWidth <= el.clientWidth),
+      name
+    )
+  }
+  await small.getByRole('switch', { name: '记录应用使用次数' }).uncheck()
+  await small.getByText('清空记录', { exact: true }).click()
+  await small.getByText('确认清空记录', { exact: true }).click()
+  await small.locator('nav').getByText('使用活动').click()
+  await small.getByText('已暂停统计', { exact: true }).waitFor()
+  await small.getByText('暂无使用记录。', { exact: false }).waitFor()
+  await page.keyboard.press('Escape')
+  await verifyModelPreferences()
+  await click('.workspace')
+  await click('#user-menu button:has-text("个人资料")')
+  await editProfile().click()
+  await small.getByRole('button', { name: '选择头像' }).click()
+  await small.getByRole('button', { name: '眼镜橘猫' }).click()
+  await shot('avatar-library-small')
+  await saveProfile().click()
+  await page.getByText('基本资料已保存').waitFor()
+  await page.keyboard.press('Escape')
+  await page.locator('.workspace [data-preset="preset:cute-1"]').waitFor()
+  await page.reload()
+  await page.locator('.workspace [data-preset="preset:cute-1"]').waitFor()
+  await go('工作台')
+  await page.locator('.entry').filter({ hasText: '工具验证会议' }).getByText('18:30–19:30').waitFor()
+  await click('.workspace')
+  await page.locator('.user-heading [data-preset="preset:cute-1"]').waitFor()
+  await click('#user-menu button:has-text("个人资料")')
+  await small.locator('.person [data-preset="preset:cute-1"]').waitFor()
+  await editProfile().click()
+  await small.getByRole('button', { name: '更换头像' }).click()
+  await small.getByRole('button', { name: '默认首字母' }).click()
+  assert.equal(await small.locator('.portrait .avatar').innerText(), 'X')
+  await small.getByLabel('称呼').fill('这是一个用于验证侧栏布局的长称呼')
+  await saveProfile().click()
+  await page.getByText('基本资料已保存').waitFor()
+  await page.keyboard.press('Escape')
+  await checkUserArea()
+  assert.equal(await page.locator('.workspace .avatar').innerText(), 'Z')
+  assert.ok(await page.locator('.workspace .cut').evaluate((el) => el.scrollWidth > el.clientWidth))
+  await go('应用市场')
+  for (const name of ['工作规划', '出差准备']) {
+    await cardAction(name, '卸载').click()
+    await page.getByLabel('保留应用数据').uncheck()
+    await page.getByRole('button', { name: '确认卸载并删除' }).click()
+    await cardAction(name, '安装').click()
+    await click('.modal .primary')
+    await cardAction(name, '配置').waitFor()
+  }
+  await go('工作台')
+  await page.locator('.plan-agenda .entries .new').waitFor()
+  assert.equal(await page.locator('.plan-agenda .entry').count(), 0)
+  async function openReinstalled(name) {
+    const [view] = await Promise.all([
+      app.context().waitForEvent('page', { timeout: 5000 }),
+      go(name),
+    ])
+    view.setDefaultTimeout(5000)
+    return view
+  }
+  const cleanPlan = await openReinstalled('工作规划')
+  await cleanPlan.getByText('全部任务', { exact: true }).click()
+  await cleanPlan.getByText('暂无任务', { exact: true }).first().waitFor()
+  assert.deepEqual(await cleanPlan.locator('.section .count').allTextContents(), ['0', '0'])
+  const pending = cleanPlan.locator('.section').first()
+  await pending.locator('.count + .add').waitFor()
+  assert.deepEqual(await cleanPlan.locator('.empty').evaluateAll((items) =>
+    items.map((el) => getComputedStyle(el).textAlign)), ['center', 'center'])
+  await cleanPlan.screenshot({ path: 'test-results/plan-empty.png', scale: 'css' })
+  await click('[aria-label=关闭工作规划]')
+  const cleanList = await openReinstalled('出差准备')
+  await cleanList.getByText('还没有记录', { exact: false }).waitFor()
+  await click('[aria-label=关闭出差准备]')
+  await click('.workspace')
+  await click('#user-menu button:has-text("帮助")')
+  await page.getByRole('button', { name: /上传应用指南/ }).click()
+  await page.getByRole('group', { name: '指南章节' }).getByText('编写脚本').click()
+  assert.ok(await page.locator('.upload-guide article').evaluate((el) =>
+    el.scrollWidth <= el.clientWidth && el.scrollHeight > el.clientHeight))
+  await shot('upload-guide-small')
+  await page.getByRole('button', { name: '前往应用市场' }).click()
+  const upload = async (file) => {
+    await app.evaluate(({ dialog }, file) => {
+      const original = dialog.showOpenDialog
+      dialog.showOpenDialog = async () => {
+        dialog.showOpenDialog = original
+        return { canceled: !file, filePaths: file ? [file] : [] }
+      }
+    }, file)
+    const button = page.getByRole('button', { name: '上传应用' })
+    await button.click()
+    await page.locator('.market .titlebar button:enabled:has-text("上传应用")').waitFor()
+  }
+  const sample = join(root, '我的便签.js')
+  writeFileSync(sample, guideScript)
+  const search = page.getByPlaceholder('搜索应用', { exact: true })
+  await click('.switch button:has-text("已安装")')
+  await search.fill('不存在的应用')
+  await upload(null)
+  assert.equal(await search.inputValue(), '不存在的应用')
+  await upload(sample)
+  await cardAction('我的便签', '安装').waitFor()
+  assert.equal(await search.inputValue(), '')
+  assert.equal(await page.locator('.market .switch [aria-pressed=true]').innerText(), '本地应用')
+  assert.deepEqual(await actionLabels('我的便签'), ['安装', '移除'])
+  assert.equal(await page.locator('.appList').getByText('我的便签').count(), 0)
+  await shot('market-upload')
+  await upload(sample)
+  await page.getByText('该应用已在应用目录中，未覆盖已有文件').waitFor()
+  await cardAction('我的便签', '安装').click()
+  await page.locator('.modal').getByText(/读取本应用数据、写入本应用数据/).waitFor()
+  await click('.modal .primary')
+  const note = await openReinstalled('我的便签')
+  await note.getByLabel('便签内容').fill('本地上传测试')
+  await note.getByRole('button', { name: '保存' }).click()
+  await note.getByText('已保存').waitFor()
+  await click('[aria-label=关闭我的便签]')
+  const reopened = await openReinstalled('我的便签')
+  await reopened.locator('textarea:enabled').waitFor()
+  assert.equal(await reopened.getByLabel('便签内容').inputValue(), '本地上传测试')
+  await go('应用市场')
+  await cardAction('我的便签', '移除').click()
+  const removeDialog = page.locator('dialog[open]')
+  await removeDialog.getByRole('heading', { name: '从应用市场移除' }).waitFor()
+  assert.ok(await removeDialog.getByLabel('保留应用数据').isChecked())
+  assert.equal(await removeDialog.getByLabel('保留应用文件').count(), 0)
+  await removeDialog.getByText(/将同时卸载/).waitFor()
+  await shot('market-remove')
+  await removeDialog.getByRole('button', { name: '取消' }).click()
+  assert.ok(!reopened.isClosed())
+  await cardAction('我的便签', '移除').click()
+  await removeDialog.getByRole('button', { name: '确认移除' }).click()
+  await marketCard('我的便签').waitFor({ state: 'detached' })
+  await page.locator('[aria-label=关闭我的便签]').waitFor({ state: 'detached' })
+  await page.locator('.appList').getByText('我的便签').waitFor({ state: 'detached' })
+  assert.ok(reopened.isClosed())
+  await upload(sample)
+  await cardAction('我的便签', '安装').click()
+  await click('.modal .primary')
+  const restored = await openReinstalled('我的便签')
+  await restored.locator('textarea:enabled').waitFor()
+  assert.equal(await restored.getByLabel('便签内容').inputValue(), '本地上传测试')
+  await click('[aria-label=关闭我的便签]')
+  await go('应用市场')
+  await cardAction('我的便签', '卸载').click()
+  await removeDialog.getByRole('button', { name: '确认卸载', exact: true }).click()
+  await cardAction('我的便签', '安装').waitFor()
+  const scriptId = await marketCard('我的便签').evaluate((el) => el.closest('[data-app]').dataset.app)
+  await cardAction('我的便签', '移除').click()
+  await removeDialog.getByLabel('保留应用数据').uncheck()
+  await removeDialog.getByRole('button', { name: '确认移除并删除数据' }).click()
+  await marketCard('我的便签').waitFor({ state: 'detached' })
+  assert.ok(!existsSync(join(root, '.awh', 'data', 'local-' + scriptId)))
+  assert.ok(existsSync(sample))
+  const packageDir = join(root, 'my-notes')
+  mkdirSync(packageDir)
+  writeFileSync(join(packageDir, 'manifest.json'), guideManifest)
+  writeFileSync(join(packageDir, 'main.js'), guideScript)
+  await upload(join(packageDir, 'manifest.json'))
+  await cardAction('我的便签', '安装').waitFor()
+  assert.ok(existsSync(join(root, '.awh', 'apps', 'my-notes', 'main.js')))
+  const timerDir = join(root, 'test-clock')
+  mkdirSync(timerDir)
+  writeFileSync(join(timerDir, 'manifest.json'), JSON.stringify({
+    id: 'test-clock', name: '组件时钟', version: '1.0.0', apiVersion: 1, entry: 'main.js',
+    permissions: [], widget: { type: 'countdown', size: 'medium', previewSeconds: 120 },
+  }))
+  writeFileSync(join(timerDir, 'main.js'), `
+    const state = { label: '测试', detail: '同步', remaining: 90000, end: 0, status: 'idle' }
+    window.awh.listen(({ type, payload }) => {
+      if (type !== 'countdown') return
+      if (payload === 'start') Object.assign(state, { status: 'running', end: Date.now() + state.remaining })
+      if (payload === 'pause') Object.assign(state, { status: 'paused', end: 0, remaining: 60000 })
+      if (payload === 'reset') Object.assign(state, { status: 'idle', end: 0, remaining: 90000 })
+      window.awh.request('countdown', state)
+    })
+    window.awh.ready()
+  `)
+  await upload(join(timerDir, 'manifest.json'))
+  await cardAction('组件时钟', '安装').click()
+  await click('.modal .primary')
+  await page.locator('.appList').getByText('组件时钟').waitFor()
+  await go('工作台')
+  await page.getByRole('button', { name: '管理组件' }).click()
+  const timerOption = page.locator('.option').filter({ hasText: '组件时钟' })
+  await timerOption.getByText('02:00').waitFor()
+  await timerOption.getByRole('switch').check()
+  await page.keyboard.press('Escape')
+  const timer = page.locator('[data-widget="app:test-clock"]')
+  const control = name => timer.getByRole('button', { name, exact: true }).press('Enter')
+  await timer.getByText('01:30').waitFor()
+  await control('开始')
+  await control('暂停')
+  await timer.getByText('01:00').waitFor()
+  await control('继续')
+  await timer.getByRole('button', { name: '暂停' }).waitFor()
+  await control('重置')
+  await control('确认重置')
+  await timer.getByText('01:30').waitFor()
+  assert.equal(await page.getByLabel('关闭组件时钟').count(), 0)
   console.log('PASS workspace lifecycle')
 } catch (e) {
   console.log(e)

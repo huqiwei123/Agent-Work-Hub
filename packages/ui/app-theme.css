@@ -1,0 +1,48 @@
+/* The host supplies this layer so existing local checklist bundles also follow the theme. */
+:root[data-awh-theme='light'] {
+  color-scheme: light;
+}
+:root[data-awh-theme='dark'] {
+  color-scheme: dark;
+  background: Canvas;
+  color: CanvasText;
+  &:has(#app > :is(.planner, .standalone)) {
+    --muted: #b4bfd0;
+    --border: #353f51;
+    --bar: #161b24;
+    --blue: #8eafff;
+    background: #1b202b;
+    color: #edf1fc;
+  }
+  :is(.planner, .standalone) {
+    & :is(.switch, .tool, .chevs, .add, .sm, .muted, .done .label, .week > div:not(.today)) {
+      color: var(--muted);
+    }
+    & :is(.trow, .week .datecell:not(.today) b) {
+      color: #edf1fc;
+      border-color: var(--border);
+    }
+    & :is(.count, .viewtoggle) {
+      background: #262e3e;
+      color: var(--muted);
+    }
+    & :is(.blue, button:not(.primary):not(.box):hover) {
+      color: var(--blue);
+    }
+    & .btn.primary {
+      background: #305bec;
+      border-color: #416cf5;
+    }
+    & :is(.btn:not(.primary), input:not([type='checkbox']), textarea, select) {
+      background: #232b39;
+      border-color: #455069;
+      color: #edf1fc;
+    }
+    & :is(input, textarea)::placeholder {
+      color: var(--muted);
+    }
+    & .btn.danger {
+      color: #ff929a;
+    }
+  }
+}

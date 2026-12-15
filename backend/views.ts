@@ -1,6 +1,9 @@
 import { BrowserWindow, WebContentsView, ipcMain, session, type WebContents } from 'electron'
 import { join } from 'node:path'
+import appTheme from '../packages/ui/app-theme.css?raw'
+import scrollbars from '../packages/ui/scrollbars.css?raw'
 import type { AppInfo, Bounds } from '../packages/shared/model'
+import { readCountdown } from '../packages/shared/widgets'
 type Entry = {
   view: WebContentsView
   info: AppInfo
@@ -9,6 +12,15 @@ type Entry = {
 }
 type Request = (method: string, ...args: any[]) => Promise<any>
 export class AppViews {
+  private theme: 'light' | 'dark' = 'light'
+  private reduce = false
+  setTheme(dark: boolean, reduce: boolean) {
+    this.reduce = reduce
+    this.theme = dark ? 'dark' : 'light'
+    for (const { view } of this.entries.values()) {
+      if (!view.webContents.isDestroyed()) view.webContents.send('awh-theme', this.theme, this.reduce)
+    }
+  }
   entries = new Map<string, Entry>()
   private window: BrowserWindow
   private request: Request
@@ -32,6 +44,9 @@ export class AppViews {
         entry.ready = true
         this.tell(entry.info.id, 'name', entry.info.name)
         for (const msg of entry.queue.splice(0)) this.tell(entry.info.id, msg.type, msg.payload)
+      } else if (type === 'countdown' && entry.info.widget?.type === 'countdown') {
+        const state = readCountdown(data)
+        if (state) emit('countdown', { id: entry.info.id, hash: entry.info.hash, state })
       } else if (entry.info.builtin) emit('action', { id: entry.info.id, type, data })
     })
   }
@@ -92,7 +107,10 @@ export class AppViews {
       if (path === '/styles.css') return new Response(css, { headers: { 'Content-Type': 'text/css' } })
       if (path === '/')
         return new Response(
-          '<!doctype html><html lang="zh-CN"><meta charset="UTF-8"><link rel="stylesheet" href="/styles.css"><body><div id="app"></div><script type="module" src="/main.js"></script></body></html>',
+          `<!doctype html><html lang="zh-CN" data-awh-theme="${this.theme}"${this.reduce ? ' data-awh-reduce' : ''}><meta charset="UTF-8">
+          <meta name="color-scheme" content="light dark">
+          <link rel="stylesheet" href="/styles.css"><style>${appTheme}\n${scrollbars}</style>
+          <body><div id="app"></div><script type="module" src="/main.js"></script></body></html>`,
           { headers: { 'Content-Type': 'text/html', 'Content-Security-Policy': csp } }
         )
       return new Response(null, { status: 404 })
@@ -109,6 +127,8 @@ export class AppViews {
       },
     })
     const wc = view.webContents
+    // A theme change can race the initial navigation, before the preload is listening.
+    wc.on('dom-ready', () => wc.send('awh-theme', this.theme, this.reduce))
     this.entries.set(id, { view, info, ready: false, queue: [] })
     wc.setWindowOpenHandler(() => ({ action: 'deny' }))
     wc.on('will-navigate', (e) => e.preventDefault())

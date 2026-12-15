@@ -1,0 +1,37 @@
+/* Keep the native high-contrast scrollbar when Windows forces system colors. */
+@media (forced-colors: none) {
+  :root {
+    --awh-scroll-ink: #526177;
+  }
+  :root.night,
+  :root[data-awh-theme='dark'] {
+    --awh-scroll-ink: #bfcbdd;
+  }
+  :root,
+  .scroll {
+    --awh-thumb: color-mix(in srgb, var(--awh-scroll-ink) 14%, transparent);
+  }
+  .scroll:hover,
+  .scroll:focus-within {
+    --awh-thumb: color-mix(in srgb, var(--awh-scroll-ink) 24%, transparent);
+  }
+  /* The transparent rim keeps the 3px thumb easy to grab in both directions. */
+  ::-webkit-scrollbar {
+    width: 9px;
+    height: 9px;
+  }
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    border: 3px solid transparent;
+    border-radius: 9px;
+    background: var(--awh-thumb) padding-box;
+  }
+  ::-webkit-scrollbar-thumb:hover,
+  ::-webkit-scrollbar-thumb:active {
+    border-width: 2px;
+    background-color: color-mix(in srgb, var(--awh-scroll-ink) 55%, transparent);
+  }
+}

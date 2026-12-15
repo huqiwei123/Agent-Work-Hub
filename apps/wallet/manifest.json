@@ -1,9 +1,0 @@
-{
-  "id": "wallet",
-  "name": "个人记账",
-  "description": "记录日常收支，了解消费趋势。",
-  "version": "1.0.0",
-  "apiVersion": 1,
-  "entry": "main.js",
-  "permissions": ["storage.read", "storage.write"]
-}

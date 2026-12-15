@@ -1,33 +1,34 @@
 import type { Item } from './model.ts'
-function minutes(time: string) {
-  const [h, m] = time.split(':').map(Number)
-  return h * 60 + m
-}
-function clock(n: number) {
-  return String(Math.floor(n / 60)).padStart(2, '0') + ':' + String(n % 60).padStart(2, '0')
-}
-// Allocate half-hour blocks only within the user's remaining day.
-export function schedule(tasks: Item[], events: Item[], day: string, now = new Date()) {
-  const existing = events.filter((e) => e.date === day)
+import { clock, minutes } from './planActions.ts'
+export function schedule(
+  tasks: Item[],
+  day: string,
+  now = new Date(),
+  prefs = { duration: 30, start: '09:00', end: '22:00', lunch: false }
+) {
   const draft: Item[] = []
-  let cursor = Math.max(9 * 60, Math.ceil((now.getHours() * 60 + now.getMinutes()) / 15) * 15)
+  const fixed = tasks
+    .filter(t => t.date === day && !t.done && t.time && t.end && t.end > t.time)
+    .map(t => [minutes(t.time!), minutes(t.end!)])
+  if (prefs.lunch) fixed.push([12 * 60, 13 * 60])
+  fixed.sort(([a], [b]) => a - b)
+  let cursor = Math.max(
+    minutes(prefs.start),
+    Math.ceil((now.getHours() * 60 + now.getMinutes()) / 15) * 15
+  )
   for (const t of tasks) {
-    if (t.done || t.date !== day || existing.some((e) => e.title === t.title)) continue
-    while (
-      cursor + 30 <= 22 * 60 &&
-      existing.some((e) => cursor < minutes(e.end!) && cursor + 30 > minutes(e.time!))
-    )
-      cursor += 15
-    if (cursor + 30 > 22 * 60) break
+    if (t.done || t.date !== day || (t.time && t.end && t.end > t.time)) continue
+    for (const [start, end] of fixed) {
+      if (cursor + prefs.duration <= start) break
+      cursor = Math.max(cursor, end)
+    }
+    if (cursor + prefs.duration > minutes(prefs.end)) break
     draft.push({
-      id: crypto.randomUUID(),
-      title: t.title,
-      date: day,
+      ...t,
       time: clock(cursor),
-      end: clock(cursor + 30),
-      tag: t.tag,
+      end: clock(cursor + prefs.duration),
     })
-    cursor += 45
+    cursor += prefs.duration + 15
   }
   return draft
 }

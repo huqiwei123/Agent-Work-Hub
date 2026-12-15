@@ -165,7 +165,7 @@ export function mountains() {
     )
     .join('')
   return (
-    '<svg class="land" viewBox="0 0 1000 245" preserveAspectRatio="none" aria-hidden="true"><defs>' +
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 245" preserveAspectRatio="none"><defs>' +
     defs +
     '<linearGradient id="sky" x1=".8" x2=".72" y2=".5"><stop stop-color="#d7e7ff"/><stop offset=".68" stop-color="#edf6ff"/><stop offset="1" stop-color="#fff3e4"/></linearGradient><linearGradient id="sun" x1="0" x2="0" y2="1"><stop stop-color="#ffb178"/><stop offset="1" stop-color="#ffe7c2"/></linearGradient><radialGradient id="glow"><stop stop-color="#ffdfba"/><stop offset="1" stop-color="#fff7e1" stop-opacity="0"/></radialGradient><filter id="paper"><feTurbulence type="fractalNoise" baseFrequency=".78" numOctaves="3" stitchTiles="stitch"/></filter><linearGradient id="out" x1="0" x2="1" y1="0" y2="0"><stop offset=".06" stop-color="white"/><stop offset=".55" stop-color="white" stop-opacity="0"/></linearGradient><linearGradient id="foot" x1="0" x2="0" y2="1"><stop offset=".55" stop-color="white" stop-opacity="0"/><stop offset=".98" stop-color="white"/></linearGradient></defs><path fill="url(#sky)" d="M0 0H1000V245H0Z"/><ellipse cx="657" cy="86" rx="178" ry="100" fill="url(#glow)"/><circle cx="657" cy="77" r="25" fill="url(#sun)"/>' +
     body +

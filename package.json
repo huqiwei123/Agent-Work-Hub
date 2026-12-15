@@ -8,7 +8,7 @@
   "main": "out/main/index.js",
   "packageManager": "pnpm@11.25.0",
   "scripts": {
-    "dev": "pnpm apps && electron-vite dev",
+    "dev": "electron-vite dev --watch",
     "apps": "node scripts/apps.mjs",
     "check": "vue-tsc --noEmit",
     "build": "pnpm apps && electron-vite build",

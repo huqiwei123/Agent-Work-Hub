@@ -1,71 +1,130 @@
 <script setup lang="ts">
-import { ref, watch, nextTick } from 'vue'
+import { ref, watch, nextTick, reactive } from 'vue'
 import I from '../../packages/ui/Icon.vue'
 import { useHub, call } from './store'
 import { schedule } from '../../packages/shared/schedule'
-import type { Item } from '../../packages/shared/model'
+import { dayKey, type Item } from '../../packages/shared/model'
+import {
+  availableTools, findTasks, proposeChange, taskFields, taskLabel,
+  type AssistantReply, type PlanAction, type TaskChange,
+} from '../../packages/shared/planActions'
+import { localPlan } from '../../packages/shared/localPlan'
+import TaskProposal from './TaskProposal.vue'
 const s = useHub(),
   text = ref(''),
   loading = ref(false),
   area = ref<HTMLElement>()
-type Msg = { ask: string; answer: string; draft?: Item[]; snapshot?: string }
+const props = defineProps<{ visible: boolean }>()
+type Msg = {
+  ask: string
+  answer: string
+  draft?: Item[]
+  snapshot?: string
+  change?: TaskChange
+  error?: string
+}
 const messages = ref<Msg[]>([])
-const snapshot = () => JSON.stringify([s.today, s.items.plan, s.items.day])
+const snapshot = () => JSON.stringify([s.find('plan')?.hash, s.today, s.items.plan, s.habits])
+watch(() => s.find('plan')?.enabled, enabled => {
+  if (enabled) return
+  for (const msg of messages.value) {
+    if (!msg.change && !msg.draft?.length) continue
+    msg.change = undefined
+    msg.draft = undefined
+    msg.answer = '工作规划已停用，草稿已失效。'
+  }
+})
 async function scroll() {
   await nextTick()
   if (area.value) area.value.scrollTop = area.value.scrollHeight
+}
+function prepare(msg: Msg, action: PlanAction) {
+  const app = s.find('plan')
+  if (!app || !availableTools(app).includes(action.name))
+    throw Error('工作规划工具不可用，请检查应用是否已安装并授权。')
+  switch (action.name) {
+    case 'plan_find_tasks':
+      msg.answer = findTasks(s.items.plan, action.args)
+      break
+    case 'plan_schedule_today':
+      msg.draft = schedule(s.tasks, s.today, new Date(), s.habits)
+      msg.snapshot = snapshot()
+      msg.answer = msg.draft.length
+        ? `每项预留 ${s.habits.duration} 分钟，避开已有的固定日程。`
+        : '今天没有需要安排的任务，或工作时段内已没有空闲时间。'
+      break
+    default:
+      msg.change = proposeChange(s.items.plan, action, app.hash)
+  }
+}
+function errorText(e: unknown) {
+  return e instanceof Error
+    ? e.message.replace(/^Error invoking remote method 'host': (?:Error: )?/, '')
+    : String(e)
 }
 async function send(input: string, local = false) {
   if (loading.value || !input.trim()) return
   text.value = ''
   loading.value = true
-  const msg: Msg = { ask: input, answer: '' }
+  const msg = reactive<Msg>({ ask: input, answer: '' })
   messages.value.push(msg)
   scroll()
   try {
-    if (s.model.url && !local) {
-      msg.answer = await call('model', { ...s.model }, input)
-    } else if (/查找|搜索/.test(input)) {
-      const needle = input.replace(/.*?(搜索|查找)(笔记|任务)?/, '').trim()
-      const hits = [...s.items.note, ...s.items.plan].filter((t) =>
-        (t.title + ' ' + (t.body || '')).includes(needle)
-      )
-      msg.answer = hits.length
-        ? '本地匹配：\n' + hits.map((t) => '· ' + t.title).join('\n')
-        : '没有找到相关任务或笔记。'
-    } else if (local || /安排|规划|日程|待办|计划|日历/.test(input)) {
-      if (!s.enabled('plan') || !s.enabled('day')) msg.answer = '请先在市场加载工作规划和日历。'
-      else {
-        msg.draft = schedule(s.tasks, s.items.day, s.today)
-        msg.snapshot = snapshot()
-        msg.answer = msg.draft.length
-          ? '已避开现有日程，每项预留 30 分钟，任务之间留出 15 分钟休息。'
-          : '今天没有需要安排的任务，或 22:00 前已没有空闲时段。'
-      }
-    } else
-      msg.answer =
-        '本地助手可以安排今天的待办，或按“搜索 + 关键词”查找笔记和任务。自由对话请先在设置中配置模型。'
+    const today = dayKey()
+    if (local) return prepare(msg, { name: 'plan_schedule_today', args: {} })
+    let reply: AssistantReply | undefined
+    if (s.model.url) {
+      reply = await call('assistant', { ...s.model }, input, s.instructions, s.active)
+    }
+    if (reply && 'action' in reply) return prepare(msg, reply.action)
+    const fallback = localPlan(input, today)
+    if (fallback) return prepare(msg, fallback)
+    if (!reply) msg.answer = '可以说“今天下午5点开一小时的会”，或输入“搜索 + 关键词”查找任务。'
+    else if (/记下了|已(?:经)?(?:为你|帮你|为您)?(?:记下|添加|创建|安排|保存|更新|修改|记录|设置|写入|加入|登记)/.test(reply.text))
+      msg.answer = '模型没有调用工具，工作规划未更改。请说明任务标题、日期和时间。'
+    else msg.answer = reply.text
   } catch (e) {
-    msg.answer = '模型请求未完成，请检查设置后重试。' + String(e)
+    msg.answer = errorText(e)
   } finally {
-    messages.value = [...messages.value.map((m) => (m.ask === input && !m.answer ? { ...msg } : m))]
+    loading.value = false
+    scroll()
+  }
+}
+async function confirmTask(msg: Msg) {
+  if (!msg.change || loading.value) return
+  const change = msg.change
+  msg.error = ''
+  loading.value = true
+  try {
+    const fields = taskFields(change.fields)
+    const rows = await call('confirmTask', JSON.parse(JSON.stringify({ ...change, fields })))
+    s.items.plan = rows
+    s.date = fields.date
+    msg.answer = (change.original ? '已在工作规划中修改' : '已添加到工作规划') + '\n' + taskLabel(fields)
+    msg.change = undefined
+  } catch (e) {
+    msg.error = errorText(e)
+  } finally {
     loading.value = false
     scroll()
   }
 }
 async function accept(m: Msg) {
   if (loading.value || !m.draft) return
-  if (snapshot() !== m.snapshot || !s.enabled('day')) {
-    m.answer = '任务或日程已变化，请重新生成。'
+  if (snapshot() !== m.snapshot || !availableTools(s.find('plan')).includes('plan_schedule_today')) {
+    m.answer = '任务已变化，请重新生成。'
     m.draft = []
     return
   }
   loading.value = true
   try {
-    await s.put('day', [...s.items.day, ...m.draft])
+    const change = { hash: s.find('plan')?.hash, day: s.today, before: s.items.plan, draft: m.draft }
+    s.items.plan = await call('confirmSchedule', JSON.parse(JSON.stringify(change)))
     s.date = s.today
-    m.answer = '已将 ' + m.draft.length + ' 项安排添加到今天的日历。'
+    m.answer = '已在工作规划中更新 ' + change.draft.length + ' 项任务的时间。'
     m.draft = []
+  } catch (e) {
+    m.answer = '未能更新任务。' + errorText(e)
   } finally {
     loading.value = false
   }
@@ -73,37 +132,45 @@ async function accept(m: Msg) {
 watch(
   () => s.token,
   () => {
-    if (s.request) send(s.request, s.request === '帮我规划今天的工作')
+    if (s.request) send(s.request, /^(帮我规划|帮我安排)今天的工作$/.test(s.request))
   }
 )
-watch(() => s.assistant, scroll)
+watch(() => props.visible, (visible) => {
+  if (visible) scroll()
+})
 </script>
 <template>
-  <aside class="drawer">
-    <div class="drawerhead r">
-      <I name="spark" class="blue" :size="19" /><b>AI 助手</b>
-      <div class="sp"></div>
-      <button title="新对话" :disabled="loading" @click="messages = []"><I name="edit" /></button
-      ><button title="模型设置" @click="s.show('settings')"><I name="settings" /></button
-      ><button title="收起" @click="s.assistant = false"><I name="close" /></button>
-    </div>
     <div class="chat">
+      <div class="chat-tools r">
+        <button class="sm" title="新对话" :disabled="loading" @click="messages = []">
+          <I name="edit" :size="16" />新对话
+        </button>
+        <button class="sm" title="模型设置" @click="s.show('model')">
+          <I name="settings" :size="16" />模型设置
+        </button>
+      </div>
       <div class="thread scroll sp" ref="area">
         <div v-if="!messages.length" class="empty">
-          <p>{{ s.model.url ? '已配置模型，发送时只提交本次输入的文字。' : '本地助手 · 无需联网' }}</p>
-          <button
-            class="btn"
-            style="margin-top: 15px"
-            @click="send('把今天的待办排进日历，避开会议。', true)"
-          >
+          <p>
+            {{ s.model.url ? '已配置模型，可在智能体偏好中调整发送内容。' : '本地助手 · 无需联网' }}
+          </p>
+          <button class="btn" style="margin-top: 15px" @click="send('帮我安排今天的工作', true)">
             帮我安排今天的工作
           </button>
-          <button class="btn" style="margin-top: 12px" @click="s.show('search')">查找笔记与待办</button>
+          <button class="btn" style="margin-top: 12px" @click="s.show('search')">查找任务</button>
         </div>
         <div v-for="(msg, index) in messages" :key="index" class="message">
           <div class="bubble">{{ msg.ask }}</div>
           <div class="reply r"><I class="blue" name="spark" :size="19" />AWH 助手</div>
-          <div class="answer">{{ msg.answer || '正在处理…' }}</div>
+          <TaskProposal
+            v-if="msg.change"
+            :change="msg.change"
+            :busy="loading"
+            :error="msg.error"
+            @confirm="confirmTask(msg)"
+            @cancel="msg.change = undefined; msg.answer = '已取消，工作规划未更改。'"
+          />
+          <div v-else class="answer" role="status">{{ msg.answer || '正在处理…' }}</div>
           <template v-if="msg.draft?.length"
             ><div class="chatcard">
               <div class="r" style="gap: 9px">
@@ -122,25 +189,37 @@ watch(() => s.assistant, scroll)
                 </div>
               </div>
               <button class="btn primary" :disabled="loading" @click="accept(msg)">
-                <I name="plus" :size="16" />确认添加到日历
+                <I name="check" :size="16" />确认更新任务时间
+              </button>
+              <button class="btn" :disabled="loading" @click="msg.draft = []; msg.answer = '已取消排程。'">
+                取消
               </button>
             </div>
-            <div class="light">确认前不会修改你的日历。</div></template
+            <div class="light">确认后会替换以上任务在工作规划中的原定时间。</div></template
           >
         </div>
       </div>
       <form class="compose" @submit.prevent="send(text)">
         <div class="context">
-          {{ s.model.url ? s.model.model + ' · 仅发送输入文字' : '本地助手 · 规则排程' }}
+          {{
+            s.model.url
+              ? s.model.model + (availableTools(s.find('plan')).length ? ' · 工作规划工具' : '') + (s.instructions ? ' · 智能体偏好' : '')
+              : '本地助手 · 工作规划'
+          }}
         </div>
         <textarea
           rows="2"
           v-model="text"
-          placeholder="输入问题或安排今天的待办…"
+          placeholder="输入问题，或说“今天下午5点开一小时的会”…"
           @keydown.enter.exact.prevent="!$event.isComposing && send(text)"
         ></textarea>
         <div class="r">
-          <button type="button" class="sm" :disabled="loading" @click="send('规划今天的工作', true)">
+          <button
+            type="button"
+            class="sm"
+            :disabled="loading"
+            @click="send('规划今天的工作', true)"
+          >
             <I name="calendar" :size="16" />本地排程
           </button>
           <div class="sp"></div>
@@ -150,5 +229,13 @@ watch(() => s.assistant, scroll)
         </div>
       </form>
     </div>
-  </aside>
 </template>
+
+<style scoped>
+.compose .context {
+  background: var(--tint);
+  color: var(--secondary);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+</style>
