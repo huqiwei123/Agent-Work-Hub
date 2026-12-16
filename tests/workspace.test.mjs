@@ -3,17 +3,16 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, renameSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { appHash } from '../backend/appHash.ts'
 import { Workspace } from '../backend/workspace.ts'
 import { dayKey } from '../packages/shared/model.ts'
 import { schedule } from '../packages/shared/schedule.ts'
 function setup() {
   const root = mkdtempSync(join(tmpdir(), 'awh-test-'))
   const builtin = join(root, 'builtin-apps')
-  const thirdParty = join(root, 'third-party-apps')
   mkdirSync(builtin)
-  mkdirSync(thirdParty)
   const w = new Workspace(root, builtin, root)
-  return { root, builtin, thirdParty, w }
+  return { root, builtin, w }
 }
 function add(base, id, permissions = ['storage.read', 'storage.write']) {
   const dir = join(base, id)
@@ -405,44 +404,50 @@ test('local planner retains task IDs and skips finished tasks and other dates', 
   assert.equal(schedule(tasks, day, new Date(day + 'T22:00:00')).length, 0)
 })
 
-test('third-party packages require approval and cannot be overwritten by local imports', () => {
-  const { root, thirdParty, w } = setup()
-  add(thirdParty, 'reader')
-  const copy = add(root, 'reader')
-  const [reader] = w.scan().apps
-  assert.equal(reader.builtin, false)
-  assert.equal(reader.bundled, true)
-  assert.equal(reader.enabled, false)
-  assert.throws(() => w.importApp(join(copy, 'manifest.json')), /冲突/)
-  w.enable(reader.id, reader.hash, true)
-  assert.equal(w.app(reader.id).info.enabled, true)
-  w.enable(reader.id, reader.hash, false)
-  assert.equal(w.scan().apps[0].enabled, false)
+test('legacy shipped X files are ignored and cannot be enabled as a built-in', () => {
+  const { root, builtin, w } = setup()
+  const old = join(root, 'third-party-apps')
+  mkdirSync(old)
+  add(old, 'x-feed', ['feed.read'])
+  add(builtin, 'x-feed', ['feed.read'])
+  assert.deepEqual(w.scan().apps, [])
 })
-test('only the approved third-party X bundle can use feed.read', () => {
-  const { root, builtin, thirdParty, w } = setup()
+test('only the verified local X package can be installed with feed.read', () => {
+  const { root, w } = setup()
   const permissions = ['storage.read', 'storage.write', 'feed.read']
-  const local = add(root, 'x-feed', permissions)
-  assert.throws(() => w.importApp(join(local, 'manifest.json')), /仅限随软件分发/)
-  add(w.appsDir, 'x-feed', permissions)
-  assert.equal(w.scan().apps.length, 0)
-  add(builtin, 'x-feed', permissions)
-  add(thirdParty, 'other', permissions)
-  assert.equal(w.scan().apps.length, 0)
-  const dir = add(thirdParty, 'x-feed', permissions)
-  const [reader] = w.scan().apps
+  const other = add(root, 'other', permissions)
+  assert.throws(() => w.importApp(join(other, 'manifest.json')), /仅限经过校验/)
+  const source = add(root, 'x-feed', permissions)
+  const file = join(source, 'manifest.json')
+  assert.throws(() => w.importApp(file), /校验失败/)
+  assert.deepEqual(readdirSync(w.appsDir), [])
+  const hash = appHash(false, JSON.parse(readFileSync(file, 'utf8')), readFileSync(join(source, 'main.js')), Buffer.alloc(0))
+  const pin = join(root, 'x-feed.sha256')
+  writeFileSync(pin, hash)
+  const [reader] = w.importApp(file).catalog.apps
   assert.equal(reader.builtin, false)
-  assert.equal(reader.bundled, true)
   assert.equal(reader.enabled, false)
-  w.enable(reader.id, reader.hash, true)
-  assert.equal(w.scan().apps[0].enabled, true)
-  w.storage(reader.id, true, ['cached'])
-  assert.throws(() => w.removeApp(reader.id, reader.hash, true, true), /无法删除/)
-  w.enable(reader.id, reader.hash, false)
+  const id = reader.id
+  w.enable(id, hash, true)
+  assert.equal(w.app(id).info.enabled, true)
+  w.storage(id, true, ['cached'])
+  const db = join(w.data, id, 'data.db')
+  assert.ok(existsSync(db))
+  writeFileSync(pin, 'different version')
   assert.equal(w.scan().apps[0].enabled, false)
-  w.enable(reader.id, reader.hash, true)
-  assert.deepEqual(w.storage(reader.id, false), ['cached'])
-  writeFileSync(join(dir, 'main.js'), '/* updated */')
-  assert.equal(w.scan().apps[0].enabled, false)
-  assert.throws(() => w.storage(reader.id, false))
+  writeFileSync(pin, hash)
+  writeFileSync(join(w.appsDir, id, 'main.js'), '/* modified */')
+  const [changed] = w.scan().apps
+  assert.equal(changed.enabled, false)
+  assert.throws(() => w.enable(id, changed.hash, true), /已变化/)
+  assert.throws(() => w.storage(id, false))
+  w.removeApp(id, changed.hash, false, false)
+  assert.ok(existsSync(db))
+  assert.equal(w.importApp(file).catalog.apps[0].enabled, false)
+  w.enable(id, hash, true)
+  assert.deepEqual(w.storage(id, false), ['cached'])
+  w.removeApp(id, hash, true, true)
+  assert.deepEqual(w.scan().apps, [])
+  assert.ok(!existsSync(db))
+  assert.ok(existsSync(file))
 })

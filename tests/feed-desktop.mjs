@@ -99,7 +99,7 @@ async function start() {
     assert.equal(request.headers().referer, undefined)
     if (request.url().endsWith('field_200x200.jpg')) return route.abort()
     return route.fulfill({
-      path: 'third-party-apps/x-feed/icon.png',
+      path: 'local-apps/x-feed/icon.png',
       contentType: 'image/png',
       headers: { 'Access-Control-Allow-Origin': '*' },
     })
@@ -143,9 +143,24 @@ try {
   await start()
   assert.equal(await page.locator('.appList').getByText('X', { exact: true }).count(), 0)
   await sidebar('应用市场')
+  await page.locator('.market .product').first().waitFor()
+  assert.equal(await card().count(), 0)
+  const upload = async () => {
+    await app.evaluate(({ dialog }, file) => {
+      const original = dialog.showOpenDialog
+      dialog.showOpenDialog = async () => {
+        dialog.showOpenDialog = original
+        return { canceled: false, filePaths: [file] }
+      }
+    }, resolve('build/local-apps/x-feed/manifest.json'))
+    await button(page, '上传应用').click()
+    await card().getByText('本地应用', { exact: true }).waitFor()
+  }
+  await upload()
   await button(card(), '安装').click()
   await page.getByText(/联网读取已配置的推文/).waitFor()
   await button(page, '确认安装').click()
+  await button(card(), '移除').waitFor()
   await enter()
   await snap('welcome')
   await reader.getByText('RSS 订阅源', { exact: true }).click()
@@ -358,6 +373,23 @@ try {
   await button(page, '确认卸载').click()
   await button(card(), '安装').waitFor()
   assert.ok(reader.isClosed())
+  await button(card(), '移除').click()
+  await button(page, '确认移除').click()
+  await card().waitFor({ state: 'detached' })
+  assert.ok(!existsSync(join(root, '.awh', 'apps', 'x-feed')))
+  assert.ok(existsSync(db))
+  await upload()
+  await button(card(), '安装').click()
+  await button(page, '确认安装').click()
+  await enter()
+  await menu('我的收藏')
+  await reader.getByText('清晨的海边').waitFor()
+  await sidebar('应用市场')
+  await button(card(), '移除').click()
+  await button(page, '确认移除').click()
+  await card().waitFor({ state: 'detached' })
+  assert.ok(reader.isClosed())
+  assert.ok(existsSync(db))
   assert.deepEqual(errors, [])
   console.log('X desktop passed')
 } catch (e) {

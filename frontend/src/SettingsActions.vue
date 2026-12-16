@@ -80,7 +80,7 @@ async function folder(where: string) {
             {{ pending !== a.hash ? '撤销授权' : removal.removeFiles || removal.removeData ? '确认卸载并删除' : '确认卸载并撤销' }}
           </button>
         </div>
-        <UninstallOptions v-if="pending === a.hash" v-model="removal" class="block" :bundled="a.bundled" />
+        <UninstallOptions v-if="pending === a.hash" v-model="removal" class="block" />
       </template>
       <p v-if="!revocable.length">暂无已授权应用。</p>
     </template>

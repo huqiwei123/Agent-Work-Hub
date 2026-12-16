@@ -2,7 +2,7 @@ packages:
   - frontend
   - backend
   - apps/*
-  - third-party-apps/*
+  - local-apps/*
   - packages/*
 allowBuilds:
   electron: true

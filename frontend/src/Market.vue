@@ -116,7 +116,7 @@ async function upload() {
             <button v-if="!a.builtin" class="chip glass-marker" :class="{ uninstall: a.enabled }" @click="s.manage(a)">
               {{ a.enabled ? '卸载' : '安装' }}
             </button>
-            <button v-if="!a.bundled" class="chip glass-marker uninstall" @click="s.manage(a, 'removeApp')">
+            <button v-if="!a.builtin" class="chip glass-marker uninstall" @click="s.manage(a, 'removeApp')">
               移除
             </button>
           </div>

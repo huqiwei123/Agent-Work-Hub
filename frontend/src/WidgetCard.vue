@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { isFeed } from '../../packages/shared/feed'
 import { offset } from '../../packages/shared/model'
 import { backgrounds } from './backgrounds'
 import { useHub } from './store'
@@ -28,7 +29,7 @@ const visits = computed(() => {
     <img v-if="photo" class="widget-photo" :src="photo" alt="" draggable="false" />
     <img v-else-if="background" class="scenery" :src="background" alt="" draggable="false" />
     <PlanWidget v-if="widget.id.startsWith('plan:')" :size="widget.size" />
-    <FeedWidget v-else-if="widget.id === 'app:x-feed' && s.find(widget.app)?.bundled" :preview="preview" />
+    <FeedWidget v-else-if="widget.id === 'app:x-feed' && isFeed(s.find(widget.app))" :preview="preview" />
     <CountdownWidget
       v-else-if="widget.countdown"
       :key="s.find(widget.app)?.hash"

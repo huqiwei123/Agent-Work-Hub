@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { connection, findAuthor, readPosts, download } from '../backend/feedClient.ts'
 import { username, timeline, xAuthor, profileImage } from '../packages/shared/feed.ts'
-import { initial, mergePosts, snapshot, matches, restore } from '../third-party-apps/x-feed/state.ts'
+import { initial, mergePosts, snapshot, matches, restore } from '../local-apps/x-feed/state.ts'
 
 test('reader accepts public profile names and only trusted source URL shapes', () => {
   for (const text of [
@@ -119,6 +119,8 @@ test('incremental sync preserves local state and compares large IDs exactly', ()
   const restored = restore(snapshot(state))
   assert.equal(restored.posts.length, 2)
   assert.ok(restored.posts[1].saved)
+  assert.deepEqual(restore(null), initial())
+  assert.deepEqual(restore([]), initial())
   assert.throws(() => restore({}))
 })
 

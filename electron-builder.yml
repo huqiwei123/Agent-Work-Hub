@@ -8,8 +8,8 @@ files:
 extraResources:
   - from: build/builtin-apps
     to: builtin-apps
-  - from: build/third-party-apps
-    to: third-party-apps
+  - from: build/x-feed.sha256
+    to: x-feed.sha256
   - from: build/templates
     to: templates
 mac:
