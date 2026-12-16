@@ -25,6 +25,7 @@ export type Manifest = {
   cardBackground?: { light: string; dark?: string }
 }
 export type AppInfo = Manifest & {
+  bundled: boolean
   builtin: boolean
   enabled: boolean
   hash: string

@@ -99,7 +99,7 @@ async function start() {
     assert.equal(request.headers().referer, undefined)
     if (request.url().endsWith('field_200x200.jpg')) return route.abort()
     return route.fulfill({
-      path: 'apps/x-feed/icon.png',
+      path: 'third-party-apps/x-feed/icon.png',
       contentType: 'image/png',
       headers: { 'Access-Control-Allow-Origin': '*' },
     })

@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { useHub, call, icon } from './store'
+import { appSource, useHub, call, icon } from './store'
 import { dayKey } from '../../packages/shared/model'
 import UninstallOptions from './UninstallOptions.vue'
 const s = useHub()
+const revocable = computed(() => s.loaded.filter((app) => !app.builtin))
 const samples = computed(() => s.items.plan.filter((t) => t.id.startsWith('sample-')).length)
 const pending = ref(''),
   busy = ref(false)
@@ -61,16 +62,16 @@ async function folder(where: string) {
     <template v-else-if="s.page === 'permissions'">
       <h2>已授权应用</h2>
       <p>首次安装或代码、来源、权限变更时需重新授权。撤销授权将卸载应用。</p>
-      <template v-for="a in s.loaded" :key="a.id">
+      <template v-for="a in revocable" :key="a.id">
         <div class="setting">
           <img class="app-icon" width="32" :src="icon(a.id)" alt="" />
           <span class="sp">
             {{ a.name }}
             <small>
-              {{ a.builtin ? '官方内置' : '本地应用' }} ·
+              {{ appSource(a) }} ·
               {{
                 a.permissions
-                  .map((p) => (p === 'storage.read' ? '读取应用数据' : '写入应用数据'))
+                  .map((p) => (p === 'feed.read' ? '联网读取推文和媒体' : p === 'storage.read' ? '读取应用数据' : '写入应用数据'))
                   .join('、') || '无数据权限'
               }}
             </small>
@@ -79,9 +80,9 @@ async function folder(where: string) {
             {{ pending !== a.hash ? '撤销授权' : removal.removeFiles || removal.removeData ? '确认卸载并删除' : '确认卸载并撤销' }}
           </button>
         </div>
-        <UninstallOptions v-if="pending === a.hash" v-model="removal" class="block" :builtin="a.builtin" />
+        <UninstallOptions v-if="pending === a.hash" v-model="removal" class="block" :bundled="a.bundled" />
       </template>
-      <p v-if="!s.loaded.length">暂无已授权应用。</p>
+      <p v-if="!revocable.length">暂无已授权应用。</p>
     </template>
     <template v-else>
       <h2>使用活动</h2>

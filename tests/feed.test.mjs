@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { connection, findAuthor, readPosts, download } from '../backend/feedClient.ts'
 import { username, timeline, xAuthor, profileImage } from '../packages/shared/feed.ts'
-import { initial, mergePosts, snapshot, matches, restore } from '../apps/x-feed/state.ts'
+import { initial, mergePosts, snapshot, matches, restore } from '../third-party-apps/x-feed/state.ts'
 
 test('reader accepts public profile names and only trusted source URL shapes', () => {
   for (const text of [

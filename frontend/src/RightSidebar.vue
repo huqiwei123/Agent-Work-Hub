@@ -6,7 +6,7 @@ import { useAgent } from './agent'
 import { isFeed } from '../../packages/shared/feed'
 import FeedSidebar from './FeedSidebar.vue'
 import Assistant from './Assistant.vue'
-import { icon, useHub } from './store'
+import { appSource, icon, useHub } from './store'
 
 const s = useHub()
 const agent = useAgent()
@@ -92,7 +92,7 @@ function moveTab(event: KeyboardEvent) {
         <div v-else-if="tab === 'info'" class="info">
           <img :src="icon(app.id)" alt="" width="44" />
           <h3>{{ app.name }}</h3>
-          <div class="sm">{{ app.builtin ? '官方内置' : '本地应用' }} · v{{ app.version }}</div>
+          <div class="sm">{{ appSource(app) }} · v{{ app.version }}</div>
           <p v-if="app.description">{{ app.description }}</p>
           <button class="btn" @click="s.configureApp(app.id)"><I name="settings" :size="16" />应用配置</button>
         </div>

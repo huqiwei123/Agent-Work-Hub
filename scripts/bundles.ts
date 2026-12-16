@@ -26,10 +26,8 @@ async function bundle(src: string, outDir: string, dev: boolean) {
   })
 }
 
-export async function buildApps(dev = false) {
-  const root = resolve(dev ? 'build/dev' : 'build')
-  const output = resolve(root, 'builtin-apps')
-  const apps = (await readdir('apps', { withFileTypes: true })).filter(
+async function buildDirectory(source: string, output: string, dev: boolean) {
+  const apps = (await readdir(source, { withFileTypes: true })).filter(
     (dir) => dir.isDirectory() && !dir.name.startsWith('.')
   )
   await mkdir(output, { recursive: true })
@@ -38,7 +36,7 @@ export async function buildApps(dev = false) {
       await rm(resolve(output, dir.name), { recursive: true })
   }
   for (const dir of apps) {
-    const src = resolve('apps', dir.name)
+    const src = resolve(source, dir.name)
     const outDir = resolve(output, dir.name)
     await bundle(src, outDir, dev)
     const manifest: Manifest = JSON.parse(await readFile(resolve(src, 'manifest.json'), 'utf8'))
@@ -50,13 +48,19 @@ export async function buildApps(dev = false) {
     if (existsSync(icon)) await copyFile(icon, resolve(outDir, 'icon.png'))
     await copyFile(resolve(src, 'manifest.json'), resolve(outDir, 'manifest.json'))
   }
+}
+
+export async function buildApps(dev = false) {
+  const root = resolve(dev ? 'build/dev' : 'build')
+  await buildDirectory('apps', resolve(root, 'builtin-apps'), dev)
+  await buildDirectory('third-party-apps', resolve(root, 'third-party-apps'), dev)
   await bundle(resolve('packages/checklist'), resolve(root, 'templates/checklist'), dev)
   await copyFile(resolve('packages/checklist/card.webp'), resolve(root, 'templates/checklist/card.webp'))
 }
 
 export async function watchApps(server: ViteDevServer) {
   await buildApps(true)
-  const roots = ['apps', 'packages'].map((dir) => resolve(dir))
+  const roots = ['apps', 'third-party-apps', 'packages'].map((dir) => resolve(dir))
   server.watcher.add(roots)
   let timer: NodeJS.Timeout
   let pending = Promise.resolve()
@@ -72,7 +76,7 @@ export async function watchApps(server: ViteDevServer) {
           server.ws.send({ type: 'custom', event: 'awh:builtins' })
           console.log('[AWH] 已更新', relative(process.cwd(), file))
         })
-        .catch((error) => console.error('[AWH] 内置应用构建失败', error))
+        .catch((error) => console.error('[AWH] 应用构建失败', error))
     }, 100)
   })
   server.httpServer?.once('close', () => clearTimeout(timer))

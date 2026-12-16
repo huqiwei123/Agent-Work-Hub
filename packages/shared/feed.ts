@@ -2,7 +2,7 @@ import type { AppInfo } from './model.ts'
 
 export const feedId = 'x-feed'
 export const isFeed = (app?: AppInfo) =>
-  !!(app?.builtin && app.enabled && app.id === feedId && app.permissions.includes('feed.read'))
+  !!(app?.bundled && !app.builtin && app.enabled && app.id === feedId && app.permissions.includes('feed.read'))
 
 export type FeedSource = 'official' | 'custom' | 'rss'
 export type Author = {

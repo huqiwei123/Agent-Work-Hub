@@ -1,20 +1,20 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
 import type { Catalog } from '../../packages/shared/model'
-import { call, useHub } from './store'
+import { appSource, call, useHub } from './store'
 import { cardPhoto, resetCard, tiltCard } from './cardEffects'
 import CardIcon from './CardIcon.vue'
 import I from '../../packages/ui/Icon.vue'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
 const s = useHub(),
-  filter = ref(0),
+  filter = ref('全部应用'),
   q = ref('')
 const uploading = ref(false)
 const shelf = ref<HTMLElement>()
 const list = computed(() =>
   s.apps.filter(
     (a) =>
-      [true, a.builtin, !a.builtin, a.enabled][filter.value] &&
+      (filter.value === '全部应用' || (filter.value === '已安装' ? a.enabled : appSource(a) === filter.value)) &&
       (a.name + a.id).toLowerCase().includes(q.value.trim().toLowerCase())
   )
 )
@@ -33,7 +33,7 @@ async function upload() {
     const result: { id: string; catalog: Catalog } | null = await call('importApp')
     if (!result) return
     await s.applyCatalog(result.catalog)
-    filter.value = 2
+    filter.value = '本地应用'
     q.value = ''
     await nextTick()
     const card = shelf.value?.querySelector('[data-app="' + result.id + '"]')
@@ -70,10 +70,10 @@ async function upload() {
     <div class="switch">
       <GlassTrack class="segments" aria-label="应用筛选">
         <button
-          v-for="(title, i) in ['全部应用', '官方内置', '本地应用', '已安装']"
-          :key="i"
-          :aria-pressed="filter === i"
-          @click="filter = i"
+          v-for="title in ['全部应用', '官方内置', '第三方应用', '本地应用', '已安装']"
+          :key="title"
+          :aria-pressed="filter === title"
+          @click="filter = title"
         >
           {{ title }}
         </button>
@@ -105,7 +105,7 @@ async function upload() {
             <CardIcon :app="a.id" :size="46" />
             <div class="sp cut">
               <h3 class="cut" :title="a.name">{{ a.name }}</h3>
-              <div class="sm">{{ a.builtin ? '官方内置' : '本地应用' }}</div>
+              <div class="sm">{{ appSource(a) }}</div>
             </div>
           </div>
           <p class="cut">{{ a.description || a.id }}</p>
@@ -113,10 +113,10 @@ async function upload() {
             <button v-if="a.enabled" class="chip glass-marker configure" @click="s.configureApp(a.id)">
               配置
             </button>
-            <button class="chip glass-marker" :class="{ uninstall: a.enabled }" @click="s.manage(a)">
+            <button v-if="!a.builtin" class="chip glass-marker" :class="{ uninstall: a.enabled }" @click="s.manage(a)">
               {{ a.enabled ? '卸载' : '安装' }}
             </button>
-            <button v-if="!a.builtin" class="chip glass-marker uninstall" @click="s.manage(a, 'removeApp')">
+            <button v-if="!a.bundled" class="chip glass-marker uninstall" @click="s.manage(a, 'removeApp')">
               移除
             </button>
           </div>

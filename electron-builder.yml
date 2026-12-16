@@ -8,6 +8,8 @@ files:
 extraResources:
   - from: build/builtin-apps
     to: builtin-apps
+  - from: build/third-party-apps
+    to: third-party-apps
   - from: build/templates
     to: templates
 mac:

@@ -48,7 +48,7 @@ export class AppViews {
       } else if (type === 'countdown' && entry.info.widget?.type === 'countdown') {
         const state = readCountdown(data)
         if (state) emit('countdown', { id: entry.info.id, hash: entry.info.hash, state })
-      } else if (entry.info.builtin) emit('action', { id: entry.info.id, type, data })
+      } else if (entry.info.builtin || isFeed(entry.info)) emit('action', { id: entry.info.id, type, data })
     })
   }
   find(sender: WebContents) {
