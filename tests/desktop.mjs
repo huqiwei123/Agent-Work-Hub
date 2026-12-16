@@ -58,10 +58,24 @@ async function verifyHomePlan() {
   assert.equal(await chosen.getAttribute('aria-label'), today)
   await checkLiquidDates(page, strip)
   await checkTodayFlow(page, strip)
+  const timeline = agenda.getByRole('region', { name: '日程时间轴' })
+  const now = timeline.locator('.now')
+  assert.ok(await now.evaluate((line) => {
+    const [h, m] = line.querySelector('time').dateTime.split(':').map(Number)
+    const scale = line.closest('.scale')
+    const view = scale.parentElement.getBoundingClientRect()
+    const y = line.getBoundingClientRect().top + line.offsetHeight / 2
+    return y >= view.top && y <= view.bottom &&
+      Math.abs(y - scale.getBoundingClientRect().top - (h + m / 60) * scale.querySelector('.hour').offsetHeight) < 1
+  }))
+  const colors = await timeline.locator('.plan-row:not(.finished)').evaluateAll(rows =>
+    rows.map(row => getComputedStyle(row).backgroundColor))
+  assert.ok(new Set(colors).size > 1)
   const modal = page.locator('.modal')
   const save = modal.getByRole('button', { name: '保存' })
   const add = agenda.getByRole('button', { name: '添加日程' })
   await strip.getByLabel(otherDay).click()
+  assert.equal(await now.count(), 0)
   const weekday = await chosen.locator('span').innerText()
   assert.equal((await add.innerText()).trim(), `为${weekday}添加日程`)
   await add.click()
@@ -102,6 +116,14 @@ async function verifyHomePlan() {
   assert.equal(await chosen.getAttribute('aria-label'), otherDay)
   assert.equal(await event.locator('.countdown').count(), 0)
   assert.deepEqual(await event.locator('.hours time').allTextContents(), ['15:30', '16:15'])
+  assert.ok(await event.evaluate((el) => {
+    const hour = el.parentElement.querySelector('.hour').offsetHeight
+    return el.offsetTop === hour * 15.5 && Math.abs(el.offsetHeight - hour * 0.75) <= 3
+  }))
+  await event.getByRole('checkbox').click()
+  await event.getByRole('checkbox', { checked: true }).waitFor()
+  await event.getByRole('checkbox').click()
+  await event.getByRole('checkbox', { checked: false }).waitFor()
   await strip.getByLabel(otherDay).dragTo(strip.getByLabel(today))
   await event.waitFor({ state: 'detached' })
   assert.equal(await chosen.getAttribute('aria-label'), today)
