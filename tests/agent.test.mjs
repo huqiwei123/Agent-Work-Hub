@@ -128,11 +128,24 @@ const codex = process.argv[1].endsWith('codex')
 const emit = value => console.log(JSON.stringify(value))
 if (args.includes('--version')) console.log(codex ? 'codex-cli 1.0' : '1.0 (Claude Code)')
 else if (args.includes('--help')) console.log('stdio --strict-mcp-config --tools --setting-sources --disable-slash-commands --include-partial-messages')
+else if (codex && args.slice(0,3).join(' ') === 'mcp list --json') {
+  emit([{name:'notes',enabled:true,transport:{token:'private-value'}},{name:'other-server',enabled:false}])
+}
 else if (codex) {
+  const mode = require('node:fs').readFileSync('mode','utf8')
+  if (!args.includes('mcp_servers={"notes"={enabled=false},"other-server"={enabled=false}}') ||
+      args.some(arg => arg.includes('private-value'))) process.exit(1)
   require('node:readline').createInterface({input:process.stdin}).on('line', line => {
     const {method,params,id} = JSON.parse(line)
     if (method === 'initialize') emit({id,result:{}})
-    if (method === 'mcpServerStatus/list') emit({id,result:{data:[]}})
+    if (method === 'config/read') emit({id,result:{config:{mcp_servers:{
+      notes:{enabled:mode==='active'},'other-server':{enabled:false}
+    }}}})
+    if (method === 'mcpServerStatus/list') {
+      const name = params.cursor ? 'other-server' : 'notes'
+      const tools = params.cursor && mode==='tools' ? {unexpected:{}} : {}
+      emit({id,result:{data:[{name,tools,resources:[],resourceTemplates:[]}],nextCursor:params.cursor?null:'next'}})
+    }
     if (method === 'thread/resume' && params.threadId === 'abc' && args.includes('features.shell_tool=false'))
       emit({id,result:{thread:{id:'abc'},sandbox:{type:'readOnly'},approvalPolicy:'never'}})
     if (method === 'turn/start') {
@@ -155,8 +168,16 @@ else if (codex) {
       const chunks = []
       const run = (prompt) =>
         cliChat({ kind, path }, prompt, root, 'abc', AbortSignal.timeout(5000), (x) => chunks.push(x))
+      writeFileSync(join(root, 'mode'), 'disabled')
       assert.deepEqual(await run('测试 消息'), { text: '测试 消息', session: 'abc' })
       assert.deepEqual(chunks, ['测试 消息'])
+      if (kind === 'codex') {
+        writeFileSync(join(root, 'mode'), 'active')
+        await assert.rejects(run('不能发送'), /无法隔离/)
+        writeFileSync(join(root, 'mode'), 'tools')
+        await assert.rejects(run('不能发送'), /仍提供外部 MCP/)
+        assert.deepEqual(chunks, ['测试 消息'])
+      }
       if (kind === 'claude') await assert.rejects(run('reject'), /外部工具/)
     }
   }

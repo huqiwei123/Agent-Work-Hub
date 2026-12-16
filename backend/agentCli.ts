@@ -72,9 +72,32 @@ const codexOptions = [
   'features.in_app_browser=false',
   'features.shell_snapshot=false',
   'web_search="disabled"',
-  'mcp_servers={}',
   'project_doc_max_bytes=0',
-]
+].flatMap((v) => ['-c', v])
+
+async function codexArgs(path: string, cwd: string, signal: AbortSignal) {
+  try {
+    // Empty TOML tables merge with the user's configuration. Override each
+    // server by name, without modifying the user's config or copying secrets.
+    const { stdout } = await run(path, ['mcp', 'list', '--json', ...codexOptions], {
+      cwd,
+      signal,
+      timeout: 15000,
+      windowsHide: true,
+    })
+    const servers = JSON.parse(stdout)
+    if (!Array.isArray(servers)) throw Error()
+    const overrides = servers.map(({ name }) => {
+      if (typeof name !== 'string' || !name) throw Error()
+      return JSON.stringify(name) + '={enabled=false}'
+    })
+    return ['app-server', ...codexOptions, '-c', 'mcp_servers={' + overrides.join(',') + '}']
+  } catch {
+    signal.throwIfAborted()
+    throw Error('无法读取 Codex 的 MCP 配置，请检查 CLI 版本和配置。')
+  }
+}
+
 const claudeOptions = [
   '-p',
   '--output-format',
@@ -107,8 +130,9 @@ export async function cliChat(
   mkdirSync(cwd, { recursive: true })
   if (c.model?.startsWith('-')) throw Error('请输入有效的模型名称')
   const args = codex
-    ? ['app-server', ...codexOptions.flatMap((v) => ['-c', v])]
+    ? await codexArgs(path, cwd, signal)
     : [...claudeOptions, ...(session ? ['--resume', session] : []), ...(c.model ? ['--model', c.model] : [])]
+  signal.throwIfAborted()
   return new Promise<{ text: string; session: string }>((resolve, reject) => {
     const child = spawn(path, args, { cwd, windowsHide: true, shell: false, detached: !win })
     let text = '',
@@ -116,6 +140,7 @@ export async function cliChat(
       turn = '',
       done = false,
       diagnostics = ''
+    const disabledServers = new Set<string>()
     const send = (id: number, method: string, params: unknown) =>
       child.stdin.write(JSON.stringify({ id: id || undefined, method, params }) + '\n')
     function finish(error?: string) {
@@ -143,7 +168,7 @@ export async function cliChat(
       setTimeout(kill, 400).unref()
     }
     function stop() {
-      if (codex && turn) send(5, 'turn/interrupt', { threadId: thread, turnId: turn })
+      if (codex && turn) send(6, 'turn/interrupt', { threadId: thread, turnId: turn })
       finish(signal.reason?.name === 'TimeoutError' ? 'CLI 回复超时' : '已停止')
     }
     function append(chunk: string) {
@@ -161,10 +186,32 @@ export async function cliChat(
       if (method && id != null) return finish('已拒绝 CLI 额外权限请求。')
       if (id === 1) {
         send(0, 'initialized', {})
-        send(2, 'mcpServerStatus/list', {})
+        send(2, 'config/read', { cwd, includeLayers: false })
       } else if (id === 2) {
-        if (result.data.length || result.nextCursor) return finish('请停用 Codex 的外部 MCP 服务后重试。')
-        send(3, session ? 'thread/resume' : 'thread/start', {
+        // The status inventory includes disabled servers too. Check effective
+        // configuration before starting a thread or passing any user content.
+        const servers = result.config?.mcp_servers
+        if (!servers || typeof servers !== 'object' || Array.isArray(servers))
+          return finish('无法确认 Codex 的 MCP 服务已隔离，本次未发送内容。')
+        for (const name of Object.keys(servers)) {
+          if (servers[name]?.enabled !== false)
+            return finish('无法隔离 Codex 的 MCP 服务，本次未发送内容。')
+          disabledServers.add(name)
+        }
+        send(3, 'mcpServerStatus/list', {})
+      } else if (id === 3) {
+        for (const server of result.data) {
+          if (
+            !disabledServers.has(server.name) ||
+            server.serverInfo ||
+            Object.keys(server.tools).length ||
+            server.resources.length ||
+            server.resourceTemplates.length
+          )
+            return finish('Codex 仍提供外部 MCP 能力，本次未发送内容。')
+        }
+        if (result.nextCursor) return send(3, 'mcpServerStatus/list', { cursor: result.nextCursor })
+        send(4, session ? 'thread/resume' : 'thread/start', {
           cwd,
           threadId: session,
           model: c.model || undefined,
@@ -172,7 +219,7 @@ export async function cliChat(
           sandbox: 'read-only',
           developerInstructions: '只回复文字，不调用工具、不访问本机文件、不执行命令。',
         })
-      } else if (id === 3) {
+      } else if (id === 4) {
         if (
           result.sandbox?.type !== 'readOnly' ||
           result.sandbox.networkAccess ||
@@ -180,8 +227,8 @@ export async function cliChat(
         )
           return finish('无法确认 Codex 受限模式。')
         thread = result.thread.id
-        send(4, 'turn/start', { threadId: thread, input: [{ type: 'text', text: prompt }] })
-      } else if (id === 4) turn = result.turn.id
+        send(5, 'turn/start', { threadId: thread, input: [{ type: 'text', text: prompt }] })
+      } else if (id === 5) turn = result.turn.id
       else if (method === 'item/agentMessage/delta') append(params.delta)
       else if (method === 'item/completed' && params.item.type === 'agentMessage' && !text)
         append(params.item.text)
