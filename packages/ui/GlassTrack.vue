@@ -84,6 +84,20 @@ onUnmounted(() => resize.disconnect())
 .glass-marker {
   --glass-reflection: 42%;
 }
+.glass-track button.glass-marker[aria-current='date'] {
+  --glass-tint: rgb(255 155 64 / 24%);
+  --glass-rim: rgb(255 162 77 / 45%);
+  &[aria-pressed='false'] {
+    color: #8c410e;
+  }
+  :is(.night, [data-awh-theme='dark']) &[aria-pressed='false'] {
+    color: #ffd5a8;
+  }
+  &[aria-pressed='true']::before,
+  &[aria-pressed='true']::after {
+    opacity: 0;
+  }
+}
 :is(.glass-track, .glass-marker)::before,
 :is(.glass-track, .glass-marker)::after {
   box-sizing: border-box;

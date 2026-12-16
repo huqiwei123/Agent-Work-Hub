@@ -281,20 +281,6 @@ async function toggle(task: Item) {
   background: var(--blue);
   color: white;
 }
-.glass-track button.glass-marker {
-  --glass-tint: rgb(255 155 64 / 24%);
-  --glass-rim: rgb(255 162 77 / 45%);
-}
-.glass-track button.glass-marker[aria-pressed='false'] {
-  color: #8c410e;
-}
-.night button.glass-marker[aria-pressed='false'] {
-  color: #ffd5a8;
-}
-.strip .glass-marker[aria-pressed='true']::before,
-.strip .glass-marker[aria-pressed='true']::after {
-  opacity: 0;
-}
 .marked {
   position: relative;
 }

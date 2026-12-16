@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { createServer } from 'node:http'
+import { week } from '../packages/shared/model.ts'
 const require = createRequire(import.meta.url)
 mkdirSync('test-results', { recursive: true })
 const root = mkdtempSync(resolve('test-results/work-'))
@@ -43,42 +44,72 @@ async function checkClock() {
 }
 async function verifyHomePlan() {
   const plan = page.locator('.home-plan')
-  const strip = plan.locator('.days')
+  const today = (await page.locator('.hero time').getAttribute('datetime')).slice(0, 10)
+  const otherDay = week(today).find((day) => day !== today)
+  const agenda = plan.locator('.agenda')
+  const strip = agenda.getByRole('group', { name: '选择日期' })
   const chosen = strip.locator('[aria-pressed=true]')
-  const today = await strip.locator('[aria-current=date]').getAttribute('aria-label')
-  assert.equal(await strip.locator('button').count(), 7)
+  await agenda.getByRole('heading', { name: '本周日程' }).waitFor()
+  assert.equal(await plan.locator('.period, .todos .days').count(), 0)
+  assert.equal(await plan.getByRole('button', { name: /^(上周|下周|今天|新建任务)$/ }).count(), 0)
   assert.equal(await plan.getByText('工作规划').count(), 0)
   assert.equal(await plan.locator('.card-icon, img').count(), 0)
-  await plan.getByTitle('下周', { exact: true }).click()
-  assert.notEqual(await chosen.getAttribute('aria-label'), today)
-  await plan.getByText('暂无日程').waitFor()
-  await strip.locator('[aria-pressed=false]').first().click()
-  await checkGlass(chosen)
-  const selected = await chosen.getAttribute('aria-label')
-  const title = '首页待办排程验证'
+  assert.deepEqual(await strip.locator('button').evaluateAll((els) => els.map((el) => el.ariaLabel)), week(today))
+  assert.equal(await chosen.getAttribute('aria-label'), today)
+  await checkLiquidDates(page, strip)
+  await checkTodayFlow(page, strip)
   const modal = page.locator('.modal')
   const save = modal.getByRole('button', { name: '保存' })
+  const add = agenda.getByRole('button', { name: '添加日程' })
+  await strip.getByLabel(otherDay).click()
+  const weekday = await chosen.locator('span').innerText()
+  assert.equal((await add.innerText()).trim(), `为${weekday}添加日程`)
+  await add.click()
+  assert.equal(await modal.getByLabel('日期').inputValue(), otherDay)
+  assert.equal(await modal.getByLabel('开始时间').inputValue(), '10:00')
+  await modal.getByPlaceholder('输入标题').fill('空白日程验证')
+  await save.click()
+  const created = agenda.getByText('空白日程验证')
+  await created.waitFor()
+  assert.equal(await add.count(), 0)
+  await created.click()
+  await modal.getByText('删除', { exact: true }).click()
+  await modal.getByText('确认删除').click()
+  await add.waitFor()
+  const title = '首页待办排程验证'
   await plan.getByText('添加待办').click()
-  assert.equal(await modal.getByLabel('日期').inputValue(), selected)
+  assert.equal(await modal.getByLabel('日期').inputValue(), today)
   assert.equal(await modal.getByLabel('开始时间').inputValue(), '')
   await modal.getByPlaceholder('输入标题').fill(title)
   await save.click()
   const todo = plan.locator('.todos')
   await todo.getByTitle('标为重要').click()
+  assert.equal(await chosen.getAttribute('aria-label'), otherDay)
+  await strip.getByLabel(today).click()
   await todo.getByTitle('取消重要标记').waitFor()
   await todo.getByRole('checkbox', { name: title }).click()
   await todo.getByText('已完成 1 / 1').waitFor()
   await todo.getByRole('checkbox', { name: title }).click()
   await todo.getByTitle('取消重要标记').waitFor()
   await todo.getByText(title).click()
-  await modal.getByLabel('日期').fill(today)
+  await modal.getByLabel('日期').fill(otherDay)
   await modal.getByLabel('开始时间').fill('15:30')
   await modal.getByLabel('结束时间').fill('16:15')
   await save.click()
-  const event = plan.locator('.agenda .plan-row').filter({ hasText: title })
+  const event = agenda.locator('.plan-row').filter({ hasText: title })
   await event.waitFor()
+  assert.equal(await chosen.getAttribute('aria-label'), otherDay)
+  assert.equal(await event.locator('.countdown').count(), 0)
+  assert.deepEqual(await event.locator('.hours time').allTextContents(), ['15:30', '16:15'])
+  await strip.getByLabel(otherDay).dragTo(strip.getByLabel(today))
+  await event.waitFor({ state: 'detached' })
   assert.equal(await chosen.getAttribute('aria-label'), today)
-  assert.deepEqual(await event.locator('time').allTextContents(), ['15:30', '16:15'])
+  await strip.getByLabel(otherDay).press('Enter')
+  await event.getByText(title).click()
+  await modal.getByLabel('日期').fill(today)
+  await save.click()
+  await modal.waitFor({ state: 'hidden' })
+  assert.equal(await chosen.getAttribute('aria-label'), today)
   await go('组件台')
   await page.locator('.entry').filter({ hasText: title }).getByText('15:30–16:15').waitFor()
   await go('工作台')
@@ -86,12 +117,6 @@ async function verifyHomePlan() {
   await modal.getByText('删除', { exact: true }).click()
   await modal.getByText('确认删除').click()
   await event.waitFor({ state: 'detached' })
-  await plan.getByTitle('上周', { exact: true }).click()
-  await plan.getByText('今天', { exact: true }).click()
-  assert.equal(await chosen.getAttribute('aria-label'), today)
-  await plan.getByRole('button', { name: '新建任务' }).click()
-  assert.equal(await modal.getByLabel('日期').inputValue(), today)
-  await page.keyboard.press('Escape')
 }
 async function verifyHomeAssistant() {
   await checkNoRightSidebar()
@@ -357,10 +382,12 @@ async function checkLiquidDates(view, strip) {
     await view.emulateMedia({ reducedMotion: null })
   }
 }
-async function checkTodayFlow(strip) {
-  await page.emulateMedia({ reducedMotion: 'no-preference' })
+async function checkTodayFlow(view, strip) {
+  await view.emulateMedia({ reducedMotion: 'no-preference' })
   try {
     const today = strip.locator('[aria-current=date]')
+    assert.equal(await today.count(), 1)
+    assert.equal(await today.getAttribute('aria-pressed'), 'true')
     const neighbor = strip.locator('button:has(+ [aria-current=date]), [aria-current=date] + button').first()
     for (const target of [neighbor, today]) {
       const sample = await target.evaluate(async (button) => {
@@ -390,9 +417,23 @@ async function checkTodayFlow(strip) {
       assert.ok(sample.width > sample.cell * 1.4)
       assert.equal(sample.end, target === today ? 0 : 1)
       await checkGlass(target)
+      if (target !== today) await today.hover()
+      const marker = await today.evaluate((el) => {
+        const style = getComputedStyle(el, '::before')
+        return {
+          opacity: style.opacity, tint: style.backgroundColor,
+          text: getComputedStyle(el).color, number: getComputedStyle(el.querySelector('b')).color,
+        }
+      })
+      assert.equal(marker.opacity, target === today ? '0' : '1')
+      assert.equal(marker.tint, 'rgba(255, 155, 64, 0.24)')
+      if (target !== today) {
+        assert.ok(['rgb(140, 65, 14)', 'rgb(255, 213, 168)'].includes(marker.text))
+        assert.equal(marker.number, marker.text)
+      }
     }
   } finally {
-    await page.emulateMedia({ reducedMotion: null })
+    await view.emulateMedia({ reducedMotion: null })
   }
 }
 async function checkWidgetScroll() {
@@ -421,7 +462,7 @@ async function verifyWidgets() {
   assert.equal(await board.locator('.widget-photo').count(), 2)
   await checkCardTilt(board.locator('.frost.large'))
   await checkLiquidDates(page, agenda.locator('.strip'))
-  await checkTodayFlow(agenda.locator('.strip'))
+  await checkTodayFlow(page, agenda.locator('.strip'))
   for (const dates of [agenda.locator('.strip'), month.locator('.dates')]) {
     const today = dates.locator('[aria-current=date]')
     await dates.locator('button:not([aria-current=date])').last().click()
@@ -1368,6 +1409,10 @@ try {
   await planner.getByText('我的一天', { exact: true }).click()
   await checkPlanCalendar(planner, 'dark')
   await checkLiquidDates(planner, planner.locator('.week'))
+  await checkTodayFlow(planner, planner.locator('.week'))
+  await planner.getByTitle('下周').click()
+  assert.equal(await planner.locator('.week [aria-current=date], .week .glass-marker').count(), 0)
+  await planner.getByText('今天', { exact: true }).click()
   await checkGlass(planner.getByTitle('列表'))
   await planner.screenshot({ path: 'test-results/dark-plan.png', scale: 'css' })
   await applyTheme('跟随系统')
@@ -1379,6 +1424,7 @@ try {
   await applyTheme('浅色')
   await checkAppTheme(planner, false)
   await checkPlanCalendar(planner, 'light')
+  await checkTodayFlow(planner, planner.locator('.week'))
   await planner.screenshot({ path: 'test-results/inside.png', scale: 'css' })
   assert.ok(
     await app.evaluate(({ BrowserWindow }) =>

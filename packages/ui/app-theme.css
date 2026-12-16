@@ -15,10 +15,10 @@
     color: #edf1fc;
   }
   :is(.planner, .standalone) {
-    & :is(.switch, .tool, .chevs, .add, .sm, .muted, .done .label, .week > div:not(.today)) {
+    & :is(.switch, .tool, .chevs, .add, .sm, .muted, .done .label, .week > button:not([aria-pressed='true'], [aria-current])) {
       color: var(--muted);
     }
-    & :is(.trow, .week .datecell:not(.today) b) {
+    & :is(.trow, .week .datecell:not([aria-pressed='true'], [aria-current]) b) {
       color: #edf1fc;
       border-color: var(--border);
     }
@@ -26,7 +26,7 @@
       background: #262e3e;
       color: var(--muted);
     }
-    & :is(.blue, button:not(.primary):not(.box):hover) {
+    & :is(.blue, button:not(.primary):not(.box, .glass-marker):hover) {
       color: var(--blue);
     }
     & .btn.primary {

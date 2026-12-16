@@ -194,12 +194,8 @@ select:not([multiple], [size]:not([size='1'])) {
   font-size: 16px;
   font-weight: 580;
 }
-.planner .week .datecell {
-  padding: 0;
-}
-.datecell button {
-  width: 100%;
-  padding: 11px 0;
+.week [aria-current='date'] b {
+  color: inherit;
 }
 .split {
   display: grid;
