@@ -120,7 +120,7 @@ async function copy(text: string) {
           <p><code>id</code> 是应用和数据的固定标识。用 2 至 64 个小写英文字母、数字、点或短横线，以字母开头，以字母或数字结尾。不要与已有应用重名。</p>
           <p><code>name</code> 是显示名称，最多 40 个字符。<code>description</code> 是可选简介，最多 180 个字符。<code>version</code> 用三段数字表示。保留示例中的 <code>apiVersion</code> 和 <code>entry</code>，按需填写 <code>permissions</code>。</p>
           <h4>添加图标、样式与背景</h4>
-          <p>把不超过 512 KiB 的正方形 PNG 命名为 <code>icon.png</code>，放在清单旁。上传后，市场、侧栏和工作台组件会自动使用该图标。</p>
+          <p>把不超过 512 KiB 的正方形 PNG 命名为 <code>icon.png</code>，放在清单旁。上传后，市场、侧栏和组件台会自动使用该图标。</p>
           <p>页面会自动加载同目录的 <code>styles.css</code>。可用 <code>html[data-awh-theme="dark"]</code> 设置深色样式。市场卡片背景需要在清单最后一个字段后加逗号，再加入下方字段。</p>
           <pre class="tree">"cardBackground": { "light": "card.webp", "dark": "night.webp" }</pre>
           <p>只有一张图时省略 <code>dark</code>。图片放在清单旁，只填文件名。支持 WebP、PNG 和 JPEG，每张最多 512 KiB。上传时选择清单，只会复制上面列出的应用文件和清单引用的有效图片。</p>

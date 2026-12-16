@@ -32,6 +32,12 @@ const sharing = { name: '称呼', occupation: '职业', bio: '个人简介' }
 const page = computed(() => s.page!)
 const section = computed(() => page.value === 'appConfig' ? 'apps' : page.value)
 const current = computed(() => pages[section.value])
+const returnLabel = computed(() => {
+  if (s.active === 'bot') return '返回智能体'
+  if (s.active === 'widgetBoard') return '返回组件台'
+  if (s.active === 'market' && !s.modal) return '返回应用市场'
+  return '返回工作台'
+})
 const app = computed(() => s.loaded.find((item) => item.id === s.configAppId))
 const form = ref<HTMLFormElement>(),
   confirm = ref<HTMLDialogElement>(),
@@ -181,7 +187,7 @@ async function save(exit = false) {
   <div class="prefs">
     <nav aria-label="个人资料与设置">
       <button class="return" @click="back">
-        <I name="back" />{{ s.active === 'bot' ? '返回智能体' : s.active === 'market' && !s.modal ? '返回应用市场' : '返回工作台' }}
+        <I name="back" />{{ returnLabel }}
       </button>
       <template v-for="([title, ic], key) in pages" :key="key">
         <small v-if="key === 'profile' || key === 'general'">{{
