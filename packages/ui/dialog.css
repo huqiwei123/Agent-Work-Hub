@@ -1,23 +1,31 @@
 dialog:modal {
-  --dialog-glint: light-dark(#ffffffd9, #deeeff12);
-  --dialog-shade: light-dark(#17396924, #02081866);
+  --dialog-edge: light-dark(#fff, #e3f3ffba);
+  --dialog-rim: light-dark(#94b4d983, #a0bfef35);
+  --dialog-glint: light-dark(#fff, #dbedff44);
+  --dialog-shade: light-dark(#23478244, #040b1ca1);
   --dialog-shadow: light-dark(#14285536, #0206138c);
-  border: 1px solid light-dark(#d6dfef, #ffffff24);
-  border-top-color: light-dark(#fff, #deeeff47);
+  border: 2px solid transparent;
   border-radius: 22px;
-  background: color-mix(in srgb, var(--paper) 95%, light-dark(var(--blue), #d2e3ff));
+  /* Confine the reflection to the rim, even when the contents scroll. */
+  background:
+    linear-gradient(147deg, var(--dialog-edge) 4%, var(--dialog-rim) 30%, var(--dialog-glint) 52%,
+      var(--dialog-rim) 71%, var(--dialog-edge) 96%) border-area,
+    light-dark(#f8fbff8f, #3a4e707a) padding-box;
+  backdrop-filter: blur(22px) saturate(175%);
   box-shadow:
     inset 0 1px 2px var(--dialog-glint),
-    inset 0 -3px 5px var(--dialog-shade),
+    inset 0 14px 22px -16px var(--dialog-glint),
+    inset 0 -4px 6px -2px var(--dialog-shade),
+    inset 0 0 8px 1px var(--dialog-glint),
     0 2px 3px var(--dialog-shade),
     0 10px 24px -6px var(--dialog-shadow),
     0 32px 72px -12px var(--dialog-shadow);
 }
 dialog:modal::backdrop {
-  background: light-dark(#1e2b4a40, #03081673);
-  backdrop-filter: blur(5px);
+  background: light-dark(#2437592e, #03081657);
+  backdrop-filter: blur(3px);
 }
 dialog.x-lightbox:modal {
   color-scheme: dark;
-  --paper: #0e1420;
+  background-color: #0e1420da;
 }
