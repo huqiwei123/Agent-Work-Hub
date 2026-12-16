@@ -50,6 +50,8 @@ async function start() {
         ? readFileSync(current, 'utf8')
         : join(app.getPath('documents'), devURL ? 'AWH Dev Workspace' : 'AWH Workspace')
   mkdirSync(root, { recursive: true })
+  const icon = join(app.getAppPath(), devURL ? 'frontend/public/icon.png' : 'out/renderer/icon.png')
+  if (!app.isPackaged) app.dock?.setIcon(icon)
   const { width, height } = screen.getPrimaryDisplay().workAreaSize
   const win = new BrowserWindow({
     width: Math.min(width, 1440),
@@ -59,7 +61,7 @@ async function start() {
     frame: false,
     backgroundColor: '#ffffff',
     show: false,
-    icon: join(app.getAppPath(), devURL ? 'frontend/public/icon.png' : 'out/renderer/icon.png'),
+    icon,
     webPreferences: {
       sandbox: true,
       nodeIntegration: false,
