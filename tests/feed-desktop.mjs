@@ -214,6 +214,7 @@ try {
   await button(reader, '查找').click()
   await reader.getByText('声音实验室').waitFor()
   await checkAvatar(reader.locator('dialog'), 'orbit_200x200.jpg')
+  assert.match(await reader.locator('dialog:modal').evaluate(el => getComputedStyle(el).backgroundImage), /radial-gradient/)
   await button(reader.locator('dialog'), '新建分组').click()
   await reader.getByLabel('分组名称').fill('实验室')
   await button(reader, '创建分组').click()

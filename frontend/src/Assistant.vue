@@ -7,6 +7,7 @@ import { useAgent } from './agent'
 import { dayKey, offset } from '../../packages/shared/model'
 import { type Source, contextLimit, sourceName } from '../../packages/shared/agent'
 import TaskProposal from './TaskProposal.vue'
+import ConfirmDialog from './ConfirmDialog.vue'
 import FileCenter from './FileCenter.vue'
 import ModelPicker from './ModelPicker.vue'
 
@@ -161,8 +162,11 @@ function commitTitle() {
   }
   editing.value = false
 }
-function remove() {
-  if (window.confirm('删除本机 AWH 对话记录？此操作不会删除 CLI 或服务商保留的记录。')) a.remove(chat.value)
+const confirmation = ref<InstanceType<typeof ConfirmDialog>>()
+async function remove() {
+  const target = chat.value
+  if (await confirmation.value?.ask('删除对话', '删除本机 AWH 对话记录？此操作不会删除 CLI 或服务商保留的记录。'))
+    await a.remove(target)
 }
 function retry(index: number) {
   const row = chat.value.messages[index]
@@ -174,6 +178,7 @@ function retry(index: number) {
 
 <template>
   <section class="agent" :class="{ small: compact }">
+    <ConfirmDialog v-if="!compact" ref="confirmation" />
     <button
       v-if="!compact && history"
       class="dismiss"

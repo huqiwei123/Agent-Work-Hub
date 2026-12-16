@@ -108,8 +108,6 @@ async function add() {
   width: min(920px, 94vw);
   height: min(660px, 84vh);
   overflow: hidden;
-  border: none;
-  border-radius: 24px;
 }
 .widget-picker {
   display: grid;
