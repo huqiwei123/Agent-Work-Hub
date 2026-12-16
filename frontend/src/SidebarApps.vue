@@ -1,15 +1,15 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import type { AppInfo } from '../../packages/shared/model'
 import I from '../../packages/ui/Icon.vue'
 import { icon, useHub } from './store'
 
 const s = useHub()
+const expanded = reactive({ favorite: true, installed: true })
 const groups = computed(() => [
-  { name: '常用', favorite: true, apps: s.favorites },
-  { name: '我的应用', favorite: false, apps: s.loaded },
-])
-const expanded = ref(true)
+  { id: 'favorite', name: '常用', favorite: true, apps: s.favorites },
+  { id: 'installed', name: '我的应用', favorite: false, apps: s.loaded },
+] as const)
 const selectedFavorite = ref('')
 watch(() => s.favorites, (apps) => {
   if (!apps.some((app) => app.id === selectedFavorite.value)) selectedFavorite.value = ''
@@ -20,7 +20,7 @@ function open(id: string, favorite: boolean) {
 }
 function entryClass(id: string, favorite: boolean) {
   if (s.active !== id) return
-  const highlightFavorite = expanded.value && selectedFavorite.value === id
+  const highlightFavorite = expanded.favorite && (!expanded.installed || selectedFavorite.value === id)
   return favorite === highlightFavorite ? 'active' : 'alternate'
 }
 
@@ -58,7 +58,7 @@ async function drop(event: PointerEvent) {
   if (!changed) return
   await s.setFavorite(app.id, !favorite)
   if (!favorite) {
-    expanded.value = true
+    expanded.favorite = true
     await nextTick()
     document.querySelector(`.favorites [data-app="${app.id}"]`)?.scrollIntoView({ block: 'nearest' })
   }
@@ -81,38 +81,37 @@ function escape(event: KeyboardEvent) {
   >
     <div
       v-for="group in groups"
-      :key="group.name"
+      :key="group.id"
       role="group"
       :aria-label="group.name"
       class="app-group"
       :class="{
         favorites: group.favorite,
+        collapsed: !expanded[group.id],
         adding: group.favorite && drag?.inside && !press?.favorite,
         removing: group.favorite && drag && !drag.inside && press?.favorite,
       }"
     >
-      <button
-        v-if="group.favorite"
-        class="r cap"
-        aria-label="常用"
-        aria-controls="favorite-apps"
-        :aria-expanded="expanded"
-        :title="expanded ? '收起常用' : '展开常用'"
-        @click="expanded = !expanded"
-      >
-        <template v-if="!s.mini">{{ group.name }}<span class="sp"></span></template>
-        <span v-if="!s.mini && drag && press?.favorite && !drag.inside">松开移除</span>
-        <I v-else :name="expanded ? 'down' : 'right'" :size="16" />
-      </button>
-      <div v-else class="r cap">
-        <template v-if="!s.mini">{{ group.name }}<span class="sp"></span></template>
-        <button title="添加应用" @click="s.navigate('market')">
+      <div class="r cap">
+        <button
+          class="r group-toggle"
+          :aria-label="group.name"
+          :aria-controls="group.id + '-apps'"
+          :aria-expanded="expanded[group.id]"
+          :title="(expanded[group.id] ? '收起' : '展开') + group.name"
+          @click="expanded[group.id] = !expanded[group.id]"
+        >
+          <template v-if="!s.mini">{{ group.name }}<span class="sp"></span></template>
+          <span v-if="group.favorite && !s.mini && drag && press?.favorite && !drag.inside">松开移除</span>
+          <I v-else :name="expanded[group.id] ? 'down' : 'right'" :size="16" />
+        </button>
+        <button v-if="!group.favorite" title="添加应用" @click="s.navigate('market')">
           <I name="plus" :size="16" />
         </button>
       </div>
       <div
-        v-show="!group.favorite || expanded"
-        :id="group.favorite ? 'favorite-apps' : undefined"
+        v-show="expanded[group.id]"
+        :id="group.id + '-apps'"
         class="scroll"
         :class="{ 'sp appList': !group.favorite }"
       >
@@ -157,8 +156,27 @@ function escape(event: KeyboardEvent) {
 .sidebar-apps {
   gap: 12px;
 }
-.cap {
+.cap,
+.app-group.collapsed {
   flex: none;
+}
+.cap {
+  gap: 8px;
+}
+.cap button {
+  height: 100%;
+}
+.group-toggle {
+  flex: 1;
+  justify-content: center;
+}
+.compact .cap {
+  padding-inline: 0;
+  gap: 0;
+}
+.compact .cap button {
+  flex: 1;
+  text-align: center;
 }
 .sidebar-apps .nav.alternate:hover {
   background: transparent;
@@ -166,8 +184,10 @@ function escape(event: KeyboardEvent) {
 }
 .favorites {
   flex: 0 1 auto;
-  max-height: calc(50% - 6px);
   border-radius: 10px;
+}
+.favorites:has(+ .app-group:not(.collapsed)) {
+  max-height: calc(50% - 6px);
 }
 @media (max-height: 600px) {
   .cap {
