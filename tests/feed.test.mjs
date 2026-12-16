@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { connection, findAuthor, readPosts, download } from '../backend/feedClient.ts'
-import { username, timeline, xAuthor } from '../packages/shared/feed.ts'
+import { username, timeline, xAuthor, profileImage } from '../packages/shared/feed.ts'
 import { initial, mergePosts, snapshot, matches, restore } from '../apps/x-feed/state.ts'
 
 test('reader accepts public profile names and only trusted source URL shapes', () => {
@@ -37,6 +37,26 @@ test('reader accepts public profile names and only trusted source URL shapes', (
       .avatar,
     undefined
   )
+})
+
+test('avatars only use X profile paths and survive incomplete sync results', () => {
+  const image = 'https://pbs.twimg.com/profile_images/123/abc_normal.jpg'
+  assert.equal(xAuthor({ id: '8', username: 'abc', profile_image_url: image }).avatar, image)
+  for (const unsafe of [
+    'https://pbs.twimg.com.example/profile_images/123/abc.jpg',
+    'https://pbs.twimg.com/media/post.jpg',
+    'https://pbs.twimg.com/profile_images/../media/abc.jpg',
+    'http://pbs.twimg.com/profile_images/123/abc.jpg',
+    'data:image/svg+xml,untrusted',
+  ]) assert.equal(profileImage(unsafe), undefined)
+  const state = initial()
+  const author = { id: 'rss-example', name: 'A', handle: 'abc', group: '', star: false, alert: false }
+  state.authors.push(author)
+  mergePosts(state, author, [], image)
+  mergePosts(state, author, [], undefined)
+  assert.equal(restore(snapshot(state)).authors[0].avatar, image)
+  mergePosts(state, author, [], image.replace('abc', 'xyz'))
+  assert.equal(state.authors[0].avatar, image.replace('abc', 'xyz'))
 })
 
 test('timeline normalizes quotes, ignores private media and unrelated authors', () => {
@@ -124,6 +144,10 @@ test('API pagination keeps the cursor and never forwards credentials to redirect
     res.end(
       JSON.stringify({
         data: [{ id: next ? '6' : '7', author_id: '9' }],
+        includes: { users: [
+          { id: '3', profile_image_url: 'https://pbs.twimg.com/profile_images/3/other.jpg' },
+          { id: '9', profile_image_url: 'https://pbs.twimg.com/profile_images/9/own.jpg' },
+        ] },
         meta: next ? {} : { next_token: 'page2' },
       })
     )
@@ -133,9 +157,12 @@ test('API pagination keeps the cursor and never forwards credentials to redirect
   const base = 'http://127.0.0.1:' + server.address().port
   const c = connection('custom', base + '/2/', 'test')
   const signal = new AbortController().signal
-  assert.equal((await readPosts(c, '9', undefined, signal)).length, 1)
+  const first = await readPosts(c, '9', undefined, signal)
+  assert.equal(first.posts.length, 1)
+  assert.equal(first.avatar, 'https://pbs.twimg.com/profile_images/9/own.jpg')
+  assert.ok(paths[0].searchParams.get('expansions').split(',').includes('author_id'))
   assert.deepEqual(
-    (await readPosts(c, '9', '5', signal)).map((p) => p.id),
+    (await readPosts(c, '9', '5', signal)).posts.map((p) => p.id),
     ['7', '6']
   )
   assert.equal(paths[2].searchParams.get('since_id'), '5')

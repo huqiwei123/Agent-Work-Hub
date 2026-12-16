@@ -28,7 +28,7 @@ export type Post = {
 }
 export type FeedPreview = {
   unread: number
-  latest: { id: string; name: string; text: string; time: number }[]
+  latest: { id: string; name: string; avatar?: string; text: string; time: number }[]
   groups: string[]
   author?: Author & { group: string; star: boolean; alert: boolean }
   source: string
@@ -52,6 +52,14 @@ export function username(input: string) {
   return match[1]
 }
 
+// Only X profile images may be used as avatars, including in the host sidebar and widgets.
+export function profileImage(value: unknown) {
+  const url = cdn(value)
+  if (!url || !URL.canParse(url)) return
+  const path = new URL(url).pathname
+  if (/^\/(?:profile_images|sticky\/default_profile_images)\//.test(path)) return url
+}
+
 export function xAuthor(user: any): Author {
   if (!validId(user?.id) || typeof user.username !== 'string' || !/^\w{1,15}$/.test(user.username))
     throw Error('未找到公开博主')
@@ -60,7 +68,7 @@ export function xAuthor(user: any): Author {
     name: String(user.name || user.username).slice(0, 80),
     handle: user.username,
     bio: String(user.description || '').slice(0, 500),
-    avatar: cdn(user.profile_image_url),
+    avatar: profileImage(user.profile_image_url),
     verified: user.verified === true,
   }
 }
@@ -166,8 +174,13 @@ export function parseFeed(xml: string, id: string) {
     })
   }
   if (!posts.length) throw Error('订阅源中没有包含 X 原文链接的推文')
+  const image = Array.from(channel.children).find((node) => node.localName === 'image')
   const author: Author = {
     id,
+    avatar:
+      profileImage(image && get(image, 'url')) ||
+      profileImage(get(channel, 'logo')) ||
+      profileImage(get(channel, 'icon')),
     name: get(channel, 'title').slice(0, 80) || handle || 'RSS',
     handle,
     bio: get(channel, 'description').slice(0, 500),

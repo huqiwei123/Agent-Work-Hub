@@ -49,6 +49,7 @@ export function useFeed(initial: FeedState) {
               id: p.id,
               text: p.text.slice(0, 200),
               name: authors.value.get(p.author)?.name,
+              avatar: authors.value.get(p.author)?.avatar,
               time: p.time,
             })),
         })
@@ -117,12 +118,16 @@ export function useFeed(initial: FeedState) {
           continue
         }
         try {
-          const rows: Post[] = a.id.startsWith('rss-')
-            ? parseFeed(await window.awh.feed('rss', { id: a.id }), a.id).posts
-            : await window.awh.feed('posts', { id: a.id, since: a.since })
+          let update: { posts: Post[]; avatar?: string }
+          if (a.id.startsWith('rss-')) {
+            const { author, posts } = parseFeed(await window.awh.feed('rss', { id: a.id }), a.id)
+            update = { posts, avatar: author.avatar }
+          } else {
+            update = await window.awh.feed('posts', { id: a.id, since: a.since })
+          }
           if (authors.value.get(a.id) !== a) continue
           const notify = !!a.synced
-          const added = mergePosts(data, a, rows).filter((p) => matches(p, data))
+          const added = mergePosts(data, a, update.posts, update.avatar).filter((p) => matches(p, data))
           if (!added.length || !notify) continue
           if (visible.value) pending.value.push(...added.map((p) => p.id))
           if (data.notify && (!data.starredOnly || (a.star && a.alert))) {

@@ -8,6 +8,8 @@ mkdirSync('test-results', { recursive: true })
 const root = mkdtempSync(resolve('test-results/feed-'))
 writeFileSync(join(root, 'workspace.txt'), root)
 const token = 'AWH-TEST-TOKEN'
+const avatars = 'https://pbs.twimg.com/profile_images/123/'
+let rssAvatar = 'field_normal.jpg'
 let newer = false,
   app,
   page,
@@ -32,7 +34,7 @@ const server = createServer(async (req, res) => {
   if (url.pathname === '/rss') {
     assert.equal(req.headers.authorization, undefined)
     res.end(
-      `<rss version="2.0"><channel><title>Field Notes</title><item><link>https://x.com/fieldnotes/status/100</link><pubDate>${new Date().toUTCString()}</pubDate><description><![CDATA[<b>清晨的海边</b><img src="https://example.org/leak">]]></description></item><item><link>https://evil.example/fieldnotes/status/102</link><title>伪造链接</title></item></channel></rss>`
+      `<rss version="2.0"><channel><title>Field Notes</title><image><url><![CDATA[${avatars}${rssAvatar}]]></url></image><item><link>https://x.com/fieldnotes/status/100</link><pubDate>${new Date().toUTCString()}</pubDate><description><![CDATA[<b>清晨的海边</b><img src="https://example.org/leak">]]></description></item><item><link>https://evil.example/fieldnotes/status/102</link><title>伪造链接</title></item></channel></rss>`
     )
     return
   }
@@ -72,6 +74,7 @@ const server = createServer(async (req, res) => {
         name: 'Orbit Research',
         username: 'orbit_lab',
         description: '声音实验室',
+        profile_image_url: avatars + 'orbit_normal.jpg',
         verified: true,
       }
   res.end(JSON.stringify({ data }))
@@ -87,6 +90,19 @@ async function start() {
     args: process.env.AWH_EXE ? ['--user-data-dir=' + root] : ['.'],
     env: { ...process.env, AWH_TEST_ROOT: root },
     timeout: 16000,
+  })
+  // Use the app icon as deterministic image bytes. No test should depend on the remote CDN.
+  await app.context().route('https://pbs.twimg.com/**', (route) => {
+    const request = route.request()
+    assert.ok(request.url().startsWith(avatars))
+    assert.equal(request.headers().authorization, undefined)
+    assert.equal(request.headers().referer, undefined)
+    if (request.url().endsWith('field_200x200.jpg')) return route.abort()
+    return route.fulfill({
+      path: 'apps/x-feed/icon.png',
+      contentType: 'image/png',
+      headers: { 'Access-Control-Allow-Origin': '*' },
+    })
   })
   app.context().on('page', (p) => p.on('pageerror', (e) => errors.push(e.message)))
   page = await app.firstWindow()
@@ -108,6 +124,13 @@ async function enter() {
 }
 const snap = async (name) =>
   reader.screenshot({ path: 'test-results/x-' + name + '.png', scale: 'css' })
+async function checkAvatar(scope, file) {
+  const image = scope.locator('.portrait img[src="' + avatars + file + '"]').first()
+  await image.waitFor()
+  await image.evaluate((el) => el.decode())
+  assert.ok(await image.evaluate((el) => el.naturalWidth > 0))
+}
+
 const menu = async (name) => {
   if (!(await reader.locator('.x-rail').isVisible())) await reader.getByTitle('订阅栏').click()
   await reader
@@ -135,7 +158,13 @@ try {
   await page.getByText('已识别 1 条推文').waitFor()
   await button(page, '添加订阅').click()
   await reader.getByText('清晨的海边', { exact: true }).waitFor()
-  assert.equal(await reader.locator('article img').count(), 0)
+  assert.equal(await reader.locator('article .images img').count(), 0)
+  await checkAvatar(reader.locator('article'), 'field_normal.jpg')
+  await checkAvatar(reader.locator('.x-rail'), 'field_normal.jpg')
+  rssAvatar = 'updated_normal.jpg'
+  await reader.getByTitle('刷新', { exact: true }).click()
+  await checkAvatar(reader.locator('article'), 'updated_200x200.jpg')
+  assert.equal(await reader.locator('article').count(), 1)
   await reader.getByTitle('收藏', { exact: true }).click()
   await reader.getByTitle('翻译', { exact: true }).click()
   await page.getByText('尚未连接模型').waitFor()
@@ -166,6 +195,7 @@ try {
   await reader.getByPlaceholder(/输入 @用户名/).fill('@orbit_lab')
   await button(reader, '查找').click()
   await reader.getByText('声音实验室').waitFor()
+  await checkAvatar(reader.locator('dialog'), 'orbit_200x200.jpg')
   await button(reader.locator('dialog'), '新建分组').click()
   await reader.getByLabel('分组名称').fill('实验室')
   await button(reader, '创建分组').click()
@@ -245,6 +275,7 @@ try {
   assert.ok(await reader.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   await reader.getByTitle('博主资料', { exact: true }).first().click()
   await page.locator('#right-panel-profile').getByText('声音实验室').waitFor()
+  await checkAvatar(page.locator('#right-panel-profile'), 'orbit_200x200.jpg')
   await page.locator('header [aria-controls="right-sidebar"]').click()
   await reader.locator('.x-rail').waitFor()
   await menu('同步设置')
@@ -284,6 +315,7 @@ try {
   await page.locator('.widget-setting input[role=switch]').first().check()
   await page.keyboard.press('Escape')
   await sidebar('工作台')
+  await checkAvatar(page.locator('.feed-tile'), 'orbit_200x200.jpg')
   await page.locator('.feed-tile').getByText('刚刚发布的消息').click()
   await reader.getByText('推文详情', { exact: true }).waitFor()
   await app.close()
@@ -299,6 +331,7 @@ try {
     .first()
     .waitFor()
   await reader.getByRole('alert').waitFor()
+  await checkAvatar(reader.locator('article'), 'updated_200x200.jpg')
   assert.equal(requests.length, before)
   await menu('管理订阅')
   await reader.locator('.x-user').filter({ hasText: 'Field Notes' }).getByTitle('取消订阅').click()

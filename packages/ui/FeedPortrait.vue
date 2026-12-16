@@ -1,12 +1,20 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
-import type { Author } from '../../packages/shared/feed'
-const props = defineProps<{ author?: Author; size?: number }>()
-const failed = ref(false)
+import { computed, ref, watch } from 'vue'
+import { profileImage, type Author } from '../shared/feed'
+
+const props = defineProps<{ author?: Pick<Author, 'name' | 'avatar'>; size?: number }>()
+const original = computed(() => profileImage(props.author?.avatar))
+const src = ref<string>()
 watch(
-  () => props.author?.avatar,
-  () => (failed.value = false)
+  original,
+  (url) => {
+    src.value = url?.replace(/_normal(?=\.[a-z]+(?:\?|$))/i, '_200x200')
+  },
+  { immediate: true }
 )
+function fallback() {
+  src.value = src.value === original.value ? undefined : original.value
+}
 </script>
 <template>
   <span
@@ -14,12 +22,14 @@ watch(
     :style="{ width: (size || 40) + 'px', fontSize: (size || 40) * 0.4 + 'px' }"
   >
     <img
-      v-if="!failed && author?.avatar?.startsWith('https://pbs.twimg.com/')"
-      :src="author.avatar"
+      v-if="src"
+      :key="src"
+      :src="src"
+      crossorigin="anonymous"
       loading="lazy"
       referrerpolicy="no-referrer"
       alt=""
-      @error="failed = true"
+      @error="fallback"
     />
     <template v-else>{{ Array.from(author?.name || 'X')[0] }}</template>
   </span>
@@ -39,6 +49,8 @@ watch(
 img {
   width: 100%;
   height: 100%;
+  min-width: 0;
+  min-height: 0;
   object-fit: cover;
 }
 </style>

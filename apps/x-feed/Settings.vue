@@ -3,7 +3,7 @@ import { ref } from 'vue'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
 import I from '../../packages/ui/Icon.vue'
 import { displayTime, type FeedState } from './state'
-import Portrait from './Portrait.vue'
+import Portrait from '../../packages/ui/FeedPortrait.vue'
 const props = defineProps<{
   data: FeedState
   api: boolean

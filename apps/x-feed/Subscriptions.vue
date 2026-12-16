@@ -4,7 +4,7 @@ import I from '../../packages/ui/Icon.vue'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
 import type { Author, FeedSource } from '../../packages/shared/feed'
 import { colors, message, type FeedState, type Subscription } from './state'
-import Portrait from './Portrait.vue'
+import Portrait from '../../packages/ui/FeedPortrait.vue'
 const props = defineProps<{
   mode: 'add' | 'edit' | 'remove' | 'group' | 'import'
   target?: Subscription

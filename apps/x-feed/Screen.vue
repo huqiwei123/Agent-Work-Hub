@@ -6,7 +6,7 @@ import type { Author, FeedAI, FeedSource, Post } from '../../packages/shared/fee
 import { displayTime, kinds, mergePosts, message, type FeedState, type Subscription } from './state'
 import { useFeed } from './useFeed'
 import Settings from './Settings.vue'
-import Portrait from './Portrait.vue'
+import Portrait from '../../packages/ui/FeedPortrait.vue'
 import Subscriptions from './Subscriptions.vue'
 import PostRow from './PostRow.vue'
 const props = defineProps<{ initial: FeedState }>()
@@ -352,7 +352,7 @@ const stop = window.awh.listen(({ type, payload }) => {
         const { author, posts } = payload.rss
         add([author], payload.group || '')
         const a = authors.value.get(author.id)!
-        mergePosts(data, a, posts)
+        mergePosts(data, a, posts, author.avatar)
         expanded.value.add(a.group)
         go('all')
       } else {

@@ -1,5 +1,6 @@
 import {
   official,
+  profileImage,
   timeline,
   username,
   validId,
@@ -95,10 +96,11 @@ export async function readPosts(
 ) {
   if (!validId(id) || (since !== undefined && !validId(since))) throw Error('无效的博主或推文标识')
   const posts: Post[] = []
+  let avatar: string | undefined
   const params: Record<string, string> = {
     'tweet.fields':
       'created_at,author_id,attachments,referenced_tweets,public_metrics,note_tweet,possibly_sensitive',
-    expansions: 'attachments.media_keys,referenced_tweets.id,referenced_tweets.id.author_id',
+    expansions: 'author_id,attachments.media_keys,referenced_tweets.id,referenced_tweets.id.author_id',
     'user.fields': fields,
     'media.fields': 'type,url,preview_image_url,variants',
     max_results: since ? '100' : '20',
@@ -107,8 +109,10 @@ export async function readPosts(
   for (let page = 0; page < 32; page++) {
     const res = await query(c, '/users/' + id + '/tweets', params, signal)
     posts.push(...timeline(res, id))
+    const author = res.includes?.users?.find((user: { id: string }) => user.id === id)
+    avatar ??= profileImage(author?.profile_image_url)
     const next = res.meta?.next_token
-    if (!since || !next) return posts
+    if (!since || !next) return { posts, avatar }
     if (typeof next !== 'string' || next === params.pagination_token) break
     params.pagination_token = next
   }

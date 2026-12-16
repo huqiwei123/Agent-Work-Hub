@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import I from '../../packages/ui/Icon.vue'
+import Portrait from '../../packages/ui/FeedPortrait.vue'
 import { feedId } from '../../packages/shared/feed'
 import { call, icon, useHub } from './store'
 
@@ -38,7 +39,7 @@ async function send() {
 <template>
   <section v-if="tab === 'profile'" class="profilebox">
     <template v-if="a">
-      <div class="initial">{{ Array.from(a.name)[0] }}</div>
+      <Portrait :author="a" :size="58" />
       <h2>{{ a.name }}</h2>
       <p v-if="a.handle" class="muted">@{{ a.handle }}</p>
       <p>{{ a.bio }}</p>
@@ -108,17 +109,6 @@ async function send() {
   </section>
 </template>
 <style scoped>
-.initial {
-  display: grid;
-  place-items: center;
-  width: 58px;
-  height: 58px;
-  background: linear-gradient(135deg, #405daa, #152445);
-  color: white;
-  font-weight: 650;
-  font-size: 22px;
-  border-radius: 50%;
-}
 .profilebox,
 .feedchat {
   padding: 14px;

@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { useHub } from './store'
 import I from '../../packages/ui/Icon.vue'
+import Portrait from '../../packages/ui/FeedPortrait.vue'
 import CardIcon from './CardIcon.vue'
 defineProps<{ preview?: boolean }>()
 const s = useHub()
@@ -24,6 +25,7 @@ const data = computed(() => s.feed.preview)
     </div>
     <template v-if="!preview && data?.latest.length">
       <button v-for="p in data.latest" :key="p.id" class="line" @click="s.openFeed('post', p.id)">
+        <Portrait :author="p" :size="28" />
         <span class="sp cut"
           ><b>{{ p.name }}</b
           ><span class="cut">{{ p.text || '查看媒体' }}</span></span

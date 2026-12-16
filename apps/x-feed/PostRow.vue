@@ -3,7 +3,7 @@ import { ref } from 'vue'
 import I from '../../packages/ui/Icon.vue'
 import type { Author, Post } from '../../packages/shared/feed'
 import { displayTime } from './state'
-import Portrait from './Portrait.vue'
+import Portrait from '../../packages/ui/FeedPortrait.vue'
 const props = defineProps<{
   post: Post
   author?: Author

@@ -39,7 +39,8 @@ export function restore(saved: unknown) {
     throw Error('订阅数据无法读取，请检查工作空间备份。')
   return Object.assign(state, input)
 }
-export function mergePosts(state: FeedState, author: Subscription, rows: Post[]) {
+export function mergePosts(state: FeedState, author: Subscription, rows: Post[], avatar?: string) {
+  if (avatar) author.avatar = avatar
   const entries = new Map(state.posts.map((p) => [p.id, p]))
   const added: Post[] = []
   const cursor = author.since
