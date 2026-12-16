@@ -204,7 +204,7 @@ export class Workspace {
     const file = join(this.config, 'layout.json')
     const layout = json(file, {})
     if (!layout || typeof layout !== 'object' || Array.isArray(layout))
-      throw Error('工作台布局文件无效')
+      throw Error('组件台布局文件无效')
     return { file, layout }
   }
   widgetLayout() {
@@ -222,7 +222,7 @@ export class Workspace {
     layout.widgets = widgets
     // Keep the layout readable by bytes() after an image change.
     if (Buffer.byteLength(JSON.stringify(layout, null, 2)) > 4194304)
-      throw Error('工作台背景图总量过大，请减少图片或使用较小的图片')
+      throw Error('组件背景图总量过大，请减少图片或使用较小的图片')
     save(file, layout)
     return widgets
   }

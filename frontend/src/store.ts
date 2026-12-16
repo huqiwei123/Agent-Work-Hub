@@ -23,7 +23,7 @@ import {
   type Page,
 } from './preferences'
 import { dayKey, type AppInfo, type Catalog, type Item, type UninstallOptions } from '../../packages/shared/model'
-const pages = ['home', 'market', 'bot', 'folder']
+const pages = ['home', 'widgetBoard', 'market', 'bot', 'folder']
 export const call = window.desktop.call
 export const signedOut = localStorage.getItem('awh:signedOut') === '1'
 export function setSignedOut(value: boolean) {
@@ -130,7 +130,7 @@ export const useHub = defineStore('hub', () => {
       widgetBackgrounds.value = layout.backgrounds
       widgetError.value = ''
     } catch (error) {
-      widgetError.value = '无法读取工作台布局。' + String(error)
+      widgetError.value = '无法读取组件台布局。' + String(error)
     }
   }
   const today = ref(dayKey()),

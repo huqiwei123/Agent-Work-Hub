@@ -65,7 +65,7 @@ export function checkBackgrounds(input: unknown): WidgetBackgrounds {
 }
 
 export function checkWidgets(input: unknown): Placement[] {
-  if (!Array.isArray(input)) throw Error('工作台布局格式错误')
+  if (!Array.isArray(input)) throw Error('组件台布局格式错误')
   const result: Placement[] = []
   for (const value of input) {
     const { id, slot } = value ?? {}

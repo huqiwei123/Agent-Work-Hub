@@ -104,9 +104,9 @@ async function save() {
 </script>
 
 <template>
-  <div class="board" @keydown.esc="escape">
+  <div class="surface board" @keydown.esc="escape">
     <div class="r toolbar">
-      <h2 id="widget-title">我的组件</h2>
+      <h1 id="widget-title">我的组件</h1>
       <div class="sp"></div>
       <template v-if="draft">
         <button class="btn" :disabled="saving" @click="cancel">取消</button>
@@ -182,7 +182,7 @@ async function save() {
           class="remove"
           :disabled="saving"
           :aria-label="'移除' + item.widget.title"
-          title="从工作台移除"
+          title="从组件台移除"
           @click="remove(item.id)"
         >
           <I name="close" :size="16" />
@@ -206,9 +206,8 @@ async function save() {
 .board {
   display: flex;
   flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  padding: 0 var(--pad);
+  overflow: clip;
+  padding: 32px var(--pad) 0;
   container-type: inline-size;
 }
 .toolbar {
@@ -216,9 +215,10 @@ async function save() {
   height: 40px;
   gap: 10px;
 }
-.toolbar h2 {
-  font-size: 18px;
-  font-weight: 630;
+.toolbar h1 {
+  margin: 0;
+  font-size: 27px;
+  font-weight: 660;
   white-space: nowrap;
 }
 .action {
@@ -338,7 +338,7 @@ async function save() {
   .toolbar {
     gap: 5px;
   }
-  .toolbar h2 {
+  .toolbar h1 {
     font-size: 16px;
   }
   .action .i {

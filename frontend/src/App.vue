@@ -4,6 +4,7 @@ import I from '../../packages/ui/Icon.vue'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
 import WindowControls from './WindowControls.vue'
 import Home from './Home.vue'
+import WidgetBoard from './WidgetBoard.vue'
 import Market from './Market.vue'
 import Modal from './Modal.vue'
 import Assistant from './Assistant.vue'
@@ -63,11 +64,13 @@ watch(() => s.modal, (current, previous) => {
 onUnmounted(() => window.removeEventListener('blur', hideMenu))
 const nav = [
   ['home', 'grid', '工作台'],
+  ['widgetBoard', 'layers', '组件台'],
   ['market', 'store', '应用市场'],
   ['bot', 'bot', '智能体'],
   ['folder', 'folder', '文件中心'],
 ]
-const title = (id: string) => nav.find((n) => n[0] === id)?.[2] || s.find(id)?.name
+const navItem = (id: string) => nav.find(([key]) => key === id)
+const title = (id: string) => navItem(id)?.[2] || s.find(id)?.name
 function go(id: string) {
   s.navigate(id)
 }
@@ -257,7 +260,7 @@ onMounted(async () => {
             >
               <I
                 v-if="!s.find(id)"
-                :name="id === 'home' ? 'home' : id === 'market' ? 'store' : id"
+                :name="id === 'home' ? 'home' : navItem(id)?.[1] || id"
                 :size="16"
               /><img v-else class="app-icon" :src="icon(id)" width="16" alt="" /><span class="cut">{{
                 title(id)
@@ -289,6 +292,7 @@ onMounted(async () => {
       <div class="work">
         <section v-if="!s.ready" class="surface empty">正在读取工作空间…</section>
         <Home v-else-if="s.active === 'home'" />
+        <WidgetBoard v-else-if="s.active === 'widgetBoard'" />
         <Market v-else-if="s.active === 'market'" />
         <Assistant v-else-if="s.active === 'bot' && agent.loaded" />
         <FileCenter v-else-if="s.active === 'folder'" />

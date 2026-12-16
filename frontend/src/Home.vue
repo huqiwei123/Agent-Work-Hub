@@ -2,7 +2,6 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { dayKey } from '../../packages/shared/model'
 import I from '../../packages/ui/Icon.vue'
-import WidgetBoard from './WidgetBoard.vue'
 import { useHub } from './store'
 import { backgrounds } from './backgrounds'
 const s = useHub(),
@@ -105,7 +104,6 @@ function submit() {
         <button class="send" title="发送"><I name="arrow" :size="21" /></button>
       </form>
     </div>
-    <WidgetBoard />
   </div>
 </template>
 
