@@ -17,6 +17,7 @@ test('offline meeting drafts honor local dates, duration, AM/PM and explicit tim
   assert.deepEqual(localPlan('明天下午三点半开一个半小时的会', day).args,
     { title: '会议', date: '2026-12-16', time: '15:30', end: '17:00' })
   assert.equal(localPlan('后天上午五点开会', day).args.time, '05:00')
+  assert.equal(localPlan('明天下午三点开一小时发布评审会', day).args.title, '发布评审会')
   assert.equal(localPlan('今天5点开会吗？', day), undefined)
   assert.equal(localPlan('今天下午五点不要开会', day), undefined)
   assert.equal(localPlan('搜索会议', day).name, 'plan_find_tasks')

@@ -68,6 +68,7 @@ export function localPlan(input: string, today: string): PlanAction | undefined 
     }
   }
   const title = text.replace(actionPrefix, '').replace(/[，,、\s]+$/, '')
+    .replace(/^(?:召开|开)(?=.+会(?:议)?$)/, '')
     .replace(/^(?:开|召开|参加)?(?:一?个|一场)?会(议)?$/, '会议')
   if (!title || /[？?]|几点|(?:\d+点|\d+[:：]\d+)|小时|分钟/.test(title)) return
   return { name: 'plan_create_task', args: taskFields({ title, date, time: clock(start.value), end }) }

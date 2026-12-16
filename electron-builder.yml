@@ -10,6 +10,8 @@ extraResources:
     to: builtin-apps
   - from: build/templates
     to: templates
+mac:
+  icon: resources/icon.png
 win:
   icon: resources/icon.png
   signExecutable: false

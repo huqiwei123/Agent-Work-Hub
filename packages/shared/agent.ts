@@ -1,0 +1,85 @@
+import { chatEndpoint } from './chatEndpoint.ts'
+
+export type Provider = 'api' | 'codex' | 'claude'
+export type CliModel = { id: string; label: string; isDefault: boolean }
+export type CodexProgram = { path: string; version: string; source: string }
+export function newConnection() {
+  return {
+    id: '',
+    name: '',
+    kind: 'api' as Provider,
+    url: '',
+    full: false,
+    model: '',
+    additionalModels: '',
+    path: '',
+    key: '',
+    hasKey: false,
+    rememberKey: false,
+    remember: true,
+    primary: true,
+  }
+}
+export type Connection = ReturnType<typeof newConnection>
+export function apiModels(c: Connection) {
+  const names = [c.model, ...(c.additionalModels || '').split(/[,，\n]/)]
+  return [...new Set(names.map((name) => name.trim()).filter(Boolean))]
+}
+export function forTurn(c: Connection, model: string) {
+  if (typeof model !== 'string' || /[\r\n\0]/.test(model) || (c.kind !== 'api' && model.startsWith('-')))
+    throw Error('模型选择无效，请重新选择。')
+  if (c.kind === 'api' && !apiModels(c).includes(model))
+    throw Error('此模型已从提供商配置中移除，请在当前对话中重新选择。')
+  return { ...c, model }
+}
+export function endpoint(c: Connection) {
+  if (c.full) return chatEndpoint(c.url)
+  const url = new URL(chatEndpoint(c.url))
+  const base = url.pathname.replace(/\/+$/, '')
+  url.pathname = base.endsWith('/chat/completions') ? base : base + '/chat/completions'
+  return url.href
+}
+export type Source = {
+  path: string
+  version: string
+  start: number
+  end: number
+  pinned: boolean
+}
+// Disambiguate selected names without sending their parent directories.
+export function sourceName(file: Source, files: Source[]) {
+  const name = file.path.split('/').pop()!
+  const matches = files.filter((f) => f.path.split('/').pop() === name)
+  return matches.length === 1 ? name : name + ' (' + (matches.findIndex((f) => f.path === file.path) + 1) + ')'
+}
+export type HistoryPair = { ask: string; answer: string }
+export type SavedMessage = HistoryPair & {
+  time: number
+  model?: string
+  files: Source[]
+  status: 'chat' | 'local' | 'pending' | 'stopped' | 'error'
+  tool?: string
+  date?: string
+}
+export type Conversation = {
+  id: string
+  title: string
+  app: string
+  connection: string
+  model: string
+  updated: number
+  messages: SavedMessage[]
+}
+export type Turn = {
+  id: string
+  thread: string
+  model: string
+  input: string
+  active: string
+  instructions: string
+  files: Source[]
+  history: HistoryPair[]
+  tools: boolean
+}
+export const contextLimit = 24000
+export const providerName = { api: '第三方 API', codex: 'Codex', claude: 'Claude Code' }

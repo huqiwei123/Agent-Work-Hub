@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, reactive, watch } from 'vue'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
 import I from '../../packages/ui/Icon.vue'
+import { useAgent } from './agent'
 import { isFeed } from '../../packages/shared/feed'
 import FeedSidebar from './FeedSidebar.vue'
 import Assistant from './Assistant.vue'
 import { icon, useHub } from './store'
 
 const s = useHub()
+const agent = useAgent()
 const app = computed(() => s.activeApp)
 const labels = {
   profile: '博主资料',
@@ -21,22 +23,15 @@ const tabs = computed<Tab[]>(() => {
   if (s.active === 'plan' && app.value?.builtin) return ['tasks', 'info', 'assistant']
   return ['info', 'assistant']
 })
-const selected = ref<Tab>()
-const assistantTarget = computed(() => {
-  if (s.modal === 'assistant') return '#assistant-dialog'
-  return app.value && !isFeed(app.value) ? '#right-panel-assistant' : '#assistant-cache'
-})
-const current = computed(() =>
-  selected.value && tabs.value.includes(selected.value) ? selected.value : tabs.value[0]
-)
-watch(() => s.active, () => (selected.value = undefined))
+const selected = reactive<Record<string, Tab>>({})
+const current = computed(() => tabs.value.includes(selected[s.active]) ? selected[s.active] : tabs.value[0])
+watch(() => s.token, () => { if (app.value) selected[s.active] = 'assistant' })
 watch(() => s.feed.panel, tab => {
   if (tab && isFeed(app.value)) {
-    selected.value = tab
+    selected[s.active] = tab
     s.feed.panel = undefined
   }
 })
-watch(() => s.token, () => (selected.value = 'assistant'))
 
 function moveTab(event: KeyboardEvent) {
   const index = tabs.value.indexOf(current.value)
@@ -49,8 +44,8 @@ function moveTab(event: KeyboardEvent) {
   }[event.key]
   if (target === undefined) return
   event.preventDefault()
-  selected.value = tabs.value[target]
-  document.getElementById('right-tab-' + selected.value)?.focus()
+  selected[s.active] = tabs.value[target]
+  document.getElementById('right-tab-' + selected[s.active])?.focus()
 }
 </script>
 
@@ -66,7 +61,7 @@ function moveTab(event: KeyboardEvent) {
           :aria-selected="current === tab"
           :aria-controls="'right-panel-' + tab"
           :tabindex="current === tab ? 0 : -1"
-          @click="selected = tab"
+          @click="selected[s.active] = tab"
         >
           <I v-if="tab === 'assistant'" name="spark" :size="16" />
           {{ labels[tab] }}
@@ -93,6 +88,7 @@ function moveTab(event: KeyboardEvent) {
           </button>
           <p v-if="!s.tasks.length" class="empty">今天暂无待办</p>
         </template>
+        <Assistant v-else-if="tab === 'assistant' && agent.loaded" compact />
         <div v-else-if="tab === 'info'" class="info">
           <img :src="icon(app.id)" alt="" width="44" />
           <h3>{{ app.name }}</h3>
@@ -103,11 +99,6 @@ function moveTab(event: KeyboardEvent) {
       </template>
     </div>
   </aside>
-  <!-- Keep a single conversation alive across the app sidebar and the workspace dialog. -->
-  <div v-if="!app || isFeed(app)" id="assistant-cache" hidden></div>
-  <Teleport defer :to="assistantTarget">
-    <Assistant :visible="s.modal === 'assistant' || (!!app && !isFeed(app) && s.rightOpen && current === 'assistant')" />
-  </Teleport>
 </template>
 
 <style scoped>

@@ -10,7 +10,7 @@ const s = useHub()
 const a = computed(() => s.feed.preview?.author)
 const input = ref('')
 async function send() {
-  if (!s.model.url) {
+  if (!s.model.id) {
     s.show('model')
     return
   }
@@ -25,7 +25,7 @@ async function send() {
   try {
     rows.at(-1)!.reply = await call(
       'model',
-      { ...s.model },
+      s.model.id,
       question,
       context ? '上次回复仅作为参考：\n' + context : ''
     )

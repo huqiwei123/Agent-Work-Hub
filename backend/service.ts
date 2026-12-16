@@ -1,11 +1,54 @@
 import { watch } from 'chokidar'
 import { dayKey } from '../packages/shared/model'
+import { AgentData } from './agentData'
+import { cliChat, cliModels, codexPrograms, detect } from './agentCli'
+import { chat } from './assistant'
+import { createHash } from 'node:crypto'
+import { endpoint, forTurn, type Connection, type Turn } from '../packages/shared/agent'
 import { Workspace } from './workspace'
 import { join } from 'node:path'
 import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
 const port = process.parentPort
 let ws: Workspace
 let timer: NodeJS.Timeout
+let agent: AgentData
+let cliFolder: string
+const runs = new Map<string, AbortController>()
+
+async function reply(c: Connection, text: string, turn?: Turn, testing = false, instructions = turn?.instructions) {
+  const id = turn?.id ?? crypto.randomUUID()
+  const controller = new AbortController()
+  runs.set(id, controller)
+  const emit = (chunk: string) => {
+    if (turn && !controller.signal.aborted) port.postMessage({ event: 'delta', data: { id, chunk } })
+  }
+  try {
+    const prompt = turn ? agent.attach(text, turn.files) : text
+    if (c.kind === 'api') {
+      const result = await chat({ ...c, url: endpoint(c) }, prompt, instructions, turn ? {
+        active: turn.active, tools: turn.tools ? ws.planTools() : [], history: turn.history,
+        signal: controller.signal, delta: emit,
+      } : undefined)
+      if (turn) return { ...result, model: c.model }
+      if ('text' in result) return testing ? {} : result.text
+      throw Error('此请求不支持工具调用')
+    }
+    const key = 'thread:' + turn?.thread
+    const signature = createHash('sha256').update(JSON.stringify([c.id, turn?.instructions])).digest('hex')
+    const saved = turn && JSON.parse(agent.get(key) || 'null')
+    const session = saved?.signature === signature ? saved.id : undefined
+    const input = turn ? [turn.instructions, '本地日期：' + dayKey() + '。仅提供文字回复，不能执行任务。', prompt].join('\n') : [instructions, prompt].filter(Boolean).join('\n')
+    const result = await cliChat(c, input, cliFolder, session,
+      AbortSignal.any([controller.signal, AbortSignal.timeout(120000)]), emit)
+    controller.signal.throwIfAborted()
+    if (testing) return { model: result.model }
+    if (!turn) return result.text
+    agent.set(key, JSON.stringify({ signature, id: result.session }))
+    return { text: result.text, model: result.model }
+  } finally {
+    runs.delete(id)
+  }
+}
 function notify() {
   try {
     port.postMessage({ event: 'catalog', data: ws.scan() })
@@ -18,6 +61,8 @@ function handle(action: string, args: any[]) {
   switch (action) {
     case 'init': {
       ws = new Workspace(id, data, extra)
+      agent = new AgentData(ws.historyPath(), extra, id)
+      cliFolder = join(extra, 'agent-runtime')
       watch(ws.appsDir, {
         ignoreInitial: true,
         depth: 1,
@@ -31,6 +76,35 @@ function handle(action: string, args: any[]) {
         .on('error', (e) => port.postMessage({ event: 'error', data: String(e) }))
       return ws.scan()
     }
+    case 'bind':
+      return agent.bind(id)
+    case 'files':
+      return agent.files()
+    case 'previewFile':
+      return agent.preview(id)
+    case 'history':
+      return agent.history()
+    case 'saveChat':
+      return agent.save(id)
+    case 'deleteChat':
+      return agent.remove(id)
+    case 'detect':
+      return detect(id, data)
+    case 'codexPrograms':
+      return codexPrograms(id)
+    case 'cliModels':
+      return cliModels(id, data, cliFolder, AbortSignal.timeout(30000))
+    case 'testConnection':
+      return reply(id, '连接测试，请回复 OK。', undefined, true)
+    case 'assistant':
+      return reply(forTurn(id, data.model), data.input, data)
+    case 'model':
+      return reply(id, data, undefined, false, extra)
+    case 'stopChat':
+      return runs.get(id)?.abort()
+    case 'cancelAll':
+      for (const controller of runs.values()) controller.abort()
+      return
     case 'scan':
       return ws.scan()
     case 'importApp':
@@ -86,9 +160,9 @@ function handle(action: string, args: any[]) {
       throw Error('无效操作')
   }
 }
-port.on('message', ({ data: { seq, action, args } }) => {
+port.on('message', async ({ data: { seq, action, args } }) => {
   try {
-    port.postMessage({ seq, data: handle(action, args) })
+    port.postMessage({ seq, data: await handle(action, args) })
   } catch (error) {
     port.postMessage({ seq, error: (error as Error).message })
   }

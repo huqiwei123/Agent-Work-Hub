@@ -13,9 +13,7 @@ const s = useHub(),
     removeApp: '从应用市场移除',
     create: '创建本地应用',
     search: '搜索工作空间',
-    bot: '智能体',
     alerts: '今日提醒',
-    folder: '文件中心',
   }
 const edit = s.draft,
   selected = s.selection
@@ -99,7 +97,7 @@ async function suggest() {
     const response = String(
       await call(
         'model',
-        { ...s.model },
+        s.model.id,
         '为用户设计一个习惯或任务清单应用。第一行是应用名称，之后每行一项可以打卡的具体事项，最多12项。只需要纯文本，不使用编号或 Markdown。需求：' +
           text.value
       )
@@ -117,13 +115,6 @@ async function suggest() {
     @cancel.prevent="s.modal = ''" @click.self="s.modal = ''">
     <FeedDialog v-if="s.modal === 'feed'" />
     <Help v-else-if="s.modal === 'help'" />
-    <div v-else-if="s.modal === 'assistant'" id="assistant-dialog">
-      <div class="r titlebar">
-        <h2>AI 助手</h2>
-        <div class="sp"></div>
-        <button @click="s.modal = ''">返回</button>
-      </div>
-    </div>
     <form v-else class="modal" @submit.prevent="save">
       <div class="r titlebar">
         <h2>
@@ -211,7 +202,7 @@ async function suggest() {
         <p>
           首版使用清单模板，支持新增、搜索和打卡。确认创建后会在本地应用目录生成独立应用，安装前不会运行。
         </p>
-        <template v-if="s.model.url">
+        <template v-if="s.model.id">
           <textarea v-model="text" placeholder="描述清单用途"></textarea
           ><button type="button" class="btn" :disabled="busy" @click="suggest">
             发送描述给模型并生成清单
@@ -228,22 +219,8 @@ async function suggest() {
         ></textarea
         ><button class="btn primary" :disabled="busy || !localName.trim()">创建清单应用</button>
       </template>
-      <template v-else-if="s.modal === 'bot'">
-        <button type="button" class="result" @click="s.ask('帮我规划今天的工作')">
-          <I name="spark" />日程助手 · 生成本地日程草稿
-        </button>
-        <button type="button" class="result" @click="s.show('create')">
-          <I name="market" />开发助手 · 从清单模板创建应用
-        </button>
-        <button type="button" class="result" @click="s.show('model')">
-          <I name="settings" />配置对话模型
-        </button></template
-      >
       <template v-else>
         <input v-if="s.modal !== 'alerts'" v-model="s.query" placeholder="输入关键词" />
-        <button v-if="s.modal === 'folder'" type="button" class="btn" @click="call('folder')">
-          在资源管理器中打开工作空间
-        </button>
         <div class="scroll choices">
           <template v-if="s.modal === 'alerts' && s.feed.alerts.length">
             <button v-for="a in s.feed.alerts" :key="a.id" type="button" class="result"

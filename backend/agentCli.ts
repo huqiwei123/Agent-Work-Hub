@@ -1,0 +1,435 @@
+import { execFile, spawn } from 'node:child_process'
+import { existsSync, mkdirSync, realpathSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { basename, delimiter, dirname, isAbsolute, join } from 'node:path'
+import { createInterface } from 'node:readline'
+import { promisify } from 'node:util'
+import type { CliModel, CodexProgram, Connection } from '../packages/shared/agent.ts'
+
+const run = promisify(execFile)
+const win = process.platform === 'win32'
+const paths = [
+  ...[join(homedir(), '.local/bin'), join(homedir(), '.npm-global/bin')],
+  ...(win ? [join(process.env.APPDATA || '', 'npm')] : ['/usr/local/bin', '/opt/homebrew/bin']),
+  ...(process.env.PATH || '').split(delimiter).filter(isAbsolute),
+]
+function executable(kind: string, path: string) {
+  if (!['codex', 'claude'].includes(kind)) throw Error('不支持的 CLI')
+  const name = kind + (win ? '.exe' : '')
+  const candidates = path ? [path] : paths.flatMap((dir) => [join(dir, name), join(dir, kind + '.cmd')])
+  for (const file of candidates) {
+    if (!isAbsolute(file) || !existsSync(file)) continue
+    const resolved = realpathSync(file)
+    if (kind === 'codex' && /codex\.(cmd|js)$/i.test(resolved)) {
+      const arch = process.arch === 'arm64' ? 'aarch64' : 'x86_64'
+      const triple =
+        arch +
+        (win ? '-pc-windows-msvc' : process.platform === 'darwin' ? '-apple-darwin' : '-unknown-linux-musl')
+      const pkg = win ? join(dirname(file), 'node_modules/@openai/codex') : dirname(dirname(resolved))
+      for (const base of [pkg, join(pkg, 'node_modules/@openai'), dirname(pkg)]) {
+        for (const part of ['bin', 'codex']) {
+          const platform = 'codex-' + process.platform + '-' + process.arch
+          const native = join(base, platform, 'vendor', triple, part, name)
+          if (existsSync(native)) return realpathSync(native)
+        }
+      }
+      continue
+    }
+    if (basename(file).toLowerCase() === name) return file
+  }
+  throw Error('找不到受支持的 CLI，请选择已安装的原生程序。')
+}
+
+function codexCandidates() {
+  const files = [process.env.CODEX_APP_RUNTIME_CLI_PATH || '']
+  if (process.platform === 'darwin') {
+    for (const root of ['/Applications', join(homedir(), 'Applications')]) {
+      for (const app of ['ChatGPT.app', 'Codex.app']) {
+        const dir = join(root, app, 'Contents/Resources')
+        files.push(join(dir, 'codex-cli/CodexCLI.app/Contents/MacOS/codex'), join(dir, 'codex'))
+      }
+    }
+  } else if (win) {
+    for (const root of [
+      process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, 'Programs'),
+      process.env.ProgramFiles,
+    ]) {
+      if (!root) continue
+      for (const app of ['ChatGPT', 'Codex']) {
+        files.push(join(root, app, 'resources/codex.exe'), join(root, app, 'resources/codex-cli/codex.exe'))
+      }
+    }
+  }
+  for (const dir of paths) {
+    if (/node_modules[\\/]\.bin$/i.test(dir)) continue
+    files.push(join(dir, win ? 'codex.exe' : 'codex'))
+    if (win) files.push(join(dir, 'codex.cmd'))
+  }
+  return files
+}
+
+export async function codexPrograms(current = '', candidates = codexCandidates()) {
+  const unique = new Map<string, string>()
+  for (const file of new Set([current, ...candidates])) {
+    if (!file || !isAbsolute(file) || !existsSync(file)) continue
+    try {
+      const path = executable('codex', file)
+      const key = realpathSync(path)
+      if (!unique.has(key)) unique.set(key, path)
+    } catch {
+      // A stale shim must not hide another valid installation.
+    }
+  }
+  const programs: CodexProgram[] = []
+  await Promise.all(
+    Array.from(unique.values(), async (path) => {
+      try {
+        const { version } = await probe('codex', path)
+        const source = /[\\/]ChatGPT(?:\.app)?[\\/]/i.test(path)
+          ? 'ChatGPT 内置'
+          : /[\\/]Codex(?:\.app)?[\\/](?:Contents|resources)[\\/]/i.test(path)
+            ? 'Codex 桌面端'
+            : /[\\/]node_modules[\\/]/.test(path)
+              ? 'npm'
+              : dirname(path)
+        programs.push({ path, source, version: version.replace(/^codex-cli\s+/, '') })
+      } catch {
+        // Skip incompatible versions and non-executable files.
+      }
+    })
+  )
+  return programs.sort((a, b) => {
+    const [av, preA = ''] = a.version.split('-', 2)
+    const [bv, preB = ''] = b.version.split('-', 2)
+    return (
+      bv.localeCompare(av, 'en', { numeric: true }) ||
+      Number(!!preA) - Number(!!preB) ||
+      preB.localeCompare(preA, 'en', { numeric: true }) ||
+      a.path.localeCompare(b.path)
+    )
+  })
+}
+
+export async function detect(kind: string, path = '') {
+  if (kind === 'codex' && !path) {
+    const first = (await codexPrograms())[0]
+    if (!first) throw Error('未找到可用的 Codex CLI，请安装或浏览选择程序。')
+    return { path: first.path, version: 'codex-cli ' + first.version }
+  }
+  return probe(kind, executable(kind, path))
+}
+
+async function probe(kind: string, path: string) {
+  const opts = { timeout: 8000, windowsHide: true, cwd: homedir() }
+  const { stdout } = await run(path, ['--version'], opts)
+  const version = stdout.trim()
+  if (!(kind === 'codex' ? /^codex-cli \d/ : /^\d[^\n]*Claude Code/).test(version))
+    throw Error('程序类型不匹配')
+  const help = await run(path, kind === 'codex' ? ['app-server', '--help'] : ['--help'], opts)
+  const required =
+    kind === 'codex'
+      ? ['stdio']
+      : [
+          '--strict-mcp-config',
+          '--tools',
+          '--setting-sources',
+          '--disable-slash-commands',
+          '--include-partial-messages',
+        ]
+  if (!required.every((flag) => help.stdout.includes(flag))) throw Error('CLI 版本不支持受限对话，请升级')
+  return { path, version }
+}
+
+const codexOptions = [
+  'features.shell_tool=false',
+  'features.unified_exec=false',
+  'features.hooks=false',
+  'features.plugins=false',
+  'features.apps=false',
+  'features.multi_agent=false',
+  'features.in_app_browser=false',
+  'features.shell_snapshot=false',
+  'web_search="disabled"',
+  'project_doc_max_bytes=0',
+].flatMap((v) => ['-c', v])
+
+async function codexArgs(path: string, cwd: string, signal: AbortSignal) {
+  try {
+    // Empty TOML tables merge with the user's configuration. Override each
+    // server by name, without modifying the user's config or copying secrets.
+    const { stdout } = await run(path, ['mcp', 'list', '--json', ...codexOptions], {
+      cwd,
+      signal,
+      timeout: 15000,
+      windowsHide: true,
+    })
+    const servers = JSON.parse(stdout)
+    if (!Array.isArray(servers)) throw Error()
+    const overrides = servers.map(({ name }) => {
+      if (typeof name !== 'string' || !name) throw Error()
+      return JSON.stringify(name) + '={enabled=false}'
+    })
+    return ['app-server', ...codexOptions, '-c', 'mcp_servers={' + overrides.join(',') + '}']
+  } catch {
+    signal.throwIfAborted()
+    throw Error('无法读取 Codex 的 MCP 配置，请检查 CLI 版本和配置。')
+  }
+}
+
+const claudeOptions = [
+  '-p',
+  '--output-format',
+  'stream-json',
+  '--verbose',
+  '--include-partial-messages',
+  '--tools',
+  '',
+  '--strict-mcp-config',
+  '--disable-slash-commands',
+  '--setting-sources',
+  '',
+  '--settings',
+  '{"disableAllHooks":true}',
+  '--permission-mode',
+  'dontAsk',
+]
+
+type CliRequest = Pick<Connection, 'kind' | 'path' | 'model'>
+type CliResult = { text: string; session: string; model?: string; models?: CliModel[] }
+
+export async function cliModels(kind: 'codex' | 'claude', path: string, cwd: string, signal: AbortSignal) {
+  const result = await runCli({ kind, path, model: '' }, undefined, cwd, undefined, signal, () => {})
+  return result.models ?? []
+}
+
+export function cliChat(
+  c: Connection,
+  prompt: string,
+  cwd: string,
+  session: string | undefined,
+  signal: AbortSignal,
+  delta: (chunk: string) => void
+) {
+  return runCli(c, prompt, cwd, session, signal, delta)
+}
+
+async function runCli(
+  c: CliRequest,
+  prompt: string | undefined,
+  cwd: string,
+  session: string | undefined,
+  signal: AbortSignal,
+  delta: (chunk: string) => void
+) {
+  const codex = c.kind === 'codex'
+  const listOnly = prompt === undefined
+  const { path } = await detect(c.kind, c.path)
+  signal.throwIfAborted()
+  mkdirSync(cwd, { recursive: true })
+  if (c.model?.startsWith('-')) throw Error('请输入有效的模型名称')
+  const args = codex
+    ? await codexArgs(path, cwd, signal)
+    : [
+        ...claudeOptions,
+        ...(listOnly ? ['--input-format', 'stream-json', '--no-session-persistence'] : []),
+        ...(session ? ['--resume', session] : []),
+        ...(c.model ? ['--model', c.model] : []),
+      ]
+  signal.throwIfAborted()
+  return new Promise<CliResult>((resolve, reject) => {
+    const child = spawn(path, args, { cwd, windowsHide: true, shell: false, detached: !win })
+    let text = '',
+      thread = session || '',
+      turn = '',
+      done = false,
+      diagnostics = ''
+    const disabledServers = new Set<string>()
+    const models: CliModel[] = []
+    let configured = '',
+      model = c.model
+    const send = (id: number, method: string, params: unknown) =>
+      child.stdin.write(JSON.stringify({ id: id || undefined, method, params }) + '\n')
+    function finish(error?: string) {
+      if (done) return
+      done = true
+      signal.removeEventListener('abort', stop)
+      child.stdin.end()
+      if (listOnly && !error) {
+        resolve({ text: '', session: '', models })
+      } else if (error || !text.trim() || !thread) {
+        const auth = /login|log in|not authenticated|unauthorized|401|sign in|api key/i.test(diagnostics)
+        reject(
+          Error(
+            auth ? '请先在对应 CLI 登录，再重试。' : error || 'CLI 未返回有效回复，请检查模型或新建对话。'
+          )
+        )
+      } else resolve({ text, session: thread, ...(model && { model }) })
+      const kill = () => {
+        if (!child.pid || child.exitCode !== null || child.signalCode) return
+        if (win) execFile('taskkill.exe', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true })
+        else {
+          try {
+            process.kill(-child.pid, 'SIGKILL')
+          } catch {}
+        }
+      }
+      setTimeout(kill, 400).unref()
+    }
+    function stop() {
+      if (codex && turn) send(6, 'turn/interrupt', { threadId: thread, turnId: turn })
+      finish(signal.reason?.name === 'TimeoutError' ? 'CLI 回复超时' : '已停止')
+    }
+    function append(chunk: string) {
+      if (chunk) {
+        text += chunk
+        delta(chunk)
+      }
+    }
+    function startThread() {
+      send(4, session ? 'thread/resume' : 'thread/start', {
+        cwd,
+        threadId: session,
+        model: model || undefined,
+        approvalPolicy: 'never',
+        sandbox: 'read-only',
+        developerInstructions: '只回复文字，不调用工具、不访问本机文件、不执行命令。',
+      })
+    }
+    function onCodex(event: any) {
+      const { id, result, method, params, error } = event
+      if (error) {
+        diagnostics += error.message
+        return finish(session ? '无法继续 CLI 会话，请新建对话。' : 'Codex 接口不可用，请检查版本和配置。')
+      }
+      if (method && id != null) return finish('已拒绝 CLI 额外权限请求。')
+      if (id === 1) {
+        send(0, 'initialized', {})
+        send(2, 'config/read', { cwd, includeLayers: false })
+      } else if (id === 2) {
+        if (!result.config?.model_provider || result.config.model_provider === 'openai')
+          configured = result.config?.model || ''
+        // The status inventory includes disabled servers too. Check effective
+        // configuration before starting a thread or passing any user content.
+        const servers = result.config?.mcp_servers
+        if (!servers || typeof servers !== 'object' || Array.isArray(servers))
+          return finish('无法确认 Codex 的 MCP 服务已隔离，本次未发送内容。')
+        for (const name of Object.keys(servers)) {
+          if (servers[name]?.enabled !== false) return finish('无法隔离 Codex 的 MCP 服务，本次未发送内容。')
+          disabledServers.add(name)
+        }
+        send(3, 'mcpServerStatus/list', {})
+      } else if (id === 3) {
+        for (const server of result.data) {
+          if (
+            !disabledServers.has(server.name) ||
+            server.serverInfo ||
+            Object.keys(server.tools).length ||
+            server.resources.length ||
+            server.resourceTemplates.length
+          )
+            return finish('Codex 仍提供外部 MCP 能力，本次未发送内容。')
+        }
+        if (result.nextCursor) return send(3, 'mcpServerStatus/list', { cursor: result.nextCursor })
+        if (listOnly) send(8, 'model/list', { includeHidden: false })
+        else if (!model && configured) send(7, 'account/read', { refreshToken: false })
+        else startThread()
+      } else if (id === 7) {
+        // CLI and desktop can share config.toml but have different model catalogs.
+        if (result.account?.type === 'chatgpt') send(8, 'model/list', { includeHidden: true })
+        else startThread()
+      } else if (id === 8) {
+        for (const row of result.data) {
+          if (typeof row.model !== 'string' || !row.model || (listOnly && row.hidden)) continue
+          models.push({ id: row.model, label: row.displayName || row.model, isDefault: !!row.isDefault })
+        }
+        if (result.nextCursor)
+          return send(8, 'model/list', { includeHidden: !listOnly, cursor: result.nextCursor })
+        if (listOnly) return finish()
+        if (!models.some((m) => m.id === configured)) model = models.find((m) => m.isDefault)?.id || ''
+        startThread()
+      } else if (id === 4) {
+        if (
+          result.sandbox?.type !== 'readOnly' ||
+          result.sandbox.networkAccess ||
+          result.approvalPolicy !== 'never'
+        )
+          return finish('无法确认 Codex 受限模式。')
+        thread = result.thread.id
+        model = result.model || model
+        send(5, 'turn/start', { threadId: thread, input: [{ type: 'text', text: prompt }] })
+      } else if (id === 5) turn = result.turn.id
+      else if (method === 'item/agentMessage/delta') append(params.delta)
+      else if (method === 'item/completed' && params.item.type === 'agentMessage' && !text)
+        append(params.item.text)
+      else if (method === 'turn/completed') {
+        if (params.turn.status === 'completed') return finish()
+        const failure = params.turn.error
+        diagnostics += failure?.message || ''
+        if (
+          /model_not_found|model_not_in_accessible_catalog|model.*(?:not supported|not available|does not exist)/i.test(
+            diagnostics
+          )
+        )
+          return finish('此账号无法使用模型 ' + (model || configured) + '，请在下拉列表选择其他模型。')
+        if (failure?.codexErrorInfo === 'usageLimitExceeded')
+          return finish('Codex 用量已达上限，请稍后重试。')
+        if (failure?.codexErrorInfo === 'unauthorized') return finish('请先在 Codex CLI 登录，再重试。')
+        finish('Codex 回复失败，请检查网络或稍后重试。')
+      }
+    }
+    function onClaude(event: any) {
+      if (listOnly && event.type === 'control_response' && event.response?.request_id === 'models') {
+        const rows = event.response.response?.models
+        if (!Array.isArray(rows)) return finish('无法获取 Claude Code 模型列表。')
+        for (const row of rows) {
+          if (typeof row.value === 'string' && row.value && row.value !== 'default')
+            models.push({ id: row.value, label: row.displayName || row.value, isDefault: false })
+        }
+        return finish()
+      }
+      if (event.type === 'system' && event.subtype === 'init') {
+        if (event.tools?.length || event.mcp_servers?.length || event.plugins?.length)
+          return finish('Claude Code 仍启用了外部工具，已停止。')
+        thread = event.session_id
+        model = event.model || model
+      }
+      if (event.type === 'stream_event') append(event.event.delta?.text)
+      if (event.type === 'result') {
+        if (event.is_error) {
+          diagnostics += event.result
+          return finish('Claude Code 请求失败，请检查登录、模型或新建对话。')
+        }
+        thread = event.session_id || thread
+        text = event.result || text
+        finish()
+      }
+    }
+    signal.addEventListener('abort', stop, { once: true })
+    child.on('error', () => finish('启动 CLI 失败'))
+    child.stdin.on('error', () => finish('CLI 通信已中断'))
+    child.stderr.on('data', (data) => {
+      diagnostics = (diagnostics + data).slice(-2048)
+    })
+    child.on('close', () => finish('CLI 已退出，请检查登录和程序版本。'))
+    createInterface({ input: child.stdout }).on('line', (line) => {
+      if (done || !line.trim()) return
+      try {
+        const event = JSON.parse(line)
+        if (codex) onCodex(event)
+        else onClaude(event)
+      } catch {
+        finish('无法解析 CLI 回复，请检查程序版本。')
+      }
+    })
+    if (codex) send(1, 'initialize', { clientInfo: { name: 'awh', version: '1.0.0' } })
+    else if (listOnly)
+      child.stdin.end(
+        JSON.stringify({
+          type: 'control_request',
+          request_id: 'models',
+          request: { subtype: 'initialize' },
+        }) + '\n'
+      )
+    else child.stdin.end(prompt)
+  })
+}
