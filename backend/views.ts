@@ -1,6 +1,7 @@
 import { BrowserWindow, WebContentsView, ipcMain, session, type WebContents } from 'electron'
 import { join } from 'node:path'
 import appTheme from '../packages/ui/app-theme.css?raw'
+import dialogs from '../packages/ui/dialog.css?raw'
 import scrollbars from '../packages/ui/scrollbars.css?raw'
 import type { AppInfo, Bounds } from '../packages/shared/model'
 import { isFeed } from '../packages/shared/feed'
@@ -115,7 +116,7 @@ export class AppViews {
         return new Response(
           `<!doctype html><html lang="zh-CN" data-awh-theme="${this.theme}"${this.reduce ? ' data-awh-reduce' : ''}><meta charset="UTF-8">
           <meta name="color-scheme" content="light dark">
-          <link rel="stylesheet" href="/styles.css"><style>${appTheme}\n${scrollbars}</style>
+          <link rel="stylesheet" href="/styles.css"><style>${appTheme}\n${scrollbars}\n${feed ? dialogs : ''}</style>
           <body><div id="app"></div><script type="module" src="/main.js"></script></body></html>`,
           { headers: { 'Content-Type': 'text/html', 'Content-Security-Policy': csp } }
         )

@@ -4,12 +4,14 @@ import I from '../../packages/ui/Icon.vue'
 import { type Source, sourceName } from '../../packages/shared/agent'
 import { useHub, call } from './store'
 import { errorText, useAgent } from './agent'
+import ConfirmDialog from './ConfirmDialog.vue'
 const props = defineProps<{ picker?: boolean; focus?: Source }>()
 const emit = defineEmits<{ close: [] }>()
 const s = useHub(),
   agent = useAgent()
 const chat = agent.selected
 const search = ref<HTMLInputElement>()
+const confirmation = ref<InstanceType<typeof ConfirmDialog>>()
 const root = ref(''),
   paths = ref<string[]>([]),
   query = ref(props.picker ? agent.fileQuery : '')
@@ -72,7 +74,7 @@ onMounted(() => {
   return load()
 })
 async function bind(remove = false) {
-  if (remove && !window.confirm('解除绑定会使旧文件引用失效，原文件将保留。')) return
+  if (remove && !(await confirmation.value?.ask('解除绑定', '解除绑定会使旧文件引用失效，原文件将保留。'))) return
   const path = await call(remove ? 'unbindFiles' : 'bindFiles')
   if (path === undefined) return
   selected.value = []
@@ -108,7 +110,7 @@ async function select(path: string, part = false) {
   }
   if (
     /(^|\/)\.env|密钥|密码|secret|credential|password/i.test(path) &&
-    !window.confirm('此文件可能包含敏感信息，请核对选中内容。仍要添加吗？')
+    !(await confirmation.value?.ask('添加引用', '此文件可能包含敏感信息，请核对选中内容。仍要添加吗？'))
   )
     return
   remove(path)
@@ -127,6 +129,7 @@ function apply(fresh = false) {
 
 <template>
   <section class="files" :class="{ picker }" @keydown.esc.stop="emit('close')">
+    <ConfirmDialog ref="confirmation" />
     <div class="r heading">
       <I class="blue" name="folder" :size="21" />
       <b>{{ picker ? '从文件中心引用' : '文件中心' }}</b>

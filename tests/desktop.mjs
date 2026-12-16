@@ -489,6 +489,7 @@ async function verifyWidgets() {
   await choose('月历概览').check()
   await choose('每周日程').press('Space')
   await picker.getByText('已选 2 项').waitFor()
+  await checkDialogGlass(picker)
   await shot('widget-picker')
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(980, 660))
   await page.waitForFunction(() => window.innerWidth <= 980)
@@ -618,6 +619,25 @@ async function checkGlass(target) {
     )
   })
   assert.ok(aligned, 'Glass slider should match ' + target)
+}
+async function checkDialogGlass(dialog) {
+  const surface = () => dialog.evaluate((el) => {
+    const style = getComputedStyle(el)
+    return {
+      background: style.background,
+      shadow: style.boxShadow,
+      transform: style.transform,
+      bounds: el.getBoundingClientRect().toJSON(),
+    }
+  })
+  await page.mouse.move(0, 0)
+  const before = await surface()
+  assert.match(before.background, /radial-gradient/)
+  assert.match(before.shadow, /inset/)
+  assert.equal(before.transform, 'none')
+  await dialog.hover({ position: { x: 30, y: 30 } })
+  await dialog.hover({ position: { x: before.bounds.width - 30, y: before.bounds.height - 30 } })
+  assert.deepEqual(await surface(), before)
 }
 async function checkMarketGlass() {
   const cards = await page.locator('.market .product').evaluateAll((items) =>
@@ -991,6 +1011,7 @@ try {
   await pref.locator('input[type=file]').setInputFiles('frontend/public/icon.png')
   await pref.locator('.crop img').waitFor()
   await category('使用活动')
+  await checkDialogGlass(pref.getByRole('dialog', { name: '尚未保存' }))
   await pref.getByText('继续编辑').click()
   await saveProfile().click()
   await page.getByText('基本资料已保存').waitFor()
@@ -1251,6 +1272,7 @@ try {
   assert.ok(await retention.getByLabel('保留应用数据').isChecked())
   await retention.getByLabel('保留应用数据').uncheck()
   await retention.getByRole('alert').waitFor()
+  await checkDialogGlass(page.locator('dialog:modal'))
   await shot('uninstall-local')
   await page.keyboard.press('Escape')
   const favorites = page.getByRole('group', { name: '常用', exact: true })

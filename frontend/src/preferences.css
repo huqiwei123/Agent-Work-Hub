@@ -398,9 +398,6 @@
 }
 .prefs dialog {
   padding: 28px;
-  border-radius: 16px;
-  background: var(--paper);
-  color: inherit;
 }
 .prefs [role='alert'] {
   color: #bb3745;
@@ -443,9 +440,7 @@
 .night
   :is(
     .shell,
-    dialog,
     #user-menu,
-    .modal,
     .drawer,
     .drawerhead,
     .search,

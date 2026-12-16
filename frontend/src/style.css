@@ -517,18 +517,10 @@ header .arr {
 }
 dialog {
   padding: 0;
-  border-radius: 20px;
-  border: 1px solid #e3e6ef;
-  background: white;
-  color: #232b3b;
-  box-shadow: 0 22px 110px #14234b2b;
+  color: inherit;
   overflow: auto;
   max-height: 88vh;
   width: 480px;
-}
-dialog::backdrop {
-  background: #1e2b4a40;
-  backdrop-filter: blur(3px);
 }
 .modal {
   display: flex;
