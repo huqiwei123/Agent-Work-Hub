@@ -196,6 +196,7 @@ async function start() {
         if (typeof id !== 'string') throw Error('请选择已保存的连接')
         return request(action, connections.resolve(id), data)
       case 'detect':
+      case 'codexPrograms':
       case 'cliModels':
       case 'files':
       case 'previewFile':

@@ -1,7 +1,7 @@
 import { watch } from 'chokidar'
 import { dayKey } from '../packages/shared/model'
 import { AgentData } from './agentData'
-import { cliChat, cliModels, detect } from './agentCli'
+import { cliChat, cliModels, codexPrograms, detect } from './agentCli'
 import { chat } from './assistant'
 import { createHash } from 'node:crypto'
 import { endpoint, type Connection, type Turn } from '../packages/shared/agent'
@@ -90,6 +90,8 @@ function handle(action: string, args: any[]) {
       return agent.remove(id)
     case 'detect':
       return detect(id, data)
+    case 'codexPrograms':
+      return codexPrograms(id)
     case 'cliModels':
       return cliModels(id, data, cliFolder, AbortSignal.timeout(30000))
     case 'testConnection':

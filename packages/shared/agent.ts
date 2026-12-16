@@ -2,6 +2,7 @@ import { chatEndpoint } from './chatEndpoint.ts'
 
 export type Provider = 'api' | 'codex' | 'claude'
 export type CliModel = { id: string; label: string; isDefault: boolean }
+export type CodexProgram = { path: string; version: string; source: string }
 export function newConnection() {
   return {
     id: '',

@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { basename, delimiter, dirname, isAbsolute, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { promisify } from 'node:util'
-import type { CliModel, Connection } from '../packages/shared/agent.ts'
+import type { CliModel, CodexProgram, Connection } from '../packages/shared/agent.ts'
 
 const run = promisify(execFile)
 const win = process.platform === 'win32'
@@ -40,8 +40,86 @@ function executable(kind: string, path: string) {
   throw Error('找不到受支持的 CLI，请选择已安装的原生程序。')
 }
 
+function codexCandidates() {
+  const files = [process.env.CODEX_APP_RUNTIME_CLI_PATH || '']
+  if (process.platform === 'darwin') {
+    for (const root of ['/Applications', join(homedir(), 'Applications')]) {
+      for (const app of ['ChatGPT.app', 'Codex.app']) {
+        const dir = join(root, app, 'Contents/Resources')
+        files.push(join(dir, 'codex-cli/CodexCLI.app/Contents/MacOS/codex'), join(dir, 'codex'))
+      }
+    }
+  } else if (win) {
+    for (const root of [
+      process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, 'Programs'),
+      process.env.ProgramFiles,
+    ]) {
+      if (!root) continue
+      for (const app of ['ChatGPT', 'Codex']) {
+        files.push(join(root, app, 'resources/codex.exe'), join(root, app, 'resources/codex-cli/codex.exe'))
+      }
+    }
+  }
+  for (const dir of paths) {
+    if (/node_modules[\\/]\.bin$/i.test(dir)) continue
+    files.push(join(dir, win ? 'codex.exe' : 'codex'))
+    if (win) files.push(join(dir, 'codex.cmd'))
+  }
+  return files
+}
+
+export async function codexPrograms(current = '', candidates = codexCandidates()) {
+  const unique = new Map<string, string>()
+  for (const file of new Set([current, ...candidates])) {
+    if (!file || !isAbsolute(file) || !existsSync(file)) continue
+    try {
+      const path = executable('codex', file)
+      const key = realpathSync(path)
+      if (!unique.has(key)) unique.set(key, path)
+    } catch {
+      // A stale shim must not hide another valid installation.
+    }
+  }
+  const programs: CodexProgram[] = []
+  await Promise.all(
+    Array.from(unique.values(), async (path) => {
+      try {
+        const { version } = await probe('codex', path)
+        const source = /[\\/]ChatGPT(?:\.app)?[\\/]/i.test(path)
+          ? 'ChatGPT 内置'
+          : /[\\/]Codex(?:\.app)?[\\/](?:Contents|resources)[\\/]/i.test(path)
+            ? 'Codex 桌面端'
+            : /[\\/]node_modules[\\/]/.test(path)
+              ? 'npm'
+              : dirname(path)
+        programs.push({ path, source, version: version.replace(/^codex-cli\s+/, '') })
+      } catch {
+        // Skip incompatible versions and non-executable files.
+      }
+    })
+  )
+  return programs.sort((a, b) => {
+    const [av, preA = ''] = a.version.split('-', 2)
+    const [bv, preB = ''] = b.version.split('-', 2)
+    return (
+      bv.localeCompare(av, 'en', { numeric: true }) ||
+      Number(!!preA) - Number(!!preB) ||
+      preB.localeCompare(preA, 'en', { numeric: true }) ||
+      a.path.localeCompare(b.path)
+    )
+  })
+}
+
 export async function detect(kind: string, path = '') {
-  path = executable(kind, path)
+  if (kind === 'codex' && !path) {
+    const first = (await codexPrograms())[0]
+    if (!first) throw Error('未找到可用的 Codex CLI，请安装或浏览选择程序。')
+    return { path: first.path, version: 'codex-cli ' + first.version }
+  }
+  return probe(kind, executable(kind, path))
+}
+
+async function probe(kind: string, path: string) {
   const opts = { timeout: 8000, windowsHide: true, cwd: homedir() }
   const { stdout } = await run(path, ['--version'], opts)
   const version = stdout.trim()

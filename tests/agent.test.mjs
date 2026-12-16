@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from 'node:http'
 import { AgentData } from '../backend/agentData.ts'
-import { cliChat, cliModels } from '../backend/agentCli.ts'
+import { cliChat, cliModels, codexPrograms, detect } from '../backend/agentCli.ts'
 import { chat } from '../backend/assistant.ts'
 import { newConnection, endpoint } from '../packages/shared/agent.ts'
 
@@ -113,6 +113,41 @@ test('streaming handles split events, validated tool calls and cancellation', as
     name: 'AbortError',
   })
 })
+
+test(
+  'Codex discovery ranks compatible installs, deduplicates links and respects a chosen path',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const root = mkdtempSync(join(tmpdir(), 'awh-codex-'))
+    t.after(() => rmSync(root, { recursive: true, force: true }))
+    function install(dir, version, help = 'stdio') {
+      mkdirSync(join(root, dir), { recursive: true })
+      const path = join(root, dir, 'codex')
+      writeFileSync(
+        path,
+        `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "codex-cli ${version}"; else echo "${help}"; fi
+`,
+        { mode: 0o700 }
+      )
+      return path
+    }
+    const npm = install('node_modules/old', '0.99.0')
+    const desktop = install('ChatGPT.app/Contents', '0.167.0-alpha.4.1')
+    const stable = install('stable', '0.167.0')
+    const broken = install('broken', '1.0.0', 'incompatible')
+    symlinkSync(npm, join(root, 'codex'))
+    const entries = await codexPrograms(npm, [broken, join(root, 'codex'), desktop, npm, stable])
+    assert.deepEqual(
+      entries.map((p) => p.path),
+      [stable, desktop, npm]
+    )
+    assert.equal(entries[1].source, 'ChatGPT 内置')
+    assert.equal(entries[2].source, 'npm')
+    assert.equal((await detect('codex', npm)).path, npm)
+    assert.deepEqual(await codexPrograms('', [broken]), [])
+  }
+)
 
 test(
   'CLI adapters stream through stdin, resume specific IDs, and refuse extra tools',

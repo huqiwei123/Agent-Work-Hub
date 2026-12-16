@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { endpoint, providerName, type CliModel, type Connection } from '../../packages/shared/agent'
+import {
+  endpoint,
+  providerName,
+  type CliModel,
+  type CodexProgram,
+  type Connection,
+} from '../../packages/shared/agent'
 import I from '../../packages/ui/Icon.vue'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
 import { call, useHub } from './store'
@@ -14,6 +20,8 @@ const busy = ref(false),
   error = ref(''),
   deleting = ref(false)
 const models = ref<CliModel[]>([])
+const programs = ref<CodexProgram[]>([])
+const scanning = ref(false)
 const loadingModels = ref(false)
 const modelError = ref('')
 let request = 0
@@ -37,7 +45,37 @@ async function loadModels() {
     if (request === current) loadingModels.value = false
   }
 }
-watch([() => c.value.id, () => c.value.kind], loadModels, { immediate: true })
+async function scanPrograms() {
+  clearModels()
+  programs.value = []
+  scanning.value = false
+  const row = c.value
+  if (row.kind !== 'codex') return loadModels()
+  const current = request
+  scanning.value = true
+  try {
+    const results: CodexProgram[] = await call('codexPrograms', row.path)
+    if (current !== request) return
+    programs.value = results
+    if (!row.path && results.length) row.path = results[0].path
+    if (!results.some((p) => p.path === row.path)) {
+      modelError.value = row.path ? '原程序不可用，请重新选择版本。' : '未找到 Codex CLI，请浏览选择程序。'
+      return
+    }
+  } catch (e) {
+    if (current === request) modelError.value = errorText(e)
+    return
+  } finally {
+    if (current === request) scanning.value = false
+  }
+  void loadModels()
+}
+function chooseProgram(path: string) {
+  c.value.path = path
+  c.value.model = ''
+  void loadModels()
+}
+watch([() => c.value, () => c.value.kind], scanPrograms, { immediate: true })
 const target = computed(() => {
   try {
     return endpoint(c.value)
@@ -73,13 +111,18 @@ async function run(action: 'detect' | 'browse' | 'test') {
       if (row.kind !== 'api' && !row.path) row.path = (await call('detect', row.kind)).path
       const result = await call('testConnection', { ...row })
       status.value = result.model ? '连接正常 · ' + result.model : '连接正常'
+    } else if (action === 'detect' && row.kind === 'codex') {
+      await scanPrograms()
+      if (programs.value.length) status.value = '已检测到 ' + programs.value.length + ' 个 Codex CLI'
     } else {
       const path = action === 'browse' ? await call('pickProgram') : row.path
       if (action === 'browse' && !path) return
       const info = await call('detect', row.kind, path)
+      if (row.path !== info.path) row.model = ''
       row.path = info.path
       status.value = '已检测到 ' + info.version
-      if (action === 'browse' || (!loadingModels.value && !models.value.length)) void loadModels()
+      if (row.kind === 'codex') await scanPrograms()
+      else if (action === 'browse' || (!loadingModels.value && !models.value.length)) void loadModels()
     }
   } catch (e) {
     error.value = errorText(e)
@@ -189,7 +232,29 @@ async function run(action: 'detect' | 'browse' | 'test') {
             </select></label
           >
           <div class="path wide flex">
-            <label class="sp"
+            <label v-if="c.kind === 'codex'" class="sp"
+              >CLI 版本
+              <select
+                aria-label="CLI 版本"
+                :disabled="scanning"
+                :value="c.path"
+                :title="c.path"
+                @change="chooseProgram(($event.target as HTMLSelectElement).value)"
+              >
+                <option v-if="!programs.some((p) => p.path === c.path)" :value="c.path" disabled>
+                  {{ scanning ? '正在检测…' : c.path ? '原程序不可用' : '未检测到程序' }}
+                </option>
+                <option
+                  v-for="(program, i) in programs"
+                  :key="program.path"
+                  :value="program.path"
+                  :title="program.path"
+                >
+                  {{ program.source }} · {{ program.version }}{{ i === 0 ? '（推荐）' : '' }}
+                </option>
+              </select>
+            </label>
+            <label v-else class="sp"
               >程序路径<input
                 v-model.trim="c.path"
                 @input="clearModels"
@@ -197,13 +262,16 @@ async function run(action: 'detect' | 'browse' | 'test') {
                 placeholder="留空自动检测"
             /></label>
             <button type="button" class="btn" @click="run('browse')">浏览…</button>
-            <button type="button" class="btn" @click="run('detect')">检测程序</button>
+            <button type="button" class="btn" :disabled="scanning" @click="run('detect')">检测程序</button>
           </div>
+          <small v-if="c.kind === 'codex' && c.path" class="wide cut program-path" :title="c.path">{{
+            c.path
+          }}</small>
           <div>
             <div class="path flex">
               <label class="sp"
                 >模型
-                <select v-model="c.model" aria-label="选择模型" :disabled="loadingModels">
+                <select v-model="c.model" aria-label="选择模型" :disabled="scanning || loadingModels">
                   <option value="">{{ loadingModels ? '正在获取模型…' : '自动选择' }}</option>
                   <option v-if="c.model && !models.some((m) => m.id === c.model)" :value="c.model">
                     {{ c.model }}（已配置）
@@ -217,7 +285,7 @@ async function run(action: 'detect' | 'browse' | 'test') {
                 type="button"
                 class="btn"
                 title="刷新模型列表"
-                :disabled="loadingModels"
+                :disabled="scanning || loadingModels"
                 @click="loadModels"
               >
                 <I name="refresh" :size="17" />
@@ -344,6 +412,12 @@ async function run(action: 'detect' | 'browse' | 'test') {
 }
 .models .path {
   align-items: end;
+}
+.program-path {
+  margin-top: -12px;
+  direction: rtl;
+  text-align: left;
+  unicode-bidi: plaintext;
 }
 .models .target {
   display: block;
