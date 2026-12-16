@@ -36,6 +36,7 @@ function submit() {
 
 <style scoped>
 .home {
+  isolation: isolate;
   overflow-y: auto;
 }
 </style>

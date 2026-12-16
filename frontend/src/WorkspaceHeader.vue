@@ -55,15 +55,10 @@ const glyphs: Record<string, ReturnType<typeof glyph>> = {
 </script>
 
 <template>
+  <div v-if="background?.src" class="scene" :class="{ compact }" aria-hidden="true">
+    <img class="wallpaper" :src="background.src" alt="" draggable="false" />
+  </div>
   <div :class="compact ? 'r toolbar' : 'hero'">
-    <div v-if="background?.src" class="scene">
-      <img
-        class="land"
-        :class="{ panorama: background.id !== 'mountains' }"
-        :src="background.src"
-        alt=""
-      />
-    </div>
     <h1 v-if="!compact">
       {{ hour < 6 ? '夜深了' : hour < 12 ? '早上好' : hour < 18 ? '下午好' : '晚上好' }}，{{
         s.user
@@ -108,8 +103,25 @@ const glyphs: Record<string, ReturnType<typeof glyph>> = {
 .date small {
   margin-left: 4px;
 }
-.hero .scene {
-  display: contents;
+.scene {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+.scene::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 62% 42% at top left, light-dark(#fffffff0, #101828ed), transparent),
+    light-dark(#f7faff40, #10192b63);
+}
+.scene:not(.compact)::after {
+  background:
+    radial-gradient(ellipse 60% 38% at top left, light-dark(#ffffffdf, #101828e0), transparent),
+    linear-gradient(transparent 80px, light-dark(#f7faff61, #10192b60) 270px),
+    linear-gradient(100deg, light-dark(#f7faffb5, #10192bc2), light-dark(#f7faff80, #10192b92) 52%, light-dark(#f7faff0a, #10192b26));
 }
 .toolbar {
   position: relative;
@@ -122,45 +134,9 @@ const glyphs: Record<string, ReturnType<typeof glyph>> = {
   flex: none;
   margin: 0;
 }
-.toolbar .scene {
-  position: absolute;
-  inset: 0 calc(-1 * var(--pad)) auto;
-  height: 194px;
-  overflow: hidden;
-  z-index: -1;
-  pointer-events: none;
-  mask-image: linear-gradient(to bottom, #000 34%, transparent 98%);
-}
-.toolbar .land {
-  top: -16px;
-  width: 92%;
-  height: auto;
-  min-height: 200px;
-  max-height: 270px;
-  object-fit: cover;
-  object-position: 83% 33%;
-}
-.toolbar .panorama {
-  top: 0;
-  width: 100%;
-  height: 100%;
-  min-height: 0;
-  object-position: 75% 60%;
-  mask-image: linear-gradient(to right, transparent, #0001 19%, #000 65%);
-}
-.night .toolbar .panorama {
-  opacity: 0.78;
-}
 @media (max-width: 1100px) {
   .toolbar {
     height: 72px;
-  }
-  .toolbar .scene {
-    height: 161px;
-  }
-  .toolbar .panorama {
-    object-position: 75% 62%;
-    mask-image: linear-gradient(to right, transparent 8%, #0002 42%, #000 70%);
   }
 }
 </style>

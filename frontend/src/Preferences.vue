@@ -332,7 +332,7 @@ async function save(exit = false) {
                     >{{ theme }}
                   </button>
                 </div>
-                <h2 id="backgrounds-heading">工作台背景</h2>
+                <h2 id="backgrounds-heading">工作台和组件台背景</h2>
                 <div class="themes backgrounds" role="group" aria-labelledby="backgrounds-heading">
                   <button
                     v-for="item in backgrounds"
@@ -342,7 +342,7 @@ async function save(exit = false) {
                     @click="d.appearance.background = item.id"
                   >
                     <span class="sample">
-                      <img v-if="item.src" :src="item.src" alt="" />
+                      <img v-if="item.src" class="wallpaper" :src="item.src" alt="" />
                       <I v-if="d.appearance.background === item.id" name="check" :size="19" />
                     </span>
                     {{ item.name }}

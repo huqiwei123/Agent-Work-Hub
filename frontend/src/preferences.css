@@ -275,15 +275,9 @@
 }
 .prefs .backgrounds .sample {
   height: auto;
-  aspect-ratio: 3;
+  aspect-ratio: 3 / 2;
   background: var(--paper);
   margin-bottom: 7px;
-}
-.prefs .backgrounds img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: 82% center;
 }
 .prefs .backgrounds .sample svg {
   left: 7px;
@@ -514,12 +508,6 @@
 }
 .night :is(.danger, .prefs [role='alert']) {
   color: #ff929a;
-}
-.night .land {
-  opacity: 0.35;
-  mask-image:
-    linear-gradient(to right, transparent, #000), linear-gradient(to top, transparent, #000 45%);
-  mask-composite: intersect;
 }
 .night .trow,
 .night .week :not(.sel) > button b,
