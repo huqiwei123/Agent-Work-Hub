@@ -10,6 +10,7 @@ import {
 import I from '../../packages/ui/Icon.vue'
 import { catalog } from './widgetCatalog'
 import WidgetCard from './WidgetCard.vue'
+import WorkspaceHeader from './WorkspaceHeader.vue'
 import { resetCard, tiltCard } from './cardEffects'
 import { useHub } from './store'
 
@@ -105,20 +106,19 @@ async function save() {
 
 <template>
   <div class="surface board" @keydown.esc="escape">
-    <div class="r toolbar">
-      <h1 id="widget-title">我的组件</h1>
+    <WorkspaceHeader compact>
       <div class="sp"></div>
       <template v-if="draft">
         <button class="btn" :disabled="saving" @click="cancel">取消</button>
         <button class="btn primary" :disabled="saving" @click="save">保存</button>
       </template>
       <template v-else-if="visible.length">
-        <button class="r action" aria-haspopup="dialog" @click="s.show('widgets')">
+        <button class="r action" title="添加组件" aria-haspopup="dialog" @click="s.show('widgets')">
           <I name="plus" :size="16" />添加组件
         </button>
-        <button class="r action" @click="edit"><I name="edit" :size="16" />编辑</button>
+        <button class="r action" title="编辑" @click="edit"><I name="edit" :size="16" />编辑</button>
       </template>
-    </div>
+    </WorkspaceHeader>
     <div v-if="s.widgetError" class="r empty-board" role="alert">
       {{ s.widgetError }}<button class="btn" @click="s.loadWidgets">重试</button>
     </div>
@@ -131,7 +131,7 @@ async function save() {
       class="widget-grid scroll"
       :class="{ editing: !!draft }"
       role="region"
-      aria-labelledby="widget-title"
+      aria-label="我的组件"
       tabindex="0"
     >
       <div
@@ -207,29 +207,29 @@ async function save() {
   display: flex;
   flex-direction: column;
   overflow: clip;
-  padding: 32px var(--pad) 0;
+  padding: 0 var(--pad);
+  isolation: isolate;
   container-type: inline-size;
 }
-.toolbar {
-  flex: none;
-  height: 40px;
-  gap: 10px;
-}
-.toolbar h1 {
-  margin: 0;
-  font-size: 27px;
-  font-weight: 660;
-  white-space: nowrap;
-}
 .action {
+  height: 36px;
+  padding-inline: 14px;
   gap: 6px;
-  color: var(--secondary);
-  padding: 7px 10px;
-  border-radius: 10px;
+  border-radius: 12px;
+  background: #fffc;
+  backdrop-filter: saturate(130%) blur(14px);
+  box-shadow: 0 2px 8px #25386612, 0 1px 2px #2538660a, inset 0 1px #fffd;
+  color: #28344b;
+  font-weight: 500;
 }
-.action:hover {
-  background: var(--tint);
-  color: var(--blue);
+.night .action {
+  color: #f0f4ff;
+  background: #252e42b8;
+  box-shadow: 0 3px 12px #0f17292b, inset 0 1px #fff3;
+}
+.action:is(:hover, :focus-visible) {
+  background: var(--paper);
+  color: color-mix(in srgb, var(--blue) 72%, currentColor);
 }
 .empty-board {
   margin-top: 18px;
@@ -331,18 +331,15 @@ async function save() {
     display: none;
   }
 }
-@container (max-width:360px) {
+@media (max-width: 1100px) {
   .action {
-    padding-inline: 5px;
-  }
-  .toolbar {
-    gap: 5px;
-  }
-  .toolbar h1 {
-    font-size: 16px;
-  }
-  .action .i {
-    display: none;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    gap: 0;
+    font-size: 0;
+    justify-content: center;
+    border-radius: 11px;
   }
 }
 </style>

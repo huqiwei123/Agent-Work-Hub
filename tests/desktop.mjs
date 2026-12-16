@@ -24,8 +24,8 @@ async function checkHostPage(name) {
   assert.deepEqual(await page.locator('header .tab .cut').allTextContents(), ['工作规划'])
   assert.equal(await page.locator('header .tab.live, header .tab [aria-current]').count(), 0)
 }
-async function checkHomeClock() {
-  const clock = page.locator('.hero time')
+async function checkClock() {
+  const clock = page.locator('time.date')
   const { dateTime, label } = await clock.evaluate((el) => ({ dateTime: el.dateTime, label: el.ariaLabel }))
   const [day, time] = dateTime.split('T')
   assert.match(day, /^\d{4}-\d{2}-\d{2}$/)
@@ -39,7 +39,7 @@ async function checkHomeClock() {
   assert.equal(await groups.last().locator('svg path').count(), 8)
   const last = await clock.locator('svg path').last().getAttribute('d')
   await page.waitForFunction((path) =>
-    document.querySelector('.hero time span:last-child svg:last-of-type path').getAttribute('d') !== path, last)
+    document.querySelector('time.date span:last-child svg:last-of-type path').getAttribute('d') !== path, last)
 }
 async function verifyHomeAssistant() {
   await checkNoRightSidebar()
@@ -661,13 +661,16 @@ async function checkDropdown(select, name) {
 try {
   await run()
   await shot('home')
-  await checkHomeClock()
+  await checkClock()
+  const wallpaper = await page.locator('.hero .land').getAttribute('src')
   await checkHostPage('工作台')
   assert.equal(await page.locator('.board').count(), 0)
   assert.equal(await page.locator('.sidebar > .nav[title=工作台] + .nav[title=组件台]').count(), 1)
   await go('组件台')
   await page.locator('.board').waitFor()
-  assert.equal(await page.locator('.hero').count(), 0)
+  assert.equal(await page.locator('.hero, .board h1, .board .ask').count(), 0)
+  assert.equal(await page.locator('.board .toolbar .land').getAttribute('src'), wallpaper)
+  await checkClock()
   await checkNoRightSidebar()
   await shot('widget-board')
   await click('[title=后退]')
@@ -681,7 +684,7 @@ try {
   await checkGlass(weekArrows.getByTitle('上周'))
   await weekArrows.getByTitle('下周').hover()
   await checkGlass(weekArrows.getByTitle('下周'))
-  await page.locator('.board h1').hover()
+  await page.locator('.board .toolbar time').hover()
   await weekArrows.locator('button').first().focus()
   await page.keyboard.press('Tab')
   await checkGlass(weekArrows.getByTitle('下周'))
