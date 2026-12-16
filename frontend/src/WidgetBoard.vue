@@ -113,8 +113,8 @@ async function save() {
         <button class="btn primary" :disabled="saving" @click="save">保存</button>
       </template>
       <template v-else-if="visible.length">
-        <button class="r action" @click="s.page = 'widgets'">
-          <I name="settings" :size="16" />管理组件
+        <button class="r action" aria-haspopup="dialog" @click="s.show('widgets')">
+          <I name="plus" :size="16" />添加组件
         </button>
         <button class="r action" @click="edit"><I name="edit" :size="16" />编辑</button>
       </template>
@@ -123,7 +123,7 @@ async function save() {
       {{ s.widgetError }}<button class="btn" @click="s.loadWidgets">重试</button>
     </div>
     <div v-else-if="!draft && !visible.length" class="empty-board">
-      <button class="btn" @click="s.page = 'widgets'"><I name="plus" />添加组件</button>
+      <button class="btn" aria-haspopup="dialog" @click="s.show('widgets')"><I name="plus" />添加组件</button>
     </div>
     <div
       v-else

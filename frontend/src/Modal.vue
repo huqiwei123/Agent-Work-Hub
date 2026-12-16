@@ -4,6 +4,7 @@ import { useHub, call, icon, setSignedOut } from './store'
 import I from '../../packages/ui/Icon.vue'
 import UninstallOptions from './UninstallOptions.vue'
 import FeedDialog from './FeedDialog.vue'
+import WidgetPicker from './WidgetPicker.vue'
 import Help from './Help.vue'
 import { tags } from '../../packages/shared/model'
 const s = useHub(),
@@ -111,9 +112,10 @@ async function suggest() {
 }
 </script>
 <template>
-  <dialog ref="dialog" :aria-labelledby="s.modal === 'help' ? 'help-title' : undefined"
+  <dialog ref="dialog" :aria-labelledby="['help', 'widgets'].includes(s.modal) ? s.modal + '-title' : undefined"
     @cancel.prevent="s.modal = ''" @click.self="s.modal = ''">
     <FeedDialog v-if="s.modal === 'feed'" />
+    <WidgetPicker v-else-if="s.modal === 'widgets'" />
     <Help v-else-if="s.modal === 'help'" />
     <form v-else class="modal" @submit.prevent="save">
       <div class="r titlebar">
