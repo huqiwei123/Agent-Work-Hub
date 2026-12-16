@@ -1,8 +1,11 @@
 import { build, type ViteDevServer } from 'vite'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { existsSync } from 'node:fs'
 import vue from '@vitejs/plugin-vue'
-import { readdir, readFile, copyFile, mkdir, rm } from 'node:fs/promises'
+import { readdir, readFile, writeFile, copyFile, mkdir, rm } from 'node:fs/promises'
 import { relative, resolve, sep } from 'node:path'
+import { appHash } from '../backend/appHash.ts'
 import { cardImageName, type Manifest } from '../packages/shared/model.ts'
 
 async function bundle(src: string, outDir: string, dev: boolean) {
@@ -53,14 +56,20 @@ async function buildDirectory(source: string, output: string, dev: boolean) {
 export async function buildApps(dev = false) {
   const root = resolve(dev ? 'build/dev' : 'build')
   await buildDirectory('apps', resolve(root, 'builtin-apps'), dev)
-  await buildDirectory('third-party-apps', resolve(root, 'third-party-apps'), dev)
+  // The installer only needs the digest. Upload the separate package through the market.
+  await buildDirectory('local-apps', resolve('build/local-apps'), false)
+  const x = resolve('build/local-apps/x-feed')
+  const manifest = JSON.parse(await readFile(resolve(x, 'manifest.json'), 'utf8'))
+  const hash = appHash(false, manifest, await readFile(resolve(x, 'main.js')), await readFile(resolve(x, 'styles.css')))
+  await writeFile(resolve(root, 'x-feed.sha256'), hash)
   await bundle(resolve('packages/checklist'), resolve(root, 'templates/checklist'), dev)
   await copyFile(resolve('packages/checklist/card.webp'), resolve(root, 'templates/checklist/card.webp'))
 }
 
 export async function watchApps(server: ViteDevServer) {
-  await buildApps(true)
-  const roots = ['apps', 'third-party-apps', 'packages'].map((dir) => resolve(dir))
+  const rebuild = () => promisify(execFile)(process.execPath, ['scripts/apps.mjs', '--dev'])
+  await rebuild()
+  const roots = ['apps', 'local-apps', 'packages'].map((dir) => resolve(dir))
   server.watcher.add(roots)
   let timer: NodeJS.Timeout
   let pending = Promise.resolve()
@@ -72,7 +81,7 @@ export async function watchApps(server: ViteDevServer) {
     timer = setTimeout(() => {
       pending = pending
         .then(async () => {
-          await buildApps(true)
+          await rebuild()
           server.ws.send({ type: 'custom', event: 'awh:builtins' })
           console.log('[AWH] 已更新', relative(process.cwd(), file))
         })

@@ -29,7 +29,7 @@ export function initial() {
 export type FeedState = ReturnType<typeof initial>
 export function restore(saved: unknown) {
   const state = initial()
-  if (Array.isArray(saved) && !saved.length) return state
+  if (saved === null || (Array.isArray(saved) && !saved.length)) return state
   const input = saved as FeedState
   if (
     !Array.isArray(input?.authors) ||

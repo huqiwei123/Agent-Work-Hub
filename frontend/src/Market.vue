@@ -70,7 +70,7 @@ async function upload() {
     <div class="switch">
       <GlassTrack class="segments" aria-label="应用筛选">
         <button
-          v-for="title in ['全部应用', '官方内置', '第三方应用', '本地应用', '已安装']"
+          v-for="title in ['全部应用', '官方应用', '本地应用', '已安装']"
           :key="title"
           :aria-pressed="filter === title"
           @click="filter = title"
@@ -116,7 +116,7 @@ async function upload() {
             <button v-if="!a.builtin" class="chip glass-marker" :class="{ uninstall: a.enabled }" @click="s.manage(a)">
               {{ a.enabled ? '卸载' : '安装' }}
             </button>
-            <button v-if="!a.bundled" class="chip glass-marker uninstall" @click="s.manage(a, 'removeApp')">
+            <button v-if="!a.builtin" class="chip glass-marker uninstall" @click="s.manage(a, 'removeApp')">
               移除
             </button>
           </div>

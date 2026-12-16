@@ -18,6 +18,7 @@ import { Ajv } from 'ajv'
 import {
   cardImageName, dayKey, initialItems, planTools, type AppInfo, type Item, type Manifest, type UninstallOptions,
 } from '../packages/shared/model.ts'
+import { appHash } from './appHash.ts'
 import { feedId } from '../packages/shared/feed.ts'
 import { applyChange, availableTools, taskFields, type TaskChange } from '../packages/shared/planActions.ts'
 import { checkBackgrounds, checkWidgets, defaultWidgets } from '../packages/shared/widgets.ts'
@@ -113,7 +114,7 @@ function save(path: string, value: unknown) {
   renameSync(temp, path)
 }
 const reservedIds = new Set(['home', 'market', 'settings', 'bot', 'folder', 'constructor', 'prototype'])
-function readManifest(file: string, directoryName?: string, thirdParty = false) {
+function readManifest(file: string, directoryName?: string) {
   let manifest: unknown
   try {
     manifest = json(file, null)
@@ -123,8 +124,8 @@ function readManifest(file: string, directoryName?: string, thirdParty = false) 
   }
   if (!validate(manifest) || !manifest.name.trim())
     throw Error('应用清单无效，请检查 manifest.json 的字段和 API 版本')
-  if (manifest.permissions.includes('feed.read') && (!thirdParty || manifest.id !== feedId))
-    throw Error('订阅读取权限仅限随软件分发的 X 应用')
+  if (manifest.permissions.includes('feed.read') && manifest.id !== feedId)
+    throw Error('订阅读取权限仅限经过校验的 X 应用')
   if (directoryName !== undefined && manifest.id !== directoryName)
     throw Error('应用目录名与 manifest.json 中的 ID 不一致')
   if (reservedIds.has(manifest.id)) throw Error('应用 ID 与工作台冲突')
@@ -146,12 +147,13 @@ function scriptManifest(file: string, js: Buffer): Manifest {
 type Bundle = { info: AppInfo; js: Buffer; css: Buffer }
 // Older generated checklists bootstrap from a literal in main.js when read() returns null.
 function legacyChecklist(bundle: Bundle) {
-  return !bundle.info.bundled && /^my-[a-f0-9]{8}$/.test(bundle.info.id) &&
+  return !bundle.info.builtin && /^my-[a-f0-9]{8}$/.test(bundle.info.id) &&
     bundle.js.subarray(0, 32).toString().startsWith('globalThis.initialChecklist=')
 }
 
 function dataBucket(info: AppInfo) {
-  return info.bundled ? info.id : 'local-' + info.id
+  // Keep the original X database across the move to a separately uploaded package.
+  return info.builtin || info.id === feedId ? info.id : 'local-' + info.id
 }
 
 function removalTarget(base: string, name: string) {
@@ -172,13 +174,11 @@ export class Workspace {
   trusted: string
   root: string
   builtin: string
-  thirdParty: string
   bundles = new Map<string, Bundle>()
   private seedPlan = false
   constructor(root: string, builtin: string, device: string) {
     this.root = root
     this.builtin = builtin
-    this.thirdParty = join(dirname(builtin), 'third-party-apps')
     const dir = directory(root, '.awh')
     this.config = directory(dir, 'config')
     this.appsDir = directory(dir, 'apps')
@@ -226,6 +226,10 @@ export class Workspace {
     save(file, layout)
     return widgets
   }
+  private matchesFeed(hash: string) {
+    const file = join(dirname(this.builtin), 'x-feed.sha256')
+    return existsSync(file) && bytes(file).toString('utf8').trim() === hash
+  }
   importApp(file: string) {
     const packaged = basename(file).toLowerCase() === 'manifest.json'
     if (!packaged && extname(file).toLowerCase() !== '.js')
@@ -243,7 +247,7 @@ export class Workspace {
     checked(dirname(this.appsDir), true)
     checked(this.appsDir, true)
     const target = join(this.appsDir, id)
-    if (existsSync(join(this.builtin, id)) || existsSync(join(this.thirdParty, id)))
+    if (existsSync(join(this.builtin, id)))
       throw Error('应用 ID 与随软件分发的应用冲突')
     if (existsSync(target)) throw Error('该应用已在应用目录中，未覆盖已有文件')
 
@@ -253,7 +257,10 @@ export class Workspace {
       writeFileSync(join(stage, 'main.js'), js)
       writeFileSync(join(stage, 'manifest.json'), JSON.stringify(manifest))
       const styles = join(source, 'styles.css')
-      if (packaged && existsSync(styles)) writeFileSync(join(stage, 'styles.css'), bytes(styles))
+      const css = packaged && existsSync(styles) ? bytes(styles) : undefined
+      if (id === feedId && !this.matchesFeed(appHash(false, manifest, js, css ?? Buffer.alloc(0))))
+        throw Error('X 应用包校验失败，请上传与当前工作台版本匹配的应用包')
+      if (css) writeFileSync(join(stage, 'styles.css'), css)
       const icon = packaged && readIcon(source)
       if (icon) writeFileSync(join(stage, 'icon.png'), icon)
       if (cardBackground) {
@@ -281,30 +288,26 @@ export class Workspace {
     const enabled = json(this.stateFile, null)
     const trust = json(this.trusted, {})
     const next = new Map<string, Bundle>()
-    for (const base of [this.builtin, this.thirdParty, this.appsDir]) {
-      if (base === this.thirdParty && !existsSync(base)) continue
+    for (const base of [this.builtin, this.appsDir]) {
       const builtin = base === this.builtin
-      const bundled = base !== this.appsDir
       checked(base, true)
       for (const dir of readdirSync(base, { withFileTypes: true })) {
         if (!dir.isDirectory() || dir.name.startsWith('.')) continue
         try {
           const location = join(base, dir.name)
           checked(location, true)
-          const manifest = readManifest(join(location, 'manifest.json'), dir.name, base === this.thirdParty)
+          const manifest = readManifest(join(location, 'manifest.json'), dir.name)
           const { id } = manifest
           if (next.has(id)) throw Error('应用 ID 冲突')
           const js = bytes(join(location, 'main.js'))
           if (!js.length) throw Error('缺少脚本内容')
           const styles = join(location, 'styles.css')
           const css = existsSync(styles) ? bytes(styles) : Buffer.alloc(0)
-          const hash = createHash('sha256')
-            .update(JSON.stringify([bundled, manifest, js.length]))
-            .update(js)
-            .update(css)
-            .digest('hex')
-          const active = builtin || (Array.isArray(enabled) && enabled.includes(id) && trust[id] === hash)
-          const info: AppInfo = { ...manifest, bundled, builtin, enabled: active, hash }
+          const hash = appHash(builtin, manifest, js, css)
+          if (builtin && id === feedId) throw Error('X 仅支持作为本地应用上传')
+          const approved = Array.isArray(enabled) && enabled.includes(id) && trust[id] === hash
+          const active = builtin || (approved && (id !== feedId || this.matchesFeed(hash)))
+          const info: AppInfo = { ...manifest, builtin, enabled: active, hash }
           const icon = readIcon(location)
           if (icon) info.iconImage = 'data:image/png;base64,' + icon.toString('base64')
           if (manifest.cardBackground) {
@@ -375,6 +378,8 @@ export class Workspace {
   }
   enable(id: string, hash: string, value: boolean, options?: UninstallOptions) {
     const bundle = this.verifiedBundle(id, hash)
+    if (value && id === feedId && !this.matchesFeed(hash))
+      throw Error('X 应用包已变化，请移除后上传与当前工作台版本匹配的应用包')
     if ((options?.removeFiles || options?.removeData) && (value !== false || !bundle.info.enabled))
       throw Error('应用状态已变化，请重新确认卸载')
     return this.updateApp(bundle, value, options)
@@ -383,7 +388,6 @@ export class Workspace {
     const { id, hash } = bundle.info
     const targets: { path: string; label: string }[] = []
     if (options?.removeFiles === true) {
-      if (bundle.info.bundled) throw Error('随软件分发的应用文件无法删除')
       const path = removalTarget(this.appsDir, id)
       if (path) targets.push({ path, label: '应用文件' })
     }
@@ -424,7 +428,7 @@ export class Workspace {
       throw Error('该应用没有所需的存储权限')
     const seed = this.seedPlan && info.builtin && id === 'plan'
     const reset = legacyChecklist(bundle) && existsSync(join(this.config, 'reset-' + id + '.json'))
-    const initial = seed ? initialItems(id) : info.bundled || reset ? [] : null
+    const initial = seed ? initialItems(id) : info.builtin || reset ? [] : null
     const result = this.accessState(dataBucket(info), write, write ? value : initial)
     if (seed) this.seedPlan = false
     return result

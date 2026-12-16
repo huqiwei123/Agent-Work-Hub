@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { isFeed } from '../../packages/shared/feed'
 import type { AppInfo } from '../../packages/shared/model'
 import type { WidgetId } from '../../packages/shared/widgets'
 import { appSource, icon, useHub } from './store'
@@ -76,7 +77,7 @@ async function choose(event: Event, id: WidgetId) {
           .join('、') || '无'
       }}</small>
     </div>
-    <div v-if="app.bundled && app.id === 'x-feed'" class="setting">
+    <div v-if="isFeed(app)" class="setting">
       <span>同步与阅读</span><button class="btn" @click="s.openFeed('settings')">同步设置</button>
     </div>
     <p v-if="s.widgetError" role="alert">{{ s.widgetError }}</p>

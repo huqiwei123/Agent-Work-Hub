@@ -1075,23 +1075,24 @@ try {
   await go('应用市场')
   await checkNoRightSidebar()
   await page.locator('.product').first().waitFor()
-  assert.deepEqual(await page.locator('.product h3').allTextContents(), ['工作规划', 'X'])
+  assert.deepEqual(await page.locator('.product h3').allTextContents(), ['工作规划'])
   assert.deepEqual(await page.locator('.appList .cut').allTextContents(), ['工作规划'])
   await click('[title=刷新]')
   await page.getByText('应用目录已刷新').waitFor()
-  assert.deepEqual(await page.locator('.product h3').allTextContents(), ['工作规划', 'X'])
+  assert.deepEqual(await page.locator('.product h3').allTextContents(), ['工作规划'])
   await shot('market')
   await checkMarketGlass()
   await checkCardTilt(page.locator('.market .product').first())
   await checkHostPage('应用市场')
   const filters = page.getByRole('group', { name: '应用筛选' })
-  const official = filters.getByText('官方内置')
+  assert.deepEqual(await filters.getByRole('button').allInnerTexts(), ['全部应用', '官方应用', '本地应用', '已安装'])
+  const official = filters.getByText('官方应用')
   await official.click()
   await checkGlass(official)
   await filters.screenshot({ path: 'test-results/glass-tabs.png', scale: 'css' })
-  await filters.getByText('第三方应用').click()
-  assert.deepEqual(await page.locator('.product h3').allTextContents(), ['X'])
+  assert.deepEqual(await page.locator('.product h3').allTextContents(), ['工作规划'])
   await filters.getByText('本地应用').click()
+  assert.equal(await page.locator('.product').count(), 0)
   await filters.getByText('已安装').click()
   await checkGlass(filters.getByText('已安装'))
   await filters.getByText('全部应用').click()
@@ -1099,8 +1100,7 @@ try {
   const cardAction = (name, action) => marketCard(name).getByRole('button', { name: action, exact: true })
   const actionLabels = (name) => marketCard(name).getByRole('button').allInnerTexts()
   assert.deepEqual(await actionLabels('工作规划'), ['配置'])
-  assert.deepEqual(await actionLabels('X'), ['安装'])
-  assert.equal(await marketCard('X').locator('.sm').innerText(), '第三方应用')
+  assert.equal(await marketCard('工作规划').locator('.sm').innerText(), '官方应用')
   const cover = (name) => marketCard(name).locator('.card-photo').evaluate((el) => getComputedStyle(el).backgroundImage)
   const planCover = await cover('工作规划')
   assert.match(planCover, /^url\("data:image\/webp;base64,/)
@@ -1373,10 +1373,25 @@ try {
   assert.equal(await page.locator('.entry:has-text("本地保存验证")').count(), 1)
   assert.ok((await page.locator('.plan-month').boundingBox()).x < (await page.locator('.plan-agenda').boundingBox()).x)
   await go('应用市场')
-  await click('.switch button:has-text("官方内置")')
+  await click('.switch button:has-text("官方应用")')
   assert.deepEqual(await page.locator('.product h3').allTextContents(), ['工作规划'])
   await click('.switch button:has-text("本地应用")')
   assert.deepEqual(await page.locator('.product h3').allTextContents(), ['出差准备'])
+  const upload = async (file) => {
+    await app.evaluate(({ dialog }, file) => {
+      const original = dialog.showOpenDialog
+      dialog.showOpenDialog = async () => {
+        dialog.showOpenDialog = original
+        return { canceled: !file, filePaths: file ? [file] : [] }
+      }
+    }, file)
+    const button = page.getByRole('button', { name: '上传应用' })
+    await button.click()
+    await page.locator('.market .titlebar button:enabled:has-text("上传应用")').waitFor()
+  }
+  await upload(resolve('build/local-apps/x-feed/manifest.json'))
+  assert.deepEqual(await actionLabels('X'), ['安装', '移除'])
+  assert.equal(await marketCard('X').locator('.sm').innerText(), '本地应用')
   await click('.switch button:has-text("全部应用")')
   const dir = join(root, '.awh', 'apps', 'first-local')
   mkdirSync(dir)
@@ -1648,18 +1663,6 @@ try {
     el.scrollWidth <= el.clientWidth && el.scrollHeight > el.clientHeight))
   await shot('upload-guide-small')
   await page.getByRole('button', { name: '前往应用市场' }).click()
-  const upload = async (file) => {
-    await app.evaluate(({ dialog }, file) => {
-      const original = dialog.showOpenDialog
-      dialog.showOpenDialog = async () => {
-        dialog.showOpenDialog = original
-        return { canceled: !file, filePaths: file ? [file] : [] }
-      }
-    }, file)
-    const button = page.getByRole('button', { name: '上传应用' })
-    await button.click()
-    await page.locator('.market .titlebar button:enabled:has-text("上传应用")').waitFor()
-  }
   const sample = join(root, '我的便签.js')
   writeFileSync(sample, guideScript)
   const search = page.getByPlaceholder('搜索应用', { exact: true })

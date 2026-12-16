@@ -285,7 +285,7 @@ async function start() {
       case 'toggle': {
         const catalog = await request(action, ...args)
         syncViews(catalog.apps)
-        if (action === 'toggle' && id === feedId && !value) feed.reset(true)
+        if (id === feedId && (action === 'removeApp' || (action === 'toggle' && !value))) feed.reset(true)
         return catalog
       }
       default:

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { AppInfo, UninstallOptions } from '../../packages/shared/model'
 
-defineProps<{ bundled: boolean; removing?: AppInfo }>()
+defineProps<{ removing?: AppInfo }>()
 const options = defineModel<UninstallOptions>({ required: true })
 </script>
 
@@ -10,8 +10,8 @@ const options = defineModel<UninstallOptions>({ required: true })
     <p v-if="removing">
       {{ removing.enabled ? '将同时卸载应用并撤销授权。' : '' }}重新使用时需再次上传应用。
     </p>
-    <p v-else>卸载将关闭应用并撤销授权。{{ bundled ? '应用文件随工作台保留。' : '' }}</p>
-    <label v-if="!bundled && !removing">
+    <p v-else>卸载将关闭应用并撤销授权。</p>
+    <label v-if="!removing">
       <input type="checkbox" :checked="!options.removeFiles"
         @change="options = { ...options, removeFiles: !options.removeFiles }" />
       保留应用文件

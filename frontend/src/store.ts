@@ -32,7 +32,7 @@ export function setSignedOut(value: boolean) {
   return call('reload')
 }
 export function appSource(app: AppInfo) {
-  return app.builtin ? '官方内置' : app.bundled ? '第三方应用' : '本地应用'
+  return app.builtin ? '官方应用' : '本地应用'
 }
 export function icon(id: string): string {
   return useHub().find(id)?.iconImage ?? (id === 'plan' ? './plan.png' : './code.svg')
