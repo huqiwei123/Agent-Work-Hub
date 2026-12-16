@@ -100,7 +100,7 @@ async function upload() {
         <div class="product glass-marker tilt-card">
           <span v-if="a.cardImages?.light || a.cardImages?.dark" class="card-photo"
             aria-hidden="true" :style="{ backgroundImage: 'url(' + cardPhoto(a, s.dark) + ')' }"></span>
-          <span class="product-sheen" aria-hidden="true"></span>
+          <span class="card-sheen" aria-hidden="true"></span>
           <div class="r">
             <CardIcon :app="a.id" :size="46" />
             <div class="sp cut">

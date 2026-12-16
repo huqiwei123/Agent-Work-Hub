@@ -490,6 +490,8 @@ async function verifyWidgets() {
   assert.equal(await board.getByRole('button', { name: /^移除/ }).count(), 0)
   await edit.click()
   const agendaHandle = board.getByRole('button', {name:'移动每周日程'})
+  await agendaHandle.hover()
+  assert.equal(await board.locator('.large .card-sheen').evaluate((el) => getComputedStyle(el).opacity), '0')
   await agendaHandle.press('ArrowRight')
   assert.equal(await monthFirst(), true)
   await removeMonth.click()
@@ -714,8 +716,7 @@ async function checkCardTilt(card) {
     el.closest('.card-slot').getBoundingClientRect().toJSON()
   )
   const reflection = () => card.evaluate((el) => getComputedStyle(el, '::before').backgroundPosition)
-  const market = await card.evaluate((el) => el.matches('.market .product'))
-  const sheenOpacity = () => card.locator('.product-sheen').evaluate((el) => Number(getComputedStyle(el).opacity))
+  const sheenOpacity = () => card.locator('.card-sheen').evaluate((el) => Number(getComputedStyle(el).opacity))
   async function move(u, v) {
     await page.mouse.move(x + width * u, y + height * v)
     return card.evaluate(async (el) => {
@@ -738,8 +739,8 @@ async function checkCardTilt(card) {
         positions.add(await reflection())
       }
     }
-    assert.equal(positions.size, market ? 4 : 1, 'Only market reflections should track both tilt axes')
-    if (market) assert.ok(await sheenOpacity() > 0)
+    assert.equal(positions.size, 4, 'Card reflections should track both tilt axes')
+    assert.ok(await sheenOpacity() > 0)
     const center = await move(0.5, 0.5)
     assert.ok(Math.abs(center.horizontal) < 0.005 && Math.abs(center.vertical) < 0.005)
     const glint = await iconGlint()
@@ -748,11 +749,11 @@ async function checkCardTilt(card) {
     assert.notEqual((await iconGlint()).position, glint.position)
     assert.ok((await move(-0.05, 0.5)).flat)
     assert.equal(await reflection(), resting)
-    if (market) assert.equal(await sheenOpacity(), 0)
+    assert.equal(await sheenOpacity(), 0)
     await page.emulateMedia({ reducedMotion: 'reduce' })
     assert.ok((await move(0.1, 0.1)).flat)
     assert.equal(await reflection(), resting)
-    if (market) assert.equal(await sheenOpacity(), 0)
+    assert.equal(await sheenOpacity(), 0)
     assert.equal((await iconGlint()).content, 'none')
   } finally {
     await page.emulateMedia({ reducedMotion: null })
