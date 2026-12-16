@@ -577,24 +577,6 @@ dialog::backdrop {
   overflow-wrap: anywhere;
 }
 @media (max-width: 1190px) {
-  .product {
-    padding: 13px;
-  }
-  .product img {
-    width: 34px;
-  }
-  .product h3 {
-    font-size: 14px;
-  }
-  .market .product .chip {
-    padding: 0 8px;
-  }
-  .product .r {
-    gap: 5px;
-  }
-  .shelf {
-    gap: 12px;
-  }
   .market .meet img {
     max-width: 42%;
   }

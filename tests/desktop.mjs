@@ -1200,6 +1200,13 @@ try {
   writeFileSync(join(dir, 'main.js'), 'document.body.textContent="ready"')
   await cardAction('本地测试', '安装').waitFor({ timeout: 7000 })
   assert.equal(await marketCard('本地测试').locator('.card-photo').count(), 0)
+  const firstRowCount = () => page.locator('.shelf .product-slot').evaluateAll((cards) =>
+    cards.filter((card) => card.offsetTop === cards[0].offsetTop).length
+  )
+  assert.equal(await firstRowCount(), 3)
+  await click('[title=切换侧栏]')
+  assert.equal(await firstRowCount(), 4)
+  await click('[title=切换侧栏]')
   assert.equal((await findApp()).length, 0)
   await cardAction('本地测试', '安装').click()
   await shot('permission')
@@ -1238,6 +1245,8 @@ try {
   await marketCard('本地测试').waitFor({ state: 'detached' })
   assert.ok(!existsSync(dir) && !existsSync(dataDir))
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1100, 730))
+  await page.waitForFunction(() => window.innerWidth <= 1100)
+  assert.equal(await firstRowCount(), 2)
   await go('工作台')
   const addWidgets = page.locator('.board').getByText('添加组件')
   await addWidgets.click()
