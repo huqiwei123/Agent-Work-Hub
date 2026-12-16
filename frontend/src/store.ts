@@ -81,7 +81,7 @@ export const useHub = defineStore('hub', () => {
   const widgets = ref<Placement[]>([])
   const widgetBackgrounds = ref<WidgetBackgrounds>({})
   const widgetError = ref('')
-  // Both settings pages share the latest selection while a workspace write is in flight.
+  // Keep the latest widget selection available while a workspace write is in flight.
   type WidgetUpdate = { layout: Placement[]; images?: WidgetBackgrounds }
   const pendingWidgets = shallowRef<WidgetUpdate>()
   const selectionLayout = computed(() => pendingWidgets.value?.layout ?? widgets.value)

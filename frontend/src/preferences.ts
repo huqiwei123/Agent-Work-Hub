@@ -9,7 +9,6 @@ export type Page =
   | 'agent'
   | 'general'
   | 'appearance'
-  | 'widgets'
   | 'habits'
   | 'alerts'
   | 'model'

@@ -8,7 +8,6 @@ import WindowControls from './WindowControls.vue'
 import Activity from './Activity.vue'
 import ProfileEditor from './ProfileEditor.vue'
 import SettingsActions from './SettingsActions.vue'
-import WidgetSettings from './WidgetSettings.vue'
 import AppSettings from './AppSettings.vue'
 import ModelSettings from './ModelSettings.vue'
 import { newConnection, type Connection } from '../../packages/shared/agent'
@@ -20,7 +19,6 @@ const pages: Record<Exclude<Page, 'appConfig'>, [string, string]> = {
   agent: ['智能体偏好', 'spark'],
   general: ['通用', 'settings'],
   appearance: ['外观', 'sun'],
-  widgets: ['工作台', 'grid'],
   habits: ['工作习惯', 'calendar'],
   alerts: ['通知', 'bell'],
   model: ['模型连接', 'bot'],
@@ -197,7 +195,7 @@ async function save(exit = false) {
     <div class="prefcontent">
       <div class="prefbar" @dblclick.self="call('max')"><WindowControls /></div>
       <div ref="area" class="scroll">
-        <section :class="{ 'widget-page': page === 'widgets' }">
+        <section>
           <div class="between pageheading">
             <h1 tabindex="-1">{{ page === 'appConfig' && app ? app.name : current[0] }}</h1>
             <button v-if="page === 'appConfig'" class="blue" @click="leave('apps')">
@@ -298,7 +296,7 @@ async function save(exit = false) {
                     role="switch"
                     v-model="d.general.rememberSize"
                 /></label>
-                <h2>工作台</h2>
+                <h2>时间与侧栏</h2>
                 <label class="setting"
                   >首页时间格式<select v-model="d.general.clock12">
                     <option :value="false">24 小时制</option>
@@ -469,7 +467,6 @@ async function save(exit = false) {
             </button>
             <p v-if="!s.loaded.length">暂无已安装的应用。</p>
           </template>
-          <WidgetSettings v-else-if="page === 'widgets'" @filter="area?.scrollTo(0, 0)" />
           <fieldset v-else-if="page === 'appConfig'" :disabled="busy">
             <AppSettings v-model:busy="busy" :app="app" />
           </fieldset>

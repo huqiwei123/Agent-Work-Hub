@@ -15,6 +15,7 @@ import { useHub } from './store'
 
 const s = useHub()
 const draft = ref<Placement[]>()
+const widgetGrid = ref<HTMLElement>()
 const source = ref<WidgetId>()
 const target = ref<number>()
 const saving = ref(false)
@@ -45,6 +46,11 @@ function cancel() {
 }
 function edit() {
   draft.value = s.widgets.slice()
+}
+function remove(id: WidgetId) {
+  if (!draft.value || saving.value) return
+  draft.value = draft.value.filter((item) => item.id !== id)
+  widgetGrid.value?.focus({ preventScroll: true })
 }
 function escape(event: KeyboardEvent) {
   if (!draft.value || saving.value) return
@@ -107,8 +113,8 @@ async function save() {
         <button class="btn primary" :disabled="saving" @click="save">保存</button>
       </template>
       <template v-else-if="visible.length">
-        <button class="r action" @click="s.page = 'widgets'">
-          <I name="settings" :size="16" />管理组件
+        <button class="r action" aria-haspopup="dialog" @click="s.show('widgets')">
+          <I name="plus" :size="16" />添加组件
         </button>
         <button class="r action" @click="edit"><I name="edit" :size="16" />编辑</button>
       </template>
@@ -116,11 +122,12 @@ async function save() {
     <div v-if="s.widgetError" class="r empty-board" role="alert">
       {{ s.widgetError }}<button class="btn" @click="s.loadWidgets">重试</button>
     </div>
-    <div v-else-if="!visible.length" class="empty-board">
-      <button class="btn" @click="s.page = 'widgets'"><I name="plus" />添加组件</button>
+    <div v-else-if="!draft && !visible.length" class="empty-board">
+      <button class="btn" aria-haspopup="dialog" @click="s.show('widgets')"><I name="plus" />添加组件</button>
     </div>
     <div
       v-else
+      ref="widgetGrid"
       class="widget-grid scroll"
       :class="{ editing: !!draft }"
       role="region"
@@ -169,6 +176,16 @@ async function save() {
               /></svg
             >{{ item.widget.title }}</span
           >
+        </button>
+        <button
+          v-if="draft"
+          class="remove"
+          :disabled="saving"
+          :aria-label="'移除' + item.widget.title"
+          title="从工作台移除"
+          @click="remove(item.id)"
+        >
+          <I name="close" :size="16" />
         </button>
       </div>
       <div
@@ -271,6 +288,23 @@ async function save() {
   font-weight: 600;
   max-width: 90%;
   overflow-wrap: anywhere;
+}
+.remove {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--paper);
+  box-shadow: 0 2px 8px #172d5524;
+}
+.remove:is(:hover, :focus-visible) {
+  background: #c13b36;
+  color: white;
 }
 .moving {
   opacity: 0.45;
