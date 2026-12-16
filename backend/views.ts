@@ -36,7 +36,7 @@ export class AppViews {
         throw Error('无效请求')
       if (method === 'read') return request('get', info.id)
       await request('put', info.id, value)
-      if (info.builtin) emit('changed', info.id)
+      if (info.bundled) emit('changed', info.id)
     })
     ipcMain.on('app-action', (e, type, data) => {
       const entry = this.find(e.sender)
@@ -48,7 +48,7 @@ export class AppViews {
       } else if (type === 'countdown' && entry.info.widget?.type === 'countdown') {
         const state = readCountdown(data)
         if (state) emit('countdown', { id: entry.info.id, hash: entry.info.hash, state })
-      } else if (entry.info.builtin) emit('action', { id: entry.info.id, type, data })
+      } else if (entry.info.bundled) emit('action', { id: entry.info.id, type, data })
     })
   }
   find(sender: WebContents) {

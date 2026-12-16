@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch, nextTick, onUnmounted } from 'vue'
 import I from '../../packages/ui/Icon.vue'
-import { useHub, call, icon } from './store'
+import { appSource, useHub, call, icon } from './store'
 import { shareDefaults, type Page } from './preferences'
 import { backgrounds } from './backgrounds'
 import WindowControls from './WindowControls.vue'
@@ -462,7 +462,7 @@ async function save(exit = false) {
           <template v-else-if="page === 'apps'">
             <button v-for="item in s.loaded" :key="item.id" class="setting app-entry" @click="s.configureApp(item.id)">
               <img class="app-icon" width="36" :src="icon(item.id)" alt="" />
-              <span class="sp">{{ item.name }}<small>{{ item.builtin ? '官方内置' : '本地应用' }} · v{{ item.version }}</small></span>
+              <span class="sp">{{ item.name }}<small>{{ appSource(item) }} · v{{ item.version }}</small></span>
               <I name="right" :size="16" />
             </button>
             <p v-if="!s.loaded.length">暂无已安装的应用。</p>

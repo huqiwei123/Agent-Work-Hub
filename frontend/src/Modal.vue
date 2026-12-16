@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, watch } from 'vue'
-import { useHub, call, icon, setSignedOut } from './store'
+import { appSource, useHub, call, icon, setSignedOut } from './store'
 import I from '../../packages/ui/Icon.vue'
 import UninstallOptions from './UninstallOptions.vue'
 import FeedDialog from './FeedDialog.vue'
@@ -160,7 +160,7 @@ async function suggest() {
           <div>
             <h3>{{ selected.name }}</h3>
             <p class="muted">
-              {{ selected.builtin ? '官方内置' : '本地应用' }} · {{ selected.id }} · v{{
+              {{ appSource(selected) }} · {{ selected.id }} · v{{
                 selected.version
               }}
             </p>
@@ -168,7 +168,7 @@ async function suggest() {
         </div>
         <p v-if="selected.description">{{ selected.description }}</p>
         <UninstallOptions v-if="selected.enabled || removing" v-model="removal"
-          :builtin="selected.builtin" :removing="removing ? selected : undefined" />
+          :bundled="selected.bundled" :removing="removing ? selected : undefined" />
         <template v-else
           ><div>
             申请权限：{{
@@ -177,10 +177,10 @@ async function suggest() {
                 .join('、') || '无'
             }}
           </div>
-          <small v-if="selected.builtin && selected.id === 'x-feed'" class="muted">配置数据源后可在 AWH 运行时后台同步。发送推文给模型前会另行确认。</small>
+          <small v-if="selected.bundled && selected.id === 'x-feed'" class="muted">配置数据源后可在 AWH 运行时后台同步。发送推文给模型前会另行确认。</small>
           <small v-else class="muted">只安装你信任的应用。重新安装时可使用此前保留的数据。</small></template
         >
-        <small v-if="selected.enabled && selected.builtin && selected.id === 'x-feed'" class="muted">卸载将停止同步和通知，清除本机保存的数据源凭据。</small>
+        <small v-if="selected.enabled && selected.bundled && selected.id === 'x-feed'" class="muted">卸载将停止同步和通知，清除本机保存的数据源凭据。</small>
         <div v-if="removing" class="r fields">
           <div class="sp"></div>
           <button type="button" class="btn" :disabled="busy" @click="s.modal = ''">取消</button>

@@ -60,7 +60,7 @@ async function send() {
   <section v-else-if="tab === 'info'" class="profilebox">
     <img :src="icon(feedId)" width="46" alt="" />
     <h2>X</h2>
-    <p class="muted">官方内置 · v{{ s.activeApp?.version }}</p>
+    <p class="muted">可选应用 · v{{ s.activeApp?.version }}</p>
     <p>{{ s.activeApp?.description }}</p>
     <template v-if="s.feed.preview">
       <p>数据源　{{ s.feed.preview.source }}</p>

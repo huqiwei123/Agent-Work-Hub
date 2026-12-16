@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import type { AppInfo } from '../../packages/shared/model'
 import type { WidgetId } from '../../packages/shared/widgets'
-import { icon, useHub } from './store'
+import { appSource, icon, useHub } from './store'
 import { catalog, sizes } from './widgetCatalog'
 import { cardPhoto } from './cardEffects'
 
@@ -63,7 +63,7 @@ async function choose(event: Event, id: WidgetId) {
     <div class="setting">
       <img class="app-icon" width="44" :src="icon(app.id)" alt="" />
       <span class="sp">
-        {{ app.builtin ? '官方内置' : '本地应用' }} · v{{ app.version }}
+        {{ appSource(app) }} · v{{ app.version }}
         <small>{{ app.id }}</small>
       </span>
       <small>已安装</small>
@@ -76,7 +76,7 @@ async function choose(event: Event, id: WidgetId) {
           .join('、') || '无'
       }}</small>
     </div>
-    <div v-if="app.builtin && app.id === 'x-feed'" class="setting">
+    <div v-if="app.bundled && app.id === 'x-feed'" class="setting">
       <span>同步与阅读</span><button class="btn" @click="s.openFeed('settings')">同步设置</button>
     </div>
     <p v-if="s.widgetError" role="alert">{{ s.widgetError }}</p>

@@ -28,7 +28,7 @@ const visits = computed(() => {
     <img v-if="photo" class="widget-photo" :src="photo" alt="" draggable="false" />
     <img v-else-if="background" class="scenery" :src="background" alt="" draggable="false" />
     <PlanWidget v-if="widget.id.startsWith('plan:')" :size="widget.size" />
-    <FeedWidget v-else-if="widget.id === 'app:x-feed' && s.find(widget.app)?.builtin" :preview="preview" />
+    <FeedWidget v-else-if="widget.id === 'app:x-feed' && s.find(widget.app)?.bundled" :preview="preview" />
     <CountdownWidget
       v-else-if="widget.countdown"
       :key="s.find(widget.app)?.hash"

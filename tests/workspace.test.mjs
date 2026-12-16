@@ -179,26 +179,22 @@ test('collection never runs scripts, approval binds app contents and uninstall k
   assert.equal(fresh.scan().apps[0].enabled, false)
   assert.throws(() => fresh.enable(a.id, a.hash, true))
 })
-test('plan only seeds a new workspace and stays empty after deleting its data and reinstalling', () => {
+test('built-ins survive legacy uninstalls without overwriting tasks or re-seeding cleared data', () => {
   const { w, root, builtin } = setup()
   add(builtin, 'plan')
-  const [app] = w.scan().apps
+  w.scan()
   const samples = w.storage('plan', false)
   assert.ok(samples.length > 0 && samples.every((row) => row.id.startsWith('sample-')))
   const tasks = [...samples, { id: 'mine', title: '自建任务' }]
   w.storage('plan', true, tasks)
-  w.enable('plan', app.hash, false, { removeFiles: false, removeData: false })
-  w.enable('plan', app.hash, true)
-  assert.deepEqual(w.storage('plan', false), tasks)
-  const result = w.enable('plan', app.hash, false, { removeFiles: false, removeData: true })
-  assert.deepEqual(result.failed, [])
-  assert.equal(existsSync(join(w.data, 'plan')), false)
-  w.enable('plan', app.hash, true)
-  assert.deepEqual(w.storage('plan', false), [])
-  w.enable('plan', app.hash, false, { removeFiles: false, removeData: true })
+  writeFileSync(w.stateFile, '[]')
   const fresh = new Workspace(root, builtin, root)
-  fresh.enable('plan', app.hash, true)
-  assert.deepEqual(fresh.storage('plan', false), [])
+  fresh.scan()
+  assert.deepEqual(fresh.storage('plan', false), tasks)
+  renameSync(join(w.data, 'plan'), join(root, 'old-plan'))
+  const cleared = new Workspace(root, builtin, root)
+  cleared.scan()
+  assert.deepEqual(cleared.storage('plan', false), [])
 })
 test('deleting data prevents old and new generated checklists from restoring starter rows', () => {
   for (const legacy of [true, false]) {
@@ -280,12 +276,10 @@ test('uninstall protects built-in resources and rejects stale or redirected remo
   const local = apps.find((item) => item.id === 'travel')
   const both = { removeData: true, removeFiles: true }
   w.storage(plan.id, true, ['saved'])
-  assert.throws(() => w.enable(plan.id, plan.hash, false, both))
+  for (const options of [undefined, { removeData: true, removeFiles: false }, both])
+    assert.throws(() => w.enable(plan.id, plan.hash, false, options), /内置应用/)
   assert.throws(() => w.removeApp(plan.id, plan.hash, true, true), /内置应用/)
   assert.deepEqual(w.storage(plan.id, false), ['saved'])
-  w.enable(plan.id, plan.hash, false, { removeData: true, removeFiles: false })
-  assert.throws(() => w.removeApp(plan.id, plan.hash, false, false), /内置应用/)
-  assert.equal(existsSync(join(w.data, 'plan')), false)
   assert.ok(existsSync(join(planDir, 'main.js')))
   assert.throws(() => w.enable(local.id, local.hash, false, both))
   w.enable(local.id, local.hash, true)
@@ -373,17 +367,25 @@ test('confirmed agent changes merge into current storage and respect revocation 
   assert.equal(scheduled[0].time, '13:00')
   assert.deepEqual(scheduled[1], rows[1])
   assert.throws(() => w.confirmSchedule(scheduleChange), /变化/)
-  w.enable('plan', app.hash, false)
+  manifest.assistantTools = []
+  writeFileSync(file, JSON.stringify(manifest))
+  w.scan()
   assert.deepEqual(w.planTools(), [])
   assert.throws(() => w.confirmTask(change), /授权/)
 })
-test('only work planning is enabled by default and removed apps stay out of the catalog', () => {
+test('all built-ins stay enabled independently of local installation records', () => {
   const { w, builtin } = setup()
   add(builtin, 'plan')
   add(builtin, 'other')
-  assert.deepEqual(w.scan().apps.filter((a) => a.enabled).map((a) => a.id), ['plan'])
-  writeFileSync(w.stateFile, JSON.stringify(['plan', 'note', 'day', 'time', 'wallet']))
-  assert.deepEqual(w.scan().apps.filter((a) => a.enabled).map((a) => a.id), ['plan'])
+  add(w.appsDir, 'local')
+  const active = () => w.scan().apps.filter((a) => a.enabled).map((a) => a.id).sort()
+  assert.deepEqual(active(), ['other', 'plan'])
+  writeFileSync(w.stateFile, JSON.stringify(['local', 'removed']))
+  assert.deepEqual(active(), ['other', 'plan'])
+  const other = w.app('other').info
+  assert.throws(() => w.enable(other.id, other.hash, false), /内置应用/)
+  assert.throws(() => w.removeApp(other.id, other.hash, true, false), /内置应用/)
+  assert.deepEqual(active(), ['other', 'plan'])
 })
 test('local planner retains task IDs and skips finished tasks and other dates', () => {
   const day = '2026-12-14'
@@ -401,18 +403,26 @@ test('local planner retains task IDs and skips finished tasks and other dates', 
   assert.equal(schedule(tasks, day, new Date(day + 'T22:00:00')).length, 0)
 })
 
-test('only the approved built-in X bundle can use feed.read', () => {
+test('only the approved optional X bundle can use feed.read', () => {
   const { root, builtin, w } = setup()
   const permissions = ['storage.read', 'storage.write', 'feed.read']
   const local = add(root, 'x-feed', permissions)
-  assert.throws(() => w.importApp(join(local, 'manifest.json')), /仅限内置/)
+  assert.throws(() => w.importApp(join(local, 'manifest.json')), /仅限随软件分发/)
   add(w.appsDir, 'x-feed', permissions)
   assert.equal(w.scan().apps.length, 0)
   const dir = add(builtin, 'x-feed', permissions)
   const [reader] = w.scan().apps
+  assert.equal(reader.builtin, false)
+  assert.equal(reader.bundled, true)
   assert.equal(reader.enabled, false)
   w.enable(reader.id, reader.hash, true)
   assert.equal(w.scan().apps[0].enabled, true)
+  w.storage(reader.id, true, ['cached'])
+  assert.throws(() => w.removeApp(reader.id, reader.hash, true, true), /无法删除/)
+  w.enable(reader.id, reader.hash, false)
+  assert.equal(w.scan().apps[0].enabled, false)
+  w.enable(reader.id, reader.hash, true)
+  assert.deepEqual(w.storage(reader.id, false), ['cached'])
   writeFileSync(join(dir, 'main.js'), '/* updated */')
   assert.equal(w.scan().apps[0].enabled, false)
   assert.throws(() => w.storage(reader.id, false))
