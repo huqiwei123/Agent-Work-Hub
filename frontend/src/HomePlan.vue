@@ -1,40 +1,23 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { week, weekdays, type Item } from '../../packages/shared/model'
-import { minutes } from '../../packages/shared/planActions'
+import DayTimeline from './DayTimeline.vue'
+import type { TimedTask } from './dayTimeline'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
 import I from '../../packages/ui/Icon.vue'
 import { useHub } from './store'
 
-const props = defineProps<{ minute: string }>()
+defineProps<{ minute: string }>()
 const s = useHub()
 const saving = ref(false)
 const days = computed(() => week(s.today, s.habits.sunday))
 const selected = computed(() => days.value.includes(s.date) ? s.date : s.today)
 const labels = computed(() => s.habits.sunday ? '日一二三四五六' : weekdays)
 const agenda = computed(() =>
-  s.items.plan
-    .filter((t): t is Item & { time: string } => !!t.time && t.date === selected.value)
-    .sort((a, b) => a.time.localeCompare(b.time))
+  s.items.plan.filter((t): t is TimedTask => !!t.time && t.date === selected.value)
 )
 const todos = computed(() => s.tasks.filter((t) => !t.time))
 const completed = computed(() => todos.value.filter((t) => t.done).length)
-const next = computed(() => {
-  if (selected.value !== s.today) return
-  return agenda.value.find(
-    (t) => !t.done && (t.time >= props.minute || (t.end && t.end > props.minute))
-  )
-})
-const countdown = computed(() => {
-  if (!next.value) return ''
-  const remaining = minutes(next.value.time) - minutes(props.minute)
-  return remaining <= 0 ? '进行中' : remaining < 60 ? remaining + ' 分钟后' : '接下来'
-})
-function time(value: string) {
-  if (!s.general.clock12) return value
-  const [hour, minute] = value.split(':')
-  return (+hour < 12 ? '上午' : '下午') + (+hour % 12 || 12) + ':' + minute
-}
 function slide(event: PointerEvent) {
   const track = event.currentTarget as HTMLElement
   if (event.type === 'pointerdown' && event.button === 0) track.setPointerCapture(event.pointerId)
@@ -58,16 +41,10 @@ async function toggle(task: Item, field: 'done' | 'important') {
 
 <template>
   <section class="content home-plan" aria-label="日程和待办">
-    <div class="columns" :class="{ twelve: s.general.clock12 }">
-      <section v-for="(list, group) in { agenda, todos }" :key="group" :class="group">
-        <div class="r heading">
-          <h2>{{ group === 'agenda' ? '本周日程' : '待办清单' }}</h2>
-          <span v-if="group === 'todos' && list.length" class="r progress" aria-live="polite">
-            <span :style="{ '--progress': completed / list.length * 100 + '%' }"></span>
-            已完成 {{ completed }} / {{ list.length }}
-          </span>
-        </div>
-        <GlassTrack v-if="group === 'agenda'" liquid class="days" aria-label="选择日期"
+    <div class="columns">
+      <section class="agenda">
+        <div class="r heading"><h2>本周日程</h2></div>
+        <GlassTrack liquid class="days" aria-label="选择日期"
           @pointerdown="slide" @pointermove="slide">
           <button
             v-for="(day, i) in days" :key="day"
@@ -78,34 +55,37 @@ async function toggle(task: Item, field: 'done' | 'important') {
             <span>周{{ labels[i] }}</span><b>{{ +day.slice(8) }}</b>
           </button>
         </GlassTrack>
-        <div
-          v-for="task in list" :key="task.id" class="r plan-row"
-          :class="{ finished: task.done, upcoming: task === next }"
-        >
-          <div v-if="task.time" class="hours">
-            <time>{{ time(task.time) }}</time>
-            <time v-if="task.end">{{ time(task.end) }}</time>
-          </div>
+        <button v-if="!agenda.length" class="r add-agenda" @click="s.edit('plan', { date: selected })">
+          <I name="edit" :size="17" />
+          为{{ selected === s.today ? '今天' : '周' + labels[days.indexOf(selected)] }}添加日程
+        </button>
+        <DayTimeline :key="selected" :tasks="agenda" :minute="selected === s.today ? minute : ''"
+          :saving="saving" @toggle="toggle($event, 'done')" />
+      </section>
+      <section class="todos">
+        <div class="r heading">
+          <h2>待办清单</h2>
+          <span v-if="todos.length" class="r progress" aria-live="polite">
+            <span :style="{ '--progress': completed / todos.length * 100 + '%' }"></span>
+            已完成 {{ completed }} / {{ todos.length }}
+          </span>
+        </div>
+        <div v-for="task in todos" :key="task.id" class="r plan-row" :class="{ finished: task.done }">
           <button class="tick" role="checkbox" :aria-label="task.title" :aria-checked="!!task.done"
             :disabled="saving" @click="toggle(task, 'done')">
             <span><I v-if="task.done" name="check" :size="13" /></span>
           </button>
           <button class="r label sp" @click="s.edit('plan', task)">
             <span class="cut" :title="task.title">{{ task.title }}</span>
-            <span v-if="task === next" class="r countdown"><I name="clock" :size="14" />{{ countdown }}</span>
           </button>
-          <button v-if="!task.time && !task.done" class="flag" :aria-pressed="!!task.important"
+          <button v-if="!task.done" class="flag" :aria-pressed="!!task.important"
             :title="task.important ? '取消重要标记' : '标为重要'"
             :disabled="saving" @click="toggle(task, 'important')">
             <I name="flag" :size="16" />
           </button>
         </div>
-        <button v-if="group === 'todos'" class="r add-todo" @click="s.edit('plan', { time: '' })">
+        <button class="r add-todo" @click="s.edit('plan', { time: '' })">
           <I name="plus" />添加待办
-        </button>
-        <button v-else-if="!list.length" class="r add-agenda" @click="s.edit('plan', { date: selected })">
-          <I name="edit" :size="17" />
-          为{{ selected === s.today ? '今天' : '周' + labels[days.indexOf(selected)] }}添加日程
         </button>
       </section>
     </div>
@@ -129,6 +109,11 @@ async function toggle(task: Item, field: 'done' | 'important') {
   gap: 7%;
   --row: clamp(48px, 5.6vh, 58px);
 }
+.agenda {
+  display: flex;
+  flex-direction: column;
+  height: clamp(380px, 100vh - 354px, 780px);
+}
 .heading {
   gap: 10px;
   height: 28px;
@@ -138,7 +123,7 @@ async function toggle(task: Item, field: 'done' | 'important') {
   font-size: 17px;
   font-weight: 600;
 }
-.heading > span, .hours time + time {
+.heading > span {
   font-size: 13px;
   color: var(--secondary);
   font-weight: 400;
@@ -186,29 +171,11 @@ async function toggle(task: Item, field: 'done' | 'important') {
 .days button:is([aria-pressed='true'], :hover), .add-todo:hover {
   color: var(--accent);
 }
-.hours {
-  flex: none;
-  display: grid;
-  width: 48px;
-  font-weight: 550;
-}
-.twelve .hours {
-  width: 76px;
-}
 .tick {
   width: 30px;
   height: 100%;
   display: grid;
   place-items: center;
-  position: relative;
-}
-.agenda .plan-row:not(:last-child) .tick::after {
-  content: '';
-  position: absolute;
-  top: calc(50% + 14px);
-  height: calc(100% - 28px);
-  width: 1px;
-  background: var(--border);
 }
 .tick span {
   display: grid;
@@ -232,38 +199,12 @@ async function toggle(task: Item, field: 'done' | 'important') {
   font-weight: 500;
   gap: 8px;
 }
-.agenda .label {
-  padding: 0 13px;
-}
 .finished {
   color: var(--muted);
 }
 .finished .label {
   text-decoration: line-through;
   font-weight: 400;
-}
-.upcoming, .upcoming .hours time {
-  color: var(--accent);
-}
-.upcoming .tick span {
-  width: 14px;
-  height: 14px;
-  background: var(--accent);
-  border: 3px solid var(--paper);
-  box-shadow: 0 0 0 1.5px var(--accent), 0 0 0 5px var(--tint);
-}
-.upcoming .label {
-  height: calc(100% - 10px);
-  background: linear-gradient(105deg, var(--tint), var(--track));
-  border-radius: 13px;
-  font-weight: 600;
-}
-.countdown {
-  margin-left: auto;
-  flex: none;
-  gap: 5px;
-  font-size: 12px;
-  font-weight: 450;
 }
 .todos .tick {
   margin-left: -6px;
@@ -293,6 +234,7 @@ async function toggle(task: Item, field: 'done' | 'important') {
 .add-agenda {
   width: 100%;
   height: 48px;
+  margin-bottom: 14px;
   justify-content: center;
   gap: 9px;
   border-radius: 0 0 15px 15px;
