@@ -55,10 +55,6 @@ async function toggle(task: Item, field: 'done' | 'important') {
             <span>周{{ labels[i] }}</span><b>{{ +day.slice(8) }}</b>
           </button>
         </GlassTrack>
-        <button v-if="!agenda.length" class="r add-agenda" @click="s.edit('plan', { date: selected })">
-          <I name="edit" :size="17" />
-          为{{ selected === s.today ? '今天' : '周' + labels[days.indexOf(selected)] }}添加日程
-        </button>
         <DayTimeline :key="selected" :tasks="agenda" :minute="selected === s.today ? minute : ''"
           :saving="saving" @toggle="toggle($event, 'done')" />
       </section>
@@ -226,24 +222,6 @@ async function toggle(task: Item, field: 'done' | 'important') {
   height: 38px;
   gap: 12px;
   margin-top: 8px;
-}
-.days:has(+ .add-agenda) {
-  margin-bottom: 0;
-  border-radius: 15px 15px 0 0;
-}
-.add-agenda {
-  width: 100%;
-  height: 48px;
-  margin-bottom: 14px;
-  justify-content: center;
-  gap: 9px;
-  border-radius: 0 0 15px 15px;
-  background: color-mix(in srgb, var(--track) 55%, var(--paper));
-  color: var(--accent);
-  font-weight: 500;
-}
-.add-agenda:is(:hover, :focus-visible) {
-  background: var(--tint);
 }
 @container (max-width: 640px) {
   .columns {
