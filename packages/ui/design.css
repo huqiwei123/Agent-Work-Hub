@@ -266,14 +266,6 @@ header > .sep {
   justify-content: center;
   height: 257px;
 }
-.land {
-  position: absolute;
-  top: 0;
-  right: 0;
-  z-index: -1;
-  width: 87%;
-  height: 248px;
-}
 .hero h1,
 h2,
 h3,
@@ -452,9 +444,6 @@ p {
   }
   .hero {
     height: 224px;
-  }
-  .land {
-    height: 211px;
   }
   .date {
     margin: 8px 0 22px;
