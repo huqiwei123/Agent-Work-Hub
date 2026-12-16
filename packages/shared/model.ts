@@ -6,6 +6,7 @@ export type Item = {
   end?: string
   tag?: number
   done?: boolean
+  important?: boolean
   body?: string
   changed?: number
 }
@@ -47,8 +48,9 @@ export function offset(day: string, n: number) {
   d.setDate(d.getDate() + n)
   return dayKey(d)
 }
-export function week(date: string) {
-  const first = offset(date, -((new Date(date + 'T12:00:00').getDay() + 6) % 7))
+export function week(date: string, sunday = false) {
+  const day = new Date(date + 'T12:00:00').getDay()
+  const first = offset(date, -(sunday ? day : (day + 6) % 7))
   return Array.from({ length: 7 }, (_, i) => offset(first, i))
 }
 export const tags = [

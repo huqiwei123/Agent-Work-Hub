@@ -2,10 +2,12 @@
 import { ref } from 'vue'
 import I from '../../packages/ui/Icon.vue'
 import WorkspaceHeader from './WorkspaceHeader.vue'
+import HomePlan from './HomePlan.vue'
 import { useHub } from './store'
 
 const s = useHub()
 const prompt = ref('')
+const minute = ref('')
 
 function submit() {
   s.ask(prompt.value)
@@ -14,7 +16,7 @@ function submit() {
 </script>
 <template>
   <div class="surface home">
-    <WorkspaceHeader>
+    <WorkspaceHeader @minute="minute = $event">
       <form class="ask" @submit.prevent="submit">
         <I class="blue" name="spark" :size="24" />
         <input
@@ -28,17 +30,12 @@ function submit() {
         <button class="send" title="发送"><I name="arrow" :size="21" /></button>
       </form>
     </WorkspaceHeader>
+    <HomePlan v-if="s.enabled('plan')" :minute="minute" />
   </div>
 </template>
 
 <style scoped>
 .home {
-  display: flex;
-  flex-direction: column;
-  overflow: clip;
-  padding-bottom: 0;
-}
-.hero {
-  flex: none;
+  overflow-y: auto;
 }
 </style>

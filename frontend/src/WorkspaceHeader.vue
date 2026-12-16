@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { dayKey } from '../../packages/shared/model'
 import { useHub } from './store'
 import { backgrounds } from './backgrounds'
 
 defineProps<{ compact?: boolean }>()
+const emit = defineEmits<{ minute: [value: string] }>()
 const s = useHub(),
   background = computed(() => backgrounds.find((item) => item.id === s.appearance.background)),
   now = ref(new Date())
@@ -12,6 +13,7 @@ const hour = computed(() => now.value.getHours())
 const day = computed(() => dayKey(now.value))
 const calendar = computed(() => day.value.replace('-', '年').replace('-', '月') + '日')
 const time = computed(() => now.value.toTimeString().slice(0, 8))
+watch(() => time.value.slice(0, 5), (value) => emit('minute', value), { immediate: true })
 const display = computed(() =>
   s.general.clock12 ? String(hour.value % 12 || 12).padStart(2, '0') + time.value.slice(2) : time.value
 )

@@ -344,7 +344,7 @@ export const useHub = defineStore('hub', () => {
     draft.value = {
       title: '',
       date: today.value,
-      time: '10:00',
+      time: row?.id ? '' : '10:00',
       id: crypto.randomUUID(),
       tag: 0,
       ...row,
