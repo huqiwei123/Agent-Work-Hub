@@ -4,6 +4,7 @@ import I from '../../packages/ui/Icon.vue'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
 import WindowControls from './WindowControls.vue'
 import Home from './Home.vue'
+import WidgetBoard from './WidgetBoard.vue'
 import Market from './Market.vue'
 import Modal from './Modal.vue'
 import Assistant from './Assistant.vue'
@@ -63,11 +64,12 @@ watch(() => s.modal, (current, previous) => {
 onUnmounted(() => window.removeEventListener('blur', hideMenu))
 const nav = [
   ['home', 'grid', '工作台'],
+  ['widgetBoard', 'layers', '组件台'],
   ['market', 'store', '应用市场'],
   ['bot', 'bot', '智能体'],
   ['folder', 'folder', '文件中心'],
 ]
-const title = (id: string) => nav.find((n) => n[0] === id)?.[2] || s.find(id)?.name
+const title = (id: string) => s.find(id)?.name
 function go(id: string) {
   s.navigate(id)
 }
@@ -248,22 +250,17 @@ onMounted(async () => {
             <I name="right" :size="17" />
           </button>
         </GlassTrack>
-        <GlassTrack class="tabs" aria-label="应用标签">
+        <GlassTrack v-if="s.ready && s.tabs.length" class="tabs" aria-label="应用标签">
           <div v-for="id in s.tabs" :key="id" class="tab" :class="{ live: id === s.active }">
             <button
               class="r"
               :aria-current="id === s.active ? 'page' : undefined"
               @click="go(id)"
             >
-              <I
-                v-if="!s.find(id)"
-                :name="id === 'home' ? 'home' : id === 'market' ? 'store' : id"
-                :size="16"
-              /><img v-else class="app-icon" :src="icon(id)" width="16" alt="" /><span class="cut">{{
-                title(id)
-              }}</span>
+              <img class="app-icon" :src="icon(id)" width="16" alt="" />
+              <span class="cut">{{ title(id) }}</span>
             </button>
-            <button v-if="id !== 'home'" :aria-label="'关闭' + title(id)" @click="s.close(id)">
+            <button :aria-label="'关闭' + title(id)" @click="s.close(id)">
               <I name="close" :size="13" />
             </button>
           </div>
@@ -289,6 +286,7 @@ onMounted(async () => {
       <div class="work">
         <section v-if="!s.ready" class="surface empty">正在读取工作空间…</section>
         <Home v-else-if="s.active === 'home'" />
+        <WidgetBoard v-else-if="s.active === 'widgetBoard'" />
         <Market v-else-if="s.active === 'market'" />
         <Assistant v-else-if="s.active === 'bot' && agent.loaded" />
         <FileCenter v-else-if="s.active === 'folder'" />

@@ -82,7 +82,7 @@ async function choose(event: Event, id: WidgetId) {
     </div>
     <p v-if="s.widgetError" role="alert">{{ s.widgetError }}</p>
     <template v-else>
-      <h2 class="block">工作台组件</h2>
+      <h2 class="block">组件台</h2>
       <div v-for="widget in widgets" :key="widget.id" class="setting widget-setting">
         <div class="thumbnail" :class="widget.size">
           <img

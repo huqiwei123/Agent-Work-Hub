@@ -50,6 +50,7 @@ async function save() {
       case 'edit':
         if (!edit?.title.trim() || !edit.date || (edit.end && (!edit.time || edit.end <= edit.time))) return
         await s.update(s.editId, edit)
+        if (s.active === 'home' && s.editId === 'plan') s.date = edit.date
         break
       case 'app':
         await s.toggleApp(selected!, removal.value)

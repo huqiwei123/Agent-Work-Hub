@@ -23,7 +23,7 @@ import {
   type Page,
 } from './preferences'
 import { dayKey, type AppInfo, type Catalog, type Item, type UninstallOptions } from '../../packages/shared/model'
-const pages = ['home', 'market', 'bot', 'folder']
+const pages = ['home', 'widgetBoard', 'market', 'bot', 'folder']
 export const call = window.desktop.call
 export const signedOut = localStorage.getItem('awh:signedOut') === '1'
 export function setSignedOut(value: boolean) {
@@ -43,7 +43,7 @@ export const useHub = defineStore('hub', () => {
     issues = ref<string[]>([]),
     root = ref('')
   const active = ref('home'),
-    tabs = ref(['home', 'plan']),
+    tabs = ref(['plan']),
     modal = ref(''),
     rightOpen = ref(false),
     mini = ref(false)
@@ -130,7 +130,7 @@ export const useHub = defineStore('hub', () => {
       widgetBackgrounds.value = layout.backgrounds
       widgetError.value = ''
     } catch (error) {
-      widgetError.value = '无法读取工作台布局。' + String(error)
+      widgetError.value = '无法读取组件台布局。' + String(error)
     }
   }
   const today = ref(dayKey()),
@@ -219,9 +219,8 @@ export const useHub = defineStore('hub', () => {
     apps.value = c.apps
     issues.value = c.issues
     root.value = c.root
-    const ok = (id: string) => pages.includes(id) || enabled(id)
-    tabs.value = tabs.value.filter(ok)
-    if (!ok(active.value)) navigate('market')
+    tabs.value = tabs.value.filter(enabled)
+    if (!pages.includes(active.value) && !enabled(active.value)) navigate('market')
     await Promise.all(Object.keys(items.value).map(refresh))
     const reader = find(feedId)
     if (!isFeed(reader)) {
@@ -266,12 +265,13 @@ export const useHub = defineStore('hub', () => {
     ready.value = true
   }
   function navigate(id: string, remember = true) {
-    if (!pages.includes(id) && !enabled(id)) {
-      navigate('market')
-      return
+    if (!pages.includes(id)) {
+      if (!enabled(id)) {
+        navigate('market')
+        return
+      }
+      if (!tabs.value.includes(id)) tabs.value.push(id)
     }
-    if (!tabs.value.includes(id))
-      id === 'market' ? tabs.value.splice(1, 0, id) : tabs.value.push(id)
     modal.value = ''
     if (id === feedId && active.value !== id && isFeed(find(id))) void feed.tell('opened')
     if (active.value === feedId && id !== feedId && isFeed(find(feedId))) void feed.tell('hidden')
@@ -296,11 +296,11 @@ export const useHub = defineStore('hub', () => {
     }
   }
   function close(id: string) {
-    if (id === 'home') return
+    if (pages.includes(id)) return
     const index = tabs.value.indexOf(id)
     if (index >= 0) tabs.value.splice(index, 1)
-    if (active.value === id) navigate(tabs.value[Math.max(index - 1, 0)])
-    if (!pages.includes(id) && !isFeed(find(id)) && !pinnedTimers.value.has(id)) void call('close', id)
+    if (active.value === id) navigate(tabs.value[Math.max(index - 1, 0)] ?? 'home')
+    if (!isFeed(find(id)) && !pinnedTimers.value.has(id)) void call('close', id)
   }
   async function openFeed(type: string, payload?: string) {
     if (!isFeed(find(feedId))) return
@@ -344,7 +344,7 @@ export const useHub = defineStore('hub', () => {
     draft.value = {
       title: '',
       date: today.value,
-      time: '10:00',
+      time: row?.id ? '' : '10:00',
       id: crypto.randomUUID(),
       tag: 0,
       ...row,

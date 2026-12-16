@@ -344,7 +344,7 @@ try {
   await button(card(), '配置').click()
   await page.locator('.widget-setting input[role=switch]').first().check()
   await page.keyboard.press('Escape')
-  await sidebar('工作台')
+  await sidebar('组件台')
   await checkAvatar(page.locator('.feed-tile'), 'orbit_200x200.jpg')
   await page.locator('.feed-tile').getByText('刚刚发布的消息').click()
   await reader.getByText('推文详情', { exact: true }).waitFor()
