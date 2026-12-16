@@ -25,9 +25,10 @@ const visits = computed(() => {
 </script>
 
 <template>
-  <div class="frost tilt-card" :class="widget.size">
+  <div class="frost glass-marker tilt-card" :class="widget.size">
     <img v-if="photo" class="widget-photo" :src="photo" alt="" draggable="false" />
     <img v-else-if="background" class="scenery" :src="background" alt="" draggable="false" />
+    <span class="card-sheen" aria-hidden="true"></span>
     <PlanWidget v-if="widget.id.startsWith('plan:')" :size="widget.size" />
     <FeedWidget v-else-if="widget.id === 'app:x-feed' && isFeed(s.find(widget.app))" :preview="preview" />
     <CountdownWidget
@@ -58,20 +59,17 @@ const visits = computed(() => {
 
 <style scoped>
 .frost {
-  --glass-slide: 300ms cubic-bezier(0.2, 0.84, 0.24, 1);
+  --glass-radius: 28px;
   --glass-shadow: #14285540;
   --perspective: 1150px;
   --pitch: 5deg;
   --yaw: -4deg;
   --ink: color-mix(in srgb, var(--blue) 84%, #152641);
   --rule: color-mix(in srgb, var(--secondary) 16%, transparent);
-  --rim: #ffffffdf;
   container-type: size;
   height: 100%;
-  position: relative;
-  isolation: isolate;
   overflow: hidden;
-  border-radius: 28px;
+  border-radius: var(--glass-radius);
   background: linear-gradient(
     145deg,
     var(--paper),
@@ -94,38 +92,18 @@ const visits = computed(() => {
   object-fit: cover;
   pointer-events: none;
 }
-.frost:has(.widget-photo)::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background: linear-gradient(125deg, #f8fbffec, #f8fbffbb 48%, #f8fbff8c 80%, #f8fbffb3);
-  pointer-events: none;
-}
 .frost:has(.widget-photo) {
+  --glass-tint: linear-gradient(125deg, #f8fbffec, #f8fbffbb 48%, #f8fbff8c 80%, #f8fbffb3);
   --secondary: #394963;
 }
 :global(.night .frost:has(.widget-photo)) {
+  --glass-tint: linear-gradient(125deg, #172033f2, #172033ce 48%, #172033ab 80%, #172033ce);
   --secondary: #dde6f6;
   --glass-shadow: #02061380;
 }
-:global(.night .frost:has(.widget-photo)::before) {
-  background: linear-gradient(125deg, #172033f2, #172033ce 48%, #172033ab 80%, #172033ce);
-}
-.frost::after {
-  position: absolute;
-  content: '';
-  inset: 0;
-  border-radius: inherit;
-  border: 1px solid var(--rule);
-  box-shadow:
-    inset 0 1px 1px var(--rim),
-    inset 1px 1px 7px var(--rim);
-  pointer-events: none;
-}
 .scenery {
   position: absolute;
-  z-index: -1;
+  z-index: -2;
   width: 112%;
   height: 112%;
   inset: -6%;
@@ -136,7 +114,6 @@ const visits = computed(() => {
 }
 :global(.night .frost) {
   --ink: color-mix(in srgb, var(--blue) 42%, white);
-  --rim: #ffffff19;
   background: linear-gradient(135deg, #303946, #1f2734);
   box-shadow:
     0 6px 19px #0002,

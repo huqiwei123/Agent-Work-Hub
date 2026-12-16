@@ -319,12 +319,12 @@ header .arr {
 .appList {
   min-height: 40px;
 }
-.market .product {
+.tilt-card.glass-marker {
   --glass-tint: color-mix(in srgb, var(--blue) 12%, transparent);
   --glass-rim: color-mix(in srgb, var(--blue) 24%, transparent);
   --glass-reflection: 30%;
 }
-.night .market .product {
+.night .tilt-card.glass-marker {
   --glass-edge: #deeeff66;
   --glass-glint: #deeeff14;
   --sheen-opacity: 0.2;
@@ -339,14 +339,18 @@ header .arr {
 }
 .market .product:has(.card-photo) {
   --glass-tint: linear-gradient(102deg, #f4f9ffb8 5%, #f4f9ff85 46%, #ffffff0a 80%);
-  --glass-glint: #ffffff55;
-  --glass-reflection: 62%;
 }
 .night .market .product:has(.card-photo) {
   --glass-tint: linear-gradient(102deg, #111e35ef 5%, #11203bd4 47%, #0a1c3b73 90%);
+}
+.tilt-card:has(.card-photo, .widget-photo) {
+  --glass-glint: #ffffff55;
+  --glass-reflection: 62%;
+}
+.night .tilt-card:has(.card-photo, .widget-photo) {
   --glass-glint: #e4f1ff12;
 }
-.market .product:has(.card-photo)::before {
+.tilt-card:has(.card-photo, .widget-photo)::before {
   backdrop-filter: blur(.35px) saturate(115%);
 }
 .market .product:has(.card-photo) :is(.sm, p) {
@@ -355,7 +359,7 @@ header .arr {
 .night .market .product:has(.card-photo) :is(.sm, p) {
   color: #e0e9fa;
 }
-.product-sheen {
+.card-sheen {
   position: absolute;
   inset: 0;
   z-index: -1;
@@ -374,16 +378,13 @@ header .arr {
   flex: none;
 }
 @media (prefers-reduced-motion: no-preference) {
-  :root:not(.still) .product::before,
-  :root:not(.still) .product::after,
-  :root:not(.still) .product-sheen {
+  :root:not(.still) .tilt-card::before,
+  :root:not(.still) .tilt-card::after,
+  :root:not(.still) .card-sheen {
     transition: inherit;
     transition-property: background-position, opacity;
   }
-  :root:not(.still) .product-slot:hover > .product {
-    --glass-reflection: calc(44% - var(--tilt-x, 0) * 46% - var(--tilt-y, 0) * 12%);
-  }
-  :root:not(.still) .product-slot:hover .product-sheen {
+  :root:not(.still) .card-slot:hover .card-sheen {
     --sheen-position: calc(50% - var(--tilt-x, 0) * 40%) calc(50% - var(--tilt-y, 0) * 40%);
     opacity: var(--sheen-opacity, 0.48);
   }
@@ -407,12 +408,18 @@ header .arr {
     transition: transform var(--glass-slide), box-shadow var(--glass-slide);
   }
   :root:not(.still) .card-slot:hover > .tilt-card {
+    --glass-reflection: calc(44% - var(--tilt-x, 0) * 46% - var(--tilt-y, 0) * 12%);
     transform: perspective(var(--perspective, 720px))
       rotateX(calc(var(--tilt-y, 0) * var(--pitch, 9deg)))
       rotateY(calc(var(--tilt-x, 0) * var(--yaw, -6deg)));
     box-shadow: calc(var(--tilt-x, 0) * -5px) calc(7px - var(--tilt-y, 0) * 4px)
       18px -6px var(--glass-shadow);
     transition-duration: 85ms;
+  }
+  .widget-grid.editing .tilt-card {
+    &, &::before, &::after, & .card-sheen, & .card-icon::after {
+      transition: none;
+    }
   }
 }
 .stripe {
