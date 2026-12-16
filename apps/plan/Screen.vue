@@ -6,11 +6,14 @@ import DatePicker from './DatePicker.vue'
 import { dayKey, offset, week, weekdays, tags, type Item } from '../../packages/shared/model'
 import { ref, computed, onUnmounted } from 'vue'
 const p = defineProps<{ items: Item[]; save: (items: Item[]) => Promise<boolean> }>()
-const date = ref(dayKey()),
+const today = ref(dayKey()),
+  date = ref(today.value),
   tab = ref(0),
   layout = ref('list'),
   sort = ref(false),
   collapsed = ref(false)
+const clock = window.setInterval(() => { today.value = dayKey() }, 30000)
+onUnmounted(() => window.clearInterval(clock))
 onUnmounted(window.awh.listen(({ type, payload }) => {
   if (type === 'show-date') {
     date.value = payload
@@ -84,11 +87,14 @@ function toggle(t: Item) {
         </GlassTrack>
       </div>
       <GlassTrack liquid class="week" aria-label="选择日期">
-        <div v-for="(d, i) in week(date)" :key="d" class="datecell" :class="{ today: date === d }">
-          <button :aria-pressed="date === d" @click="date = d">
-            周{{ weekdays[i] }}<b>{{ +d.slice(8) }}</b>
-          </button>
-        </div>
+        <button
+          v-for="(d, i) in week(date)" :key="d" class="datecell"
+          :class="{ 'glass-marker': d === today }"
+          :aria-current="d === today ? 'date' : undefined"
+          :aria-pressed="date === d" @click="date = d"
+        >
+          周{{ weekdays[i] }}<b>{{ +d.slice(8) }}</b>
+        </button>
       </GlassTrack></template
     >
     <div :class="{ split: layout === 'columns', gapTop: tab !== 0 }">

@@ -57,6 +57,7 @@ async function verifyHomePlan() {
   assert.deepEqual(await strip.locator('button').evaluateAll((els) => els.map((el) => el.ariaLabel)), week(today))
   assert.equal(await chosen.getAttribute('aria-label'), today)
   await checkLiquidDates(page, strip)
+  await checkTodayFlow(page, strip)
   await strip.getByLabel(otherDay).click()
   await agenda.getByText('暂无日程').waitFor()
   const title = '首页待办排程验证'
@@ -367,10 +368,12 @@ async function checkLiquidDates(view, strip) {
     await view.emulateMedia({ reducedMotion: null })
   }
 }
-async function checkTodayFlow(strip) {
-  await page.emulateMedia({ reducedMotion: 'no-preference' })
+async function checkTodayFlow(view, strip) {
+  await view.emulateMedia({ reducedMotion: 'no-preference' })
   try {
     const today = strip.locator('[aria-current=date]')
+    assert.equal(await today.count(), 1)
+    assert.equal(await today.getAttribute('aria-pressed'), 'true')
     const neighbor = strip.locator('button:has(+ [aria-current=date]), [aria-current=date] + button').first()
     for (const target of [neighbor, today]) {
       const sample = await target.evaluate(async (button) => {
@@ -400,9 +403,23 @@ async function checkTodayFlow(strip) {
       assert.ok(sample.width > sample.cell * 1.4)
       assert.equal(sample.end, target === today ? 0 : 1)
       await checkGlass(target)
+      if (target !== today) await today.hover()
+      const marker = await today.evaluate((el) => {
+        const style = getComputedStyle(el, '::before')
+        return {
+          opacity: style.opacity, tint: style.backgroundColor,
+          text: getComputedStyle(el).color, number: getComputedStyle(el.querySelector('b')).color,
+        }
+      })
+      assert.equal(marker.opacity, target === today ? '0' : '1')
+      assert.equal(marker.tint, 'rgba(255, 155, 64, 0.24)')
+      if (target !== today) {
+        assert.ok(['rgb(140, 65, 14)', 'rgb(255, 213, 168)'].includes(marker.text))
+        assert.equal(marker.number, marker.text)
+      }
     }
   } finally {
-    await page.emulateMedia({ reducedMotion: null })
+    await view.emulateMedia({ reducedMotion: null })
   }
 }
 async function checkWidgetScroll() {
@@ -431,7 +448,7 @@ async function verifyWidgets() {
   assert.equal(await board.locator('.widget-photo').count(), 2)
   await checkCardTilt(board.locator('.frost.large'))
   await checkLiquidDates(page, agenda.locator('.strip'))
-  await checkTodayFlow(agenda.locator('.strip'))
+  await checkTodayFlow(page, agenda.locator('.strip'))
   for (const dates of [agenda.locator('.strip'), month.locator('.dates')]) {
     const today = dates.locator('[aria-current=date]')
     await dates.locator('button:not([aria-current=date])').last().click()
@@ -1378,6 +1395,10 @@ try {
   await planner.getByText('我的一天', { exact: true }).click()
   await checkPlanCalendar(planner, 'dark')
   await checkLiquidDates(planner, planner.locator('.week'))
+  await checkTodayFlow(planner, planner.locator('.week'))
+  await planner.getByTitle('下周').click()
+  assert.equal(await planner.locator('.week [aria-current=date], .week .glass-marker').count(), 0)
+  await planner.getByText('今天', { exact: true }).click()
   await checkGlass(planner.getByTitle('列表'))
   await planner.screenshot({ path: 'test-results/dark-plan.png', scale: 'css' })
   await applyTheme('跟随系统')
@@ -1389,6 +1410,7 @@ try {
   await applyTheme('浅色')
   await checkAppTheme(planner, false)
   await checkPlanCalendar(planner, 'light')
+  await checkTodayFlow(planner, planner.locator('.week'))
   await planner.screenshot({ path: 'test-results/inside.png', scale: 'css' })
   assert.ok(
     await app.evaluate(({ BrowserWindow }) =>

@@ -71,6 +71,7 @@ async function toggle(task: Item, field: 'done' | 'important') {
           @pointerdown="slide" @pointermove="slide">
           <button
             v-for="(day, i) in days" :key="day"
+            :class="{ 'glass-marker': day === s.today }"
             :aria-label="day" :aria-current="day === s.today ? 'date' : undefined"
             :aria-pressed="day === selected" @click="s.date = day"
           >
@@ -179,7 +180,7 @@ async function toggle(task: Item, field: 'done' | 'important') {
   margin-top: 2px;
   font-weight: 550;
 }
-.days button:is([aria-pressed='true'], [aria-current], :hover), .add-todo:hover {
+.days button:is([aria-pressed='true'], :hover), .add-todo:hover {
   color: var(--accent);
 }
 .hours {

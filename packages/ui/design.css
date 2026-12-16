@@ -395,7 +395,7 @@ p {
   justify-content: space-between;
   margin: 18px 0 24px;
 }
-.week > div {
+.week > .datecell {
   width: 39px;
   text-align: center;
   color: #798497;
@@ -662,8 +662,8 @@ p {
   height: 23px;
   margin-top: 8px;
 }
-.planner .week .today,
-.today b {
+.planner .week [aria-pressed='true'],
+.week [aria-pressed='true'] b {
   color: var(--blue);
   font-weight: 600;
 }
@@ -863,7 +863,7 @@ p {
 .cap,
 .add,
 .context,
-.week > div,
+.week > .datecell,
 .chatTime,
 .product p {
   color: #637085;
