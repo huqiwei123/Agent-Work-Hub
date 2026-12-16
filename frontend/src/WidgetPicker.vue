@@ -78,9 +78,9 @@ async function add() {
             <WidgetCard preview :widget="widget" />
           </div>
           <div class="r caption">
-            <b class="sp cut">{{ widget.title }}</b>
+            <b class="cut">{{ widget.title }}</b>
             <small>{{ sizes[widget.size] }}</small>
-            <span class="mark"><I v-if="selected.includes(widget.id)" name="check" :size="15" /></span>
+            <span class="mark"><I :name="selected.includes(widget.id) ? 'check' : 'plus'" :size="16" /></span>
           </div>
           <input
             v-model="selected"
@@ -96,8 +96,8 @@ async function add() {
     <div class="r actions">
       <span v-if="s.status" role="alert">{{ s.status }}</span>
       <span class="sp"></span>
-      <span class="total" aria-live="polite">已选 {{ selected.length }} 项</span>
-      <button class="btn" :disabled="saving" @click="s.modal = ''">取消</button>
+      <span v-if="selected.length" class="total" aria-live="polite">已选 {{ selected.length }} 项</span>
+      <button class="cancel" :disabled="saving" @click="s.modal = ''">取消</button>
       <button class="btn primary" :disabled="!selected.length || saving" @click="add">添加</button>
     </div>
   </div>
@@ -108,6 +108,8 @@ async function add() {
   width: min(920px, 94vw);
   height: min(660px, 84vh);
   overflow: hidden;
+  border: none;
+  border-radius: 24px;
 }
 .widget-picker {
   display: grid;
@@ -115,10 +117,11 @@ async function add() {
   height: 100%;
 }
 .titlebar {
-  padding: 20px 24px;
+  padding: 24px 28px 16px 30px;
 }
 .titlebar h2 {
-  font-size: 19px;
+  font-size: 21px;
+  font-weight: 600;
 }
 .titlebar button {
   display: grid;
@@ -126,15 +129,17 @@ async function add() {
   width: 30px;
   height: 30px;
   border-radius: 9px;
+  color: var(--secondary);
 }
-.titlebar button:hover {
+.titlebar button:hover,
+.cancel:hover,
+.app-filter button:hover:not([aria-pressed='true']) {
   background: var(--tint);
 }
 .widget-browser {
   display: grid;
   grid-template-columns: clamp(160px, 18vw, 196px) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
-  border-block: 1px solid var(--border);
 }
 .scroll {
   overscroll-behavior: contain;
@@ -142,21 +147,19 @@ async function add() {
 .app-filter {
   flex-direction: column;
   align-items: stretch;
-  gap: 5px;
-  padding: 16px 12px;
-  background: var(--bar);
-  border-right: 1px solid var(--border);
+  gap: 4px;
+  padding: 10px 6px 12px 18px;
+  --glass-edge: color-mix(in srgb, var(--paper) 35%, transparent);
+  --glass-rim: color-mix(in srgb, var(--blue) 12%, transparent);
+  --glass-shadow: transparent;
 }
 .app-filter button {
   display: flex;
   align-items: center;
   gap: 9px;
-  padding: 0 10px;
+  padding: 0 12px;
   min-height: 42px;
   font-weight: 500;
-}
-.app-filter button:hover:not([aria-pressed='true']) {
-  background: var(--paper);
 }
 .total,
 .caption small {
@@ -167,36 +170,41 @@ async function add() {
 .library {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
   align-content: start;
   scrollbar-gutter: stable;
-  gap: 16px;
-  padding: 20px;
+  gap: 30px 28px;
+  padding: 10px 22px 20px 28px;
 }
-.library:has(.empty) {
-  align-content: center;
+.library:has(> :only-child) {
+  align-content: safe center;
+}
+.empty,
+.option:only-child {
+  grid-column: 1 / -1;
+  justify-self: center;
 }
 .empty {
-  grid-column: 1 / -1;
   text-align: center;
 }
 .option {
   position: relative;
   min-width: 0;
-  padding: 14px;
   border-radius: 18px;
-  border: 1px solid var(--border);
 }
-.option:hover,
-.option:has(input:checked) {
-  border-color: var(--blue);
+.option:only-child {
+  width: min(460px, 100%);
 }
-.option:has(input:checked) {
-  background: var(--tint);
-  box-shadow: inset 0 0 0 1px var(--blue);
+.option:has(.small) {
+  width: fit-content;
+  justify-self: center;
+}
+.option:has(.large):not(:only-child) {
+  grid-area: 1 / 2 / span 2;
 }
 .option:has(input:focus-visible) {
   outline: 2px solid var(--blue);
-  outline-offset: 2px;
+  outline-offset: 6px;
 }
 .option input {
   position: absolute;
@@ -212,40 +220,64 @@ async function add() {
 }
 .preview .frost {
   height: 240px;
-  zoom: .65;
-  margin-inline: auto;
+  zoom: .7;
 }
 .preview .small {
   width: 240px;
 }
 .preview .large {
-  width: 460px;
+  /* Two previews plus the space for a caption and the row gap at 70% scale. */
+  height: 574px;
+}
+.option:only-child .frost {
+  zoom: 1;
+}
+.option:only-child .large {
   height: 400px;
-  zoom: .39;
 }
 .caption {
-  margin-top: 14px;
+  margin: 12px 4px 0;
   gap: 10px;
   font-size: 15px;
 }
+.caption b {
+  font-weight: 550;
+}
+.caption small {
+  flex: none;
+}
 .mark {
+  flex: none;
   display: grid;
   place-items: center;
-  width: 20px;
-  height: 20px;
-  border: 1px solid var(--muted);
+  margin-left: auto;
+  width: 24px;
+  height: 24px;
+  background: color-mix(in srgb, var(--secondary) 12%, transparent);
+  color: var(--secondary);
   border-radius: 50%;
 }
-.mark:has(svg) {
+.option:hover .mark,
+.option:has(input:checked) .mark {
   background: var(--blue);
-  border-color: var(--blue);
   color: white;
 }
-.actions {
-  gap: 12px;
-  padding: 16px 24px;
+.option:has(input:checked) .frost {
+  box-shadow: 0 4px 22px color-mix(in srgb, var(--blue) 23%, transparent);
 }
-.actions .total {
-  margin-right: 6px;
+.option:has(input:checked) .caption b {
+  color: color-mix(in srgb, var(--blue) 60%, currentColor);
+}
+.actions {
+  gap: 10px;
+  padding: 16px 30px 24px;
+}
+.actions button {
+  height: 38px;
+  padding-inline: 20px;
+  border-radius: 12px;
+}
+.cancel {
+  color: var(--secondary);
 }
 </style>
