@@ -9,6 +9,7 @@ import Modal from './Modal.vue'
 import Assistant from './Assistant.vue'
 import FileCenter from './FileCenter.vue'
 import { useAgent } from './agent'
+import SidebarApps from './SidebarApps.vue'
 import RightSidebar from './RightSidebar.vue'
 import Preferences from './Preferences.vue'
 import UserAvatar from './UserAvatar.vue'
@@ -202,25 +203,7 @@ onMounted(async () => {
         <I :name="ic" :size="19" /><span v-if="!s.mini">{{ name }}</span>
       </button>
       <div class="hair"></div>
-      <div class="r cap">
-        <template v-if="!s.mini">我的应用<span class="sp"></span></template
-        ><button title="添加应用" @click="go('market')"><I name="plus" :size="16" /></button>
-      </div>
-      <div class="sp scroll appList">
-        <button
-          v-for="a in s.loaded"
-          :key="a.id"
-          class="nav"
-          :class="{ active: s.active === a.id }"
-          :title="a.name"
-          @click="s.navigate(a.id)"
-          @contextmenu.prevent="s.manage(a)"
-        >
-          <img class="app-icon" :src="icon(a.id)" width="19" alt="" /><span v-if="!s.mini" class="cut">{{
-            a.name
-          }}</span>
-        </button>
-      </div>
+      <SidebarApps />
       <button
         class="workspace"
         :disabled="!s.ready"

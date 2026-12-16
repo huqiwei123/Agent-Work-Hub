@@ -171,6 +171,16 @@ export const useHub = defineStore('hub', () => {
   )
   const find = (id: string) => apps.value.find((a) => a.id === id)
   const enabled = (id: string) => !!find(id)?.enabled
+  const favoriteIds = ref<string[]>([])
+  const favorites = computed(() =>
+    favoriteIds.value.map(find).filter((app): app is AppInfo => !!app?.enabled)
+  )
+  async function setFavorite(id: string, on: boolean) {
+    if (favoriteIds.value.includes(id) === on || (on && !enabled(id))) return
+    const next = on ? [...favoriteIds.value, id] : favoriteIds.value.filter((item) => item !== id)
+    await saveSettings({ favorites: next })
+    favoriteIds.value = next
+  }
   // A pinned timer and its tab share one isolated app and one writer.
   const pinnedTimers = computed(() => new Set(
     loaded.value.filter(a => a.widget && widgets.value.some(w => w.id === 'app:' + a.id)).map(a => a.id)
@@ -229,6 +239,8 @@ export const useHub = defineStore('hub', () => {
     habits.value = values(habitsDefaults, settings.habits)
     alerts.value = values(alertDefaults, settings.alerts)
     await applyCatalog(await call('scan'))
+    if (Array.isArray(settings.favorites))
+      favoriteIds.value = [...new Set<string>(settings.favorites.filter(enabled))]
     connections.value = await call('connections')
     await loadWidgets()
     try {
@@ -303,6 +315,7 @@ export const useHub = defineStore('hub', () => {
     await applyCatalog(catalog)
     if (catalog.failed.length) toast('未能完整删除' + catalog.failed.join('和') + '，请检查应用目录')
     else toast(removeData ? '已从市场移除并删除应用数据' : '已从市场移除，应用数据已保留')
+    await setFavorite(app.id, false).catch(fail)
   }
   function configureApp(id: string) {
     if (!enabled(id)) return
@@ -317,6 +330,7 @@ export const useHub = defineStore('hub', () => {
     else if (catalog.failed.length) toast('已卸载，未能完整删除' + catalog.failed.join('和'))
     else if (options.removeFiles) toast(options.removeData ? '已卸载并删除应用文件和数据' : '已删除应用文件，数据已保留')
     else toast(options.removeData ? '已卸载并删除应用数据' : '已卸载，应用文件和数据已保留')
+    if (a.enabled) await setFavorite(a.id, false).catch(fail)
   }
   function edit(id: string, row?: Partial<Item>) {
     if (!enabled(id)) {
@@ -439,6 +453,8 @@ export const useHub = defineStore('hub', () => {
     request,
     token,
     loaded,
+    favorites,
+    setFavorite,
     activeApp,
     tasks,
     widgets,
