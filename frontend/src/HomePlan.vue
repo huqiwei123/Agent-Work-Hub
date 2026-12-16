@@ -103,9 +103,9 @@ async function toggle(task: Item, field: 'done' | 'important') {
         <button v-if="group === 'todos'" class="r add-todo" @click="s.edit('plan', { time: '' })">
           <I name="plus" />添加待办
         </button>
-        <button v-else-if="!list.length" class="add-agenda" @click="s.edit('plan', { date: selected })">
-          <span class="glass-marker"><I name="plus" :size="24" /></span>
-          添加日程
+        <button v-else-if="!list.length" class="r add-agenda" @click="s.edit('plan', { date: selected })">
+          <I name="edit" :size="17" />
+          为{{ selected === s.today ? '今天' : '周' + labels[days.indexOf(selected)] }}添加日程
         </button>
       </section>
     </div>
@@ -286,37 +286,27 @@ async function toggle(task: Item, field: 'done' | 'important') {
   gap: 12px;
   margin-top: 8px;
 }
+.days:has(+ .add-agenda) {
+  margin-bottom: 0;
+  border-radius: 15px 15px 0 0;
+}
 .add-agenda {
-  display: grid;
-  justify-items: center;
-  gap: 10px;
-  margin: clamp(40px, 14vh, 152px) auto 0;
-  padding: 10px 16px;
-  border-radius: 16px;
-  color: var(--secondary);
+  width: 100%;
+  height: 48px;
+  justify-content: center;
+  gap: 9px;
+  border-radius: 0 0 15px 15px;
+  background: color-mix(in srgb, var(--track) 55%, var(--paper));
+  color: var(--accent);
   font-weight: 500;
 }
-.add-agenda .glass-marker {
-  --glass-radius: 50%;
-  display: grid;
-  place-items: center;
-  width: 46px;
-  height: 46px;
-  color: var(--accent);
-}
 .add-agenda:is(:hover, :focus-visible) {
-  color: var(--accent);
-}
-.add-agenda:is(:hover, :focus-visible) .glass-marker {
-  --glass-tint: color-mix(in srgb, var(--blue) 30%, transparent);
+  background: var(--tint);
 }
 @container (max-width: 640px) {
   .columns {
     grid-template-columns: minmax(0, 1fr);
     gap: 26px;
-  }
-  .add-agenda {
-    margin-top: 24px;
   }
 }
 </style>

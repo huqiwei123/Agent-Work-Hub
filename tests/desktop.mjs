@@ -62,6 +62,8 @@ async function verifyHomePlan() {
   const save = modal.getByRole('button', { name: '保存' })
   const add = agenda.getByRole('button', { name: '添加日程' })
   await strip.getByLabel(otherDay).click()
+  const weekday = await chosen.locator('span').innerText()
+  assert.equal((await add.innerText()).trim(), `为${weekday}添加日程`)
   await add.click()
   assert.equal(await modal.getByLabel('日期').inputValue(), otherDay)
   assert.equal(await modal.getByLabel('开始时间').inputValue(), '10:00')
