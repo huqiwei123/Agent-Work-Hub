@@ -93,7 +93,12 @@ function escape(event: KeyboardEvent) {
       }"
     >
       <div class="r cap">
+        <label v-if="!s.mini" class="r sp" :for="group.id + '-toggle'">{{ group.name }}</label>
+        <button v-if="!group.favorite" title="添加应用" @click="s.navigate('market')">
+          <I name="plus" :size="16" />
+        </button>
         <button
+          :id="group.id + '-toggle'"
           class="r group-toggle"
           :aria-label="group.name"
           :aria-controls="group.id + '-apps'"
@@ -101,12 +106,8 @@ function escape(event: KeyboardEvent) {
           :title="(expanded[group.id] ? '收起' : '展开') + group.name"
           @click="expanded[group.id] = !expanded[group.id]"
         >
-          <template v-if="!s.mini">{{ group.name }}<span class="sp"></span></template>
           <span v-if="group.favorite && !s.mini && drag && press?.favorite && !drag.inside">松开移除</span>
           <I v-else :name="expanded[group.id] ? 'down' : 'right'" :size="16" />
-        </button>
-        <button v-if="!group.favorite" title="添加应用" @click="s.navigate('market')">
-          <I name="plus" :size="16" />
         </button>
       </div>
       <div
@@ -163,19 +164,21 @@ function escape(event: KeyboardEvent) {
 .cap {
   gap: 8px;
 }
+.cap label,
 .cap button {
   height: 100%;
+  cursor: pointer;
 }
 .group-toggle {
-  flex: 1;
   justify-content: center;
 }
 .compact .cap {
   padding-inline: 0;
+  justify-content: flex-end;
   gap: 0;
 }
 .compact .cap button {
-  flex: 1;
+  flex: 0 0 50%;
   text-align: center;
 }
 .sidebar-apps .nav.alternate:hover {
