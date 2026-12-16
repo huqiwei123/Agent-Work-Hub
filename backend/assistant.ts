@@ -1,3 +1,4 @@
+import { contextLimit, type HistoryPair } from '../packages/shared/agent.ts'
 import { Ajv } from 'ajv'
 import { chatEndpoint } from '../packages/shared/chatEndpoint.ts'
 import { dayKey, planTools, type PlanTool } from '../packages/shared/model.ts'
@@ -50,11 +51,52 @@ export function readToolCall(calls: unknown, allowed: PlanTool[]): PlanAction {
 }
 
 type Config = { url: string; model: string; key: string }
-type Context = { active: string; tools: PlanTool[] }
+type Context = {
+  active: string
+  tools: PlanTool[]
+  history?: HistoryPair[]
+  signal?: AbortSignal
+  delta?: (text: string) => void
+}
+
+async function streamed(response: Response, emit: (text: string) => void) {
+  let content = '', buffer = '', finished = false
+  const tool_calls: { type: string; function: { name: string; arguments: string } }[] = []
+  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader()
+  while (true) {
+    const { value: chunk, done } = await reader.read()
+    if (done) break
+    buffer += chunk
+    const lines = buffer.split('\n')
+    buffer = lines.pop()!
+    for (const line of lines) {
+      if (!line.startsWith('data:')) continue
+      const data = line.slice(5).trim()
+      if (data === '[DONE]') return { content, tool_calls }
+      if (!data) continue
+      const choice = JSON.parse(data).choices?.[0]
+      if (choice?.finish_reason) finished = true
+      const delta = choice?.delta
+      if (typeof delta?.content === 'string') {
+        content += delta.content
+        emit(delta.content)
+      }
+      for (const part of delta?.tool_calls ?? []) {
+        if (part.index !== 0) throw Error('请一次只操作一项任务。')
+        const call = tool_calls[0] ??= { type: '', function: { name: '', arguments: '' } }
+        call.type ||= part.type
+        call.function.name += part.function?.name ?? ''
+        call.function.arguments += part.function?.arguments ?? ''
+      }
+    }
+  }
+  if (!finished) throw Error('回复中断，请重试。')
+  return { content, tool_calls }
+}
 
 export async function chat(config: Config, text: string, instructions?: string, context?: Context): Promise<AssistantReply> {
   const tools = context?.tools ?? []
-  const surface = context?.active === 'plan' ? '工作规划' : context?.active === 'home' ? '工作台' : '其他页面'
+  const surface = context?.active === 'plan' ? '工作规划' : context?.active === 'home' ? '工作台' : context?.active === 'bot' ? '智能体' : '其他页面'
   const system = [
     instructions,
     context && '当前页面为' + surface + '，本地日期为' + dayKey() + '。' +
@@ -62,21 +104,31 @@ export async function chat(config: Config, text: string, instructions?: string, 
       '用户陈述时间和活动时请创建草稿，按时长计算结束时间。工作场景中未注明上下午的1至6点默认下午，明确时间以用户为准。' +
       '查询和修改须按用户给出的标题和日期定位。缺少必要信息时询问用户。没有工具时说明无法操作。',
   ].filter(Boolean).join('\n')
+  const history = []
+  let remaining = contextLimit - text.length - system.length
+  if (remaining < 0) throw Error('上下文过长，请缩短消息或选择文件片段。')
+  for (const pair of (context?.history ?? []).slice(-12).reverse()) {
+    remaining -= pair.ask.length + pair.answer.length
+    if (remaining < 0) break
+    history.unshift({ role: 'user', content: pair.ask }, { role: 'assistant', content: pair.answer })
+  }
   const messages = [
     ...(system ? [{ role: 'system', content: system }] : []),
-    { role: 'user', content: text },
+    ...history, { role: 'user', content: text },
   ]
-  async function send(withTools: boolean) {
+  const timeout = AbortSignal.timeout(90000)
+  const signal = context?.signal ? AbortSignal.any([context.signal, timeout]) : timeout
+  async function send(withTools: boolean, stream = !!context?.delta) {
     return fetch(chatEndpoint(config.url), {
       method: 'POST',
       redirect: 'error',
-      signal: AbortSignal.timeout(60000),
+      signal,
       headers: {
         'Content-Type': 'application/json',
         ...(config.key ? { Authorization: 'Bearer ' + config.key } : {}),
       },
       body: JSON.stringify({
-        model: config.model, messages, stream: false,
+        model: config.model, messages, stream,
         ...(withTools && {
           tools: tools.map(name => ({ type: 'function', function: { name, ...registry[name] } })),
           tool_choice: 'auto',
@@ -85,14 +137,21 @@ export async function chat(config: Config, text: string, instructions?: string, 
     })
   }
   let response = await send(tools.length > 0)
-  // Some Chat Completions endpoints only accept ordinary text messages.
+  // Retry only explicit capability rejections, before consuming any model output.
+  if (context?.delta && [400, 422].includes(response.status)) {
+    await response.body?.cancel()
+    response = await send(tools.length > 0, false)
+  }
   if (tools.length && [400, 422].includes(response.status)) {
     await response.body?.cancel()
-    response = await send(false)
+    response = await send(false, false)
   }
+  if (response.status === 401 || response.status === 403) throw Error('认证失败，请检查 API Key 和模型权限。')
   if (response.status === 404) throw Error('未找到模型接口（404），请检查请求地址和模型名称。')
   if (!response.ok) throw Error('模型请求失败 ' + response.status)
-  const message = ((await response.json()) as any).choices?.[0]?.message
+  const message = response.headers.get('content-type')?.includes('text/event-stream')
+    ? await streamed(response, chunk => context?.delta?.(chunk))
+    : ((await response.json()) as any).choices?.[0]?.message
   if (message?.tool_calls != null && !(Array.isArray(message.tool_calls) && !message.tool_calls.length))
     return { action: readToolCall(message.tool_calls, tools) }
   if (typeof message?.content !== 'string' || !message.content.trim()) throw Error('模型返回的内容格式不正确')

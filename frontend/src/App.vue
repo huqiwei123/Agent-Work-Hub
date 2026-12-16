@@ -6,12 +6,16 @@ import WindowControls from './WindowControls.vue'
 import Home from './Home.vue'
 import Market from './Market.vue'
 import Modal from './Modal.vue'
+import Assistant from './Assistant.vue'
+import FileCenter from './FileCenter.vue'
+import { useAgent } from './agent'
 import RightSidebar from './RightSidebar.vue'
 import Preferences from './Preferences.vue'
 import UserAvatar from './UserAvatar.vue'
 import { useHub, call, icon } from './store'
 import { dayKey } from '../../packages/shared/model'
 const s = useHub()
+const agent = useAgent()
 const host = ref<HTMLElement>()
 const userMenu = ref<HTMLElement>()
 const menuOpen = ref(false)
@@ -64,8 +68,7 @@ const nav = [
 ]
 const title = (id: string) => nav.find((n) => n[0] === id)?.[2] || s.find(id)?.name
 function go(id: string) {
-  if (id === 'bot' || id === 'folder') s.show(id)
-  else s.navigate(id)
+  s.navigate(id)
 }
 function place() {
   const el = host.value
@@ -169,6 +172,7 @@ onMounted(async () => {
     if (due.length) s.toast(due.map((t) => t.time + ' ' + t.title).join('、'))
   }, 30000)
   await s.init()
+  await agent.load()
 })
 </script>
 <template>
@@ -269,8 +273,8 @@ onMounted(async () => {
               @click="go(id)"
             >
               <I
-                v-if="id === 'home' || id === 'market'"
-                :name="id === 'home' ? 'home' : 'store'"
+                v-if="!s.find(id)"
+                :name="id === 'home' ? 'home' : id === 'market' ? 'store' : id"
                 :size="16"
               /><img v-else class="app-icon" :src="icon(id)" width="16" alt="" /><span class="cut">{{
                 title(id)
@@ -303,7 +307,9 @@ onMounted(async () => {
         <section v-if="!s.ready" class="surface empty">正在读取工作空间…</section>
         <Home v-else-if="s.active === 'home'" />
         <Market v-else-if="s.active === 'market'" />
-        <div v-else ref="host" class="surface"></div>
+        <Assistant v-else-if="s.active === 'bot' && agent.loaded" />
+        <FileCenter v-else-if="s.active === 'folder'" />
+        <div v-else-if="s.activeApp" ref="host" class="surface"></div>
         <RightSidebar />
       </div>
     </main>

@@ -180,6 +180,12 @@ export class Workspace {
     this.data = directory(dir, 'data')
     this.trusted = join(device, 'access-' + createHash('sha256').update(root).digest('hex') + '.json')
   }
+  historyPath() {
+    const dir = directory(this.root, '.awh')
+    const path = join(directory(dir, 'agents'), 'conversations.db')
+    if (existsSync(path)) checked(path)
+    return path
+  }
   get stateFile() {
     return join(this.config, 'enabled-apps.json')
   }

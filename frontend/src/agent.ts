@@ -1,0 +1,364 @@
+import { computed, reactive, ref, watch } from 'vue'
+import { defineStore } from 'pinia'
+import { call, useHub } from './store'
+import { shareDefaults } from './preferences'
+import { schedule } from '../../packages/shared/schedule'
+import { dayKey, type Item } from '../../packages/shared/model'
+import { localPlan } from '../../packages/shared/localPlan'
+import {
+  availableTools,
+  findTasks,
+  proposeChange,
+  taskFields,
+  taskLabel,
+  type AssistantReply,
+  type PlanAction,
+  type TaskChange,
+} from '../../packages/shared/planActions'
+import type { Conversation, SavedMessage, Source, Turn } from '../../packages/shared/agent'
+
+type Message = SavedMessage & {
+  draft?: Item[]
+  snapshot?: string
+  change?: TaskChange
+  error?: string
+}
+type Session = Omit<Conversation, 'messages'> & {
+  messages: Message[]
+  text: string
+  files: Source[]
+  running: string
+  tools: boolean
+  warning: string
+}
+export function errorText(e: unknown) {
+  return e instanceof Error
+    ? e.message.replace(/^Error invoking remote method 'host': (?:Error: )?/, '')
+    : String(e)
+}
+const plain = (value: unknown) => JSON.parse(JSON.stringify(value))
+function session(app: string, connection: string, data?: Conversation): Session {
+  return reactive({
+    id: crypto.randomUUID(),
+    title: '',
+    updated: 0,
+    app,
+    connection,
+    messages: [],
+    ...data,
+    running: '',
+    text: '',
+    tools: true,
+    warning: '',
+    files: [],
+  })
+}
+export const useAgent = defineStore('agent', () => {
+  const s = useHub()
+  const loaded = ref(false)
+  const list = ref<Session[]>([])
+  const page = ref(session('', ''))
+  const side = reactive<Record<string, Session>>({})
+  const selected = computed(() => (s.activeApp ? (side[s.active] ?? page.value) : page.value))
+  const connection = computed(() => s.connections.find((c) => c.id === selected.value.connection))
+  const reveal = ref<Source>()
+  const pendingPicker = ref(false)
+  const fileQuery = ref('')
+  const consent = new Set<string>()
+  const scope = () => 'awh:conversation:' + s.root
+  const snapshot = () => JSON.stringify([s.find('plan')?.hash, dayKey(), s.items.plan, s.habits])
+  function enter(chat: Session) {
+    page.value = chat
+    localStorage.setItem(scope(), chat.id)
+    s.navigate('bot')
+  }
+  function start(connection = s.model.id, app = s.activeApp?.id || '') {
+    const chat = session(app, connection)
+    if (app) side[app] = chat
+    else enter(chat)
+    return chat
+  }
+  function switchTo(id: string) {
+    const chat = selected.value
+    if (chat.running || chat.connection === id) return
+    if (chat.messages.length) start(id)
+    else {
+      chat.connection = id
+      chat.warning = ''
+    }
+    s.share = { ...shareDefaults }
+  }
+  function save(chat: Session) {
+    const { id, title, updated, app, connection } = chat
+    const messages = chat.messages.map(({ ask, answer, status, time, files, date, tool, change, draft }) => ({
+      ask,
+      time,
+      files,
+      date,
+      tool,
+      status,
+      answer: change || draft?.length ? '未确认的草稿已失效，请重新生成。' : answer,
+    }))
+    return call('saveChat', plain({ id, title, updated, app, connection, messages }))
+  }
+  async function remove(chat: Session) {
+    if (chat.running) return
+    await call('deleteChat', chat.id)
+    list.value = list.value.filter((c) => c !== chat)
+    for (const app of Object.keys(side)) if (side[app] === chat) delete side[app]
+    if (page.value === chat) page.value = list.value[0] ?? session('', s.model.id)
+    ensureSide()
+  }
+  function ensureSide() {
+    if (loaded.value && s.activeApp && !side[s.active])
+      side[s.active] = list.value.find((c) => c.app === s.active) ?? session(s.active, s.model.id)
+  }
+  async function load() {
+    const saved: Conversation[] = await call('history')
+    list.value = saved
+      .sort((a, b) => b.updated - a.updated)
+      .map((row) => {
+        for (const msg of row.messages) {
+          // Restored data must never re-enable an executable proposal.
+          const m = msg as Message
+          delete m.change
+          delete m.draft
+          if (m.status === 'pending') m.status = 'stopped'
+        }
+        return session(row.app, row.connection, row)
+      })
+    page.value =
+      list.value.find((c) => c.id === localStorage.getItem(scope())) ??
+      list.value[0] ??
+      session('', s.model.id)
+    loaded.value = true
+    ensureSide()
+  }
+  watch(() => s.active, ensureSide, { flush: 'sync' })
+  watch(
+    () => s.model.id,
+    (id, old) => {
+      if (!loaded.value) return
+      s.share = { ...shareDefaults }
+      consent.clear()
+      for (const chat of new Set([page.value, ...Object.values(side)])) {
+        if (chat.connection !== old || chat.running) continue
+        if (!chat.messages.length) chat.connection = id
+        else if (selected.value === chat && !s.connections.some((c) => c.id === old)) {
+          const next = start(id)
+          next.text = chat.text
+        }
+      }
+    }
+  )
+  function fileSearch(text: string) {
+    const query = text.trim()
+    const match = query.match(/^(?:查找|搜索|找出)文件[：:\s]*(.*)$/) ??
+      query.match(/^在文件中心(?:查找|搜索|找出)(?:所有)?(.*)$/) ??
+      query.match(/^找出所有(.*(?:纪要|文档|文件))$/)
+    if (match) fileQuery.value = match[1].trim()
+    return !!match
+  }
+  watch(
+    () => s.token,
+    () => {
+      if (!loaded.value) return
+      if (!s.request) return
+      const chat = s.activeApp ? selected.value : start()
+      if (fileSearch(s.request)) {
+        pendingPicker.value = true
+        return
+      }
+      const local = /^(帮我规划|帮我安排)今天的工作$/.test(s.request)
+      if (!local) chat.text = s.request
+      void send(chat, local).catch(s.fail)
+    }
+  )
+  watch(
+    () => s.find('plan')?.enabled,
+    (enabled) => {
+      if (enabled) return
+      for (const chat of list.value)
+        for (const msg of chat.messages) {
+          if (msg.change || msg.draft?.length) cancel(chat, msg, '工作规划已停用，草稿已失效。')
+        }
+    }
+  )
+  window.desktop.listen(({ type, payload }) => {
+    if (type !== 'delta') return
+    const chat = list.value.find((c) => c.running === payload.id)
+    const msg = chat?.messages.at(-1)
+    if (msg?.status === 'pending') msg.answer += payload.chunk
+  })
+  function prepare(msg: Message, action: PlanAction) {
+    const app = s.find('plan')
+    if (!app || !availableTools(app).includes(action.name))
+      throw Error('工作规划工具不可用，请检查应用是否已安装并授权。')
+    msg.status = 'local'
+    msg.tool = action.name
+    msg.answer = ''
+    switch (action.name) {
+      case 'plan_find_tasks':
+        msg.answer = findTasks(s.items.plan, action.args)
+        break
+      case 'plan_schedule_today':
+        msg.draft = schedule(s.tasks, s.today, new Date(), s.habits)
+        msg.snapshot = snapshot()
+        msg.answer = msg.draft.length
+          ? `每项预留 ${s.habits.duration} 分钟，避开已有的固定日程。`
+          : '今天没有需要安排的任务，或工作时段内已没有空闲时间。'
+        break
+      default:
+        msg.change = proposeChange(s.items.plan, action, app.hash)
+    }
+  }
+  async function send(chat: Session, scheduleLocal = false, confirmed = false) {
+    if (chat.running) return
+    const input = scheduleLocal ? '帮我安排今天的工作' : chat.text.trim()
+    if (!input) return
+    const c = s.connections.find((row) => row.id === chat.connection)
+    const files = scheduleLocal ? [] : chat.files.map((f) => ({ ...f }))
+    chat.warning = ''
+    let fallback: PlanAction | undefined
+    try {
+      if (scheduleLocal) fallback = { name: 'plan_schedule_today', args: {} }
+      else if (chat.tools && !files.length) fallback = localPlan(input, dayKey())
+    } catch (e) {
+      chat.warning = errorText(e)
+      return
+    }
+    if (!c && (!fallback || files.length)) {
+      chat.warning = chat.connection
+        ? '原连接已失效，请选择其他连接并新建对话。'
+        : '请先选择模型连接，或使用本地排程。'
+      return
+    }
+    if (files.length && c && !consent.has(c.id)) {
+      if (!confirmed) {
+        chat.warning = 'confirm'
+        return
+      }
+      consent.add(c.id)
+    }
+    const local = scheduleLocal || (!files.length && c?.kind !== 'api' && fallback)
+    const history = chat.messages
+      .filter((m) => m.status === 'chat')
+      .slice(-12)
+      .map(({ ask, answer }) => ({ ask, answer }))
+    const id = crypto.randomUUID()
+    chat.running = id
+    const msg = reactive<Message>({ ask: input, answer: '', time: Date.now(), status: 'pending', files })
+    chat.messages.push(msg)
+    chat.updated = msg.time
+    chat.title ||= input.slice(0, 32)
+    if (!scheduleLocal) {
+      chat.text = ''
+      chat.files = files.filter((f) => f.pinned)
+    }
+    list.value = [chat, ...list.value.filter((row) => row !== chat)]
+    try {
+      if (page.value === chat) localStorage.setItem(scope(), chat.id)
+      await save(chat)
+      if (msg.status === 'stopped') return
+      if (local && fallback) return prepare(msg, fallback)
+      const turn: Turn = {
+        id,
+        thread: chat.id,
+        input,
+        active: chat.app || 'bot',
+        instructions: s.instructionsFor(chat.connection),
+        history,
+        files,
+        tools: chat.tools,
+      }
+      const reply: AssistantReply = await call('assistant', chat.connection, plain(turn))
+      if (chat.running !== id || msg.status !== 'pending') return
+      if ('action' in reply) return prepare(msg, reply.action)
+      if (fallback) return prepare(msg, fallback)
+      if (
+        /记下了|已(?:经)?(?:为你|帮你|为您)?(?:记下|添加|创建|安排|保存|更新|修改|记录|设置|写入|加入|登记)/.test(
+          reply.text
+        )
+      ) {
+        msg.status = 'local'
+        msg.answer = '模型没有调用工具，工作规划未更改。请说明任务标题、日期和时间。'
+      } else {
+        msg.status = 'chat'
+        msg.answer = reply.text
+      }
+    } catch (e) {
+      if (msg.status !== 'stopped') {
+        msg.status = 'error'
+        msg.error = errorText(e)
+        msg.answer = [msg.answer, msg.error].filter(Boolean).join('\n')
+        if (!scheduleLocal && !chat.text) {
+          chat.text = input
+          chat.files = files
+        }
+      }
+    } finally {
+      chat.running = ''
+      await save(chat)
+    }
+  }
+  function stop(chat: Session) {
+    const msg = chat.messages.at(-1)
+    if (!chat.running || msg?.status !== 'pending') return
+    msg.status = 'stopped'
+    return call('stopChat', chat.running)
+  }
+  function cancel(chat: Session, msg: Message, answer: string) {
+    msg.change = msg.draft = undefined
+    msg.answer = answer
+    return save(chat)
+  }
+  async function confirm(chat: Session, msg: Message) {
+    if (chat.running || (!msg.change && !msg.draft?.length)) return
+    chat.running = 'saving'
+    msg.error = ''
+    try {
+      if (msg.change) {
+        const fields = taskFields(msg.change.fields)
+        s.items.plan = await call('confirmTask', plain({ ...msg.change, fields }))
+        s.date = msg.date = fields.date
+        msg.answer =
+          (msg.change.original ? '已在工作规划中修改' : '已添加到工作规划') + '\n' + taskLabel(fields)
+        msg.change = undefined
+      } else if (msg.draft) {
+        if (snapshot() !== msg.snapshot || !availableTools(s.find('plan')).includes('plan_schedule_today'))
+          return cancel(chat, msg, '任务已变化，请重新生成。')
+        const change = { hash: s.find('plan')?.hash, day: s.today, before: s.items.plan, draft: msg.draft }
+        s.items.plan = await call('confirmSchedule', plain(change))
+        s.date = msg.date = s.today
+        msg.answer = '已在工作规划中更新 ' + change.draft.length + ' 项任务的时间。'
+        msg.draft = undefined
+      }
+      await save(chat)
+    } catch (e) {
+      msg.error = errorText(e)
+    } finally {
+      chat.running = ''
+    }
+  }
+  return {
+    fileSearch,
+    fileQuery,
+    pendingPicker,
+    list,
+    loaded,
+    page,
+    selected,
+    connection,
+    reveal,
+    load,
+    enter,
+    start,
+    save,
+    remove,
+    send,
+    stop,
+    confirm,
+    cancel,
+    switchTo,
+  }
+})

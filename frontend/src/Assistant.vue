@@ -1,241 +1,813 @@
 <script setup lang="ts">
-import { ref, watch, nextTick, reactive } from 'vue'
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
+import MarkdownIt from 'markdown-it'
 import I from '../../packages/ui/Icon.vue'
 import { useHub, call } from './store'
-import { schedule } from '../../packages/shared/schedule'
-import { dayKey, type Item } from '../../packages/shared/model'
-import {
-  availableTools, findTasks, proposeChange, taskFields, taskLabel,
-  type AssistantReply, type PlanAction, type TaskChange,
-} from '../../packages/shared/planActions'
-import { localPlan } from '../../packages/shared/localPlan'
+import { useAgent } from './agent'
+import { dayKey, offset } from '../../packages/shared/model'
+import { type Source, contextLimit, sourceName } from '../../packages/shared/agent'
 import TaskProposal from './TaskProposal.vue'
+import FileCenter from './FileCenter.vue'
+
+const props = defineProps<{ compact?: boolean }>()
 const s = useHub(),
-  text = ref(''),
-  loading = ref(false),
-  area = ref<HTMLElement>()
-const props = defineProps<{ visible: boolean }>()
-type Msg = {
-  ask: string
-  answer: string
-  draft?: Item[]
-  snapshot?: string
-  change?: TaskChange
-  error?: string
+  a = useAgent()
+const chat = computed(() => a.selected)
+const area = ref<HTMLElement>(),
+  input = ref<HTMLTextAreaElement>()
+const narrow = window.matchMedia('(max-width: 1120px)')
+const history = ref(!props.compact && !narrow.matches)
+function resize() {
+  history.value = !props.compact && !narrow.matches
 }
-const messages = ref<Msg[]>([])
-const snapshot = () => JSON.stringify([s.find('plan')?.hash, s.today, s.items.plan, s.habits])
-watch(() => s.find('plan')?.enabled, enabled => {
-  if (enabled) return
-  for (const msg of messages.value) {
-    if (!msg.change && !msg.draft?.length) continue
-    msg.change = undefined
-    msg.draft = undefined
-    msg.answer = '工作规划已停用，草稿已失效。'
+narrow.addEventListener('change', resize)
+onUnmounted(() => narrow.removeEventListener('change', resize))
+const filter = ref(''),
+  rename = ref(''),
+  editing = ref(false)
+const picking = ref(false),
+  focus = ref<Source>(),
+  tools = ref(false)
+const md = new MarkdownIt({ html: false, breaks: true }).disable(['image', 'link', 'autolink'])
+const groups = computed(() => {
+  const groups = new Map<string, typeof a.list>()
+  for (const row of a.list) {
+    const term = filter.value.trim().toLowerCase()
+    if (
+      term &&
+      ![row.title, ...row.messages.flatMap((m) => [m.ask, m.answer])].some((t) =>
+        t.toLowerCase().includes(term)
+      )
+    )
+      continue
+    const date = dayKey(new Date(row.updated))
+    const label =
+      date === s.today
+        ? '今天'
+        : date === offset(s.today, -1)
+          ? '昨天'
+          : date >= offset(s.today, -7)
+            ? '过去 7 天'
+            : '更早'
+    if (!groups.has(label)) groups.set(label, [])
+    groups.get(label)!.push(row)
   }
+  return groups
 })
-async function scroll() {
-  await nextTick()
-  if (area.value) area.value.scrollTop = area.value.scrollHeight
-}
-function prepare(msg: Msg, action: PlanAction) {
-  const app = s.find('plan')
-  if (!app || !availableTools(app).includes(action.name))
-    throw Error('工作规划工具不可用，请检查应用是否已安装并授权。')
-  switch (action.name) {
-    case 'plan_find_tasks':
-      msg.answer = findTasks(s.items.plan, action.args)
-      break
-    case 'plan_schedule_today':
-      msg.draft = schedule(s.tasks, s.today, new Date(), s.habits)
-      msg.snapshot = snapshot()
-      msg.answer = msg.draft.length
-        ? `每项预留 ${s.habits.duration} 分钟，避开已有的固定日程。`
-        : '今天没有需要安排的任务，或工作时段内已没有空闲时间。'
-      break
-    default:
-      msg.change = proposeChange(s.items.plan, action, app.hash)
-  }
-}
-function errorText(e: unknown) {
-  return e instanceof Error
-    ? e.message.replace(/^Error invoking remote method 'host': (?:Error: )?/, '')
-    : String(e)
-}
-async function send(input: string, local = false) {
-  if (loading.value || !input.trim()) return
-  text.value = ''
-  loading.value = true
-  const msg = reactive<Msg>({ ask: input, answer: '' })
-  messages.value.push(msg)
-  scroll()
-  try {
-    const today = dayKey()
-    if (local) return prepare(msg, { name: 'plan_schedule_today', args: {} })
-    let reply: AssistantReply | undefined
-    if (s.model.url) {
-      reply = await call('assistant', { ...s.model }, input, s.instructions, s.active)
-    }
-    if (reply && 'action' in reply) return prepare(msg, reply.action)
-    const fallback = localPlan(input, today)
-    if (fallback) return prepare(msg, fallback)
-    if (!reply) msg.answer = '可以说“今天下午5点开一小时的会”，或输入“搜索 + 关键词”查找任务。'
-    else if (/记下了|已(?:经)?(?:为你|帮你|为您)?(?:记下|添加|创建|安排|保存|更新|修改|记录|设置|写入|加入|登记)/.test(reply.text))
-      msg.answer = '模型没有调用工具，工作规划未更改。请说明任务标题、日期和时间。'
-    else msg.answer = reply.text
-  } catch (e) {
-    msg.answer = errorText(e)
-  } finally {
-    loading.value = false
-    scroll()
-  }
-}
-async function confirmTask(msg: Msg) {
-  if (!msg.change || loading.value) return
-  const change = msg.change
-  msg.error = ''
-  loading.value = true
-  try {
-    const fields = taskFields(change.fields)
-    const rows = await call('confirmTask', JSON.parse(JSON.stringify({ ...change, fields })))
-    s.items.plan = rows
-    s.date = fields.date
-    msg.answer = (change.original ? '已在工作规划中修改' : '已添加到工作规划') + '\n' + taskLabel(fields)
-    msg.change = undefined
-  } catch (e) {
-    msg.error = errorText(e)
-  } finally {
-    loading.value = false
-    scroll()
-  }
-}
-async function accept(m: Msg) {
-  if (loading.value || !m.draft) return
-  if (snapshot() !== m.snapshot || !availableTools(s.find('plan')).includes('plan_schedule_today')) {
-    m.answer = '任务已变化，请重新生成。'
-    m.draft = []
-    return
-  }
-  loading.value = true
-  try {
-    const change = { hash: s.find('plan')?.hash, day: s.today, before: s.items.plan, draft: m.draft }
-    s.items.plan = await call('confirmSchedule', JSON.parse(JSON.stringify(change)))
-    s.date = s.today
-    m.answer = '已在工作规划中更新 ' + change.draft.length + ' 项任务的时间。'
-    m.draft = []
-  } catch (e) {
-    m.answer = '未能更新任务。' + errorText(e)
-  } finally {
-    loading.value = false
-  }
+const welcome = computed(() => !chat.value.messages.length && !picking.value)
+const fileSize = computed(() => chat.value.files.reduce((size, f) => size + f.end - f.start, 0))
+const tooLong = computed(() => fileSize.value + chat.value.text.length > contextLimit)
+let following = true
+function scroll() {
+  if (area.value && following) area.value.scrollTop = area.value.scrollHeight
 }
 watch(
-  () => s.token,
+  () => chat.value.id,
   () => {
-    if (s.request) send(s.request, /^(帮我规划|帮我安排)今天的工作$/.test(s.request))
-  }
+    picking.value = !props.compact && a.pendingPicker
+    if (picking.value) a.pendingPicker = false
+    editing.value = tools.value = false
+    following = true
+    nextTick(() => {
+      scroll()
+      input.value?.focus()
+    })
+  },
+  { immediate: true }
 )
-watch(() => props.visible, (visible) => {
-  if (visible) scroll()
-})
+watch(() => chat.value.messages.at(-1)?.answer, scroll, { flush: 'post' })
+watch(
+  () => [chat.value.running, chat.value.messages.length],
+  () => {
+    if (chat.value.running) following = true
+    scroll()
+  },
+  { flush: 'post' }
+)
+function pick(file?: Source) {
+  if (props.compact) {
+    a.pendingPicker = true
+    a.enter(chat.value)
+    return
+  }
+  focus.value = file
+  picking.value = true
+}
+function changeText() {
+  chat.value.warning = ''
+  if (chat.value.text.endsWith('@') && !picking.value) {
+    chat.value.text = chat.value.text.slice(0, -1)
+    pick()
+  }
+  tools.value = chat.value.text === '/'
+}
+function submit() {
+  if (tooLong.value || picking.value) return
+  tools.value = false
+  if (a.fileSearch(chat.value.text)) {
+    chat.value.text = ''
+    pick()
+    return
+  }
+  if (chat.value.text.startsWith('/')) {
+    const command = chat.value.text.slice(1).trim()
+    if (command === '创建清单' || command === '本地排程') {
+      chat.value.text = ''
+      return command === '创建清单' ? s.show('create') : a.send(chat.value, true)
+    }
+  }
+  return a.send(chat.value)
+}
+function choose(event: Event) {
+  const select = event.target as HTMLSelectElement
+  const id = select.value
+  select.value = chat.value.connection
+  if (id === 'manage') s.show('model')
+  else if (!chat.value.messages.length || window.confirm('使用新连接新建对话？当前历史和引用不会转发。'))
+    a.switchTo(id)
+}
+function openFile(file: Source) {
+  a.reveal = file
+  s.navigate('folder')
+}
+function openPlan(date: string) {
+  s.navigate('plan')
+  s.date = date
+  nextTick(() => call('tell', 'plan', 'show-date', date))
+}
+async function copy(text: string) {
+  await navigator.clipboard.writeText(text)
+  s.toast('已复制')
+}
+function closePicker() {
+  picking.value = false
+  input.value?.focus()
+}
+function removeFile(file: Source) {
+  chat.value.files = chat.value.files.filter((x) => x !== file)
+  chat.value.warning = ''
+}
+function runTool(plan: boolean) {
+  tools.value = false
+  if (chat.value.text === '/') chat.value.text = ''
+  return plan ? a.send(chat.value, true) : s.show('create')
+}
+function openChat(row?: typeof chat.value) {
+  if (row) a.enter(row)
+  else a.start()
+  if (narrow.matches) history.value = false
+}
+function editTitle() {
+  rename.value = chat.value.title
+  editing.value = true
+}
+function commitTitle() {
+  if (rename.value.trim()) {
+    chat.value.title = rename.value.trim()
+    a.save(chat.value)
+  }
+  editing.value = false
+}
+function remove() {
+  if (window.confirm('删除本机 AWH 对话记录？此操作不会删除 CLI 或服务商保留的记录。')) a.remove(chat.value)
+}
+function retry(index: number) {
+  const row = chat.value.messages[index]
+  chat.value.text = row.ask
+  chat.value.files = row.files.map((f) => ({ ...f }))
+  if (!row.files.length) submit()
+}
 </script>
+
 <template>
-    <div class="chat">
-      <div class="chat-tools r">
-        <button class="sm" title="新对话" :disabled="loading" @click="messages = []">
-          <I name="edit" :size="16" />新对话
-        </button>
+  <section class="agent" :class="{ small: compact }">
+    <button
+      v-if="!compact && history"
+      class="dismiss"
+      aria-label="收起会话列表"
+      @click="history = false"
+    ></button>
+    <aside v-if="!compact && history" class="history">
+      <button
+        title="新对话"
+        class="btn new"
+        @click="openChat()"
+      >
+        <I name="edit" :size="17" />新建对话
+      </button>
+      <label class="r"><I name="search" :size="17" /><input v-model="filter" placeholder="搜索对话" /></label>
+      <div class="scroll sp">
+        <section v-for="[label, rows] in groups" :key="label">
+          <div class="group">{{ label }}</div>
+          <button
+            v-for="row in rows"
+            :key="row.id"
+            class="r topic"
+            :class="{ active: chat === row }"
+            @click="openChat(row)"
+          >
+            <span class="cut sp">{{ row.title }}</span
+            ><span v-if="row.running" class="dot"></span>
+            <I v-else-if="chat === row" name="more" :size="16" />
+          </button>
+        </section>
+      </div>
+      <button class="r settings" @click="s.show('model')"><I name="settings" :size="17" />模型连接</button>
+    </aside>
+    <div class="chat" :class="{ welcome }" :key="chat.id">
+      <div v-if="compact" class="chat-tools r">
+        <button class="sm" title="新对话" @click="a.start()"><I name="edit" :size="16" />新对话</button>
         <button class="sm" title="模型设置" @click="s.show('model')">
           <I name="settings" :size="16" />模型设置
         </button>
+        <button title="在智能体中打开" @click="a.enter(chat)"><I name="expand" :size="16" /></button>
       </div>
-      <div class="thread scroll sp" ref="area">
-        <div v-if="!messages.length" class="empty">
-          <p>
-            {{ s.model.url ? '已配置模型，可在智能体偏好中调整发送内容。' : '本地助手 · 无需联网' }}
-          </p>
-          <button class="btn" style="margin-top: 15px" @click="send('帮我安排今天的工作', true)">
-            帮我安排今天的工作
+      <div v-else class="toolbar r">
+        <button title="切换会话列表" @click="history = !history"><I name="panel" /></button>
+        <input
+          v-if="editing"
+          v-model="rename"
+          aria-label="对话标题"
+          maxlength="60"
+          autofocus
+          @keydown.enter="commitTitle"
+          @keydown.esc.stop="editing = false"
+        />
+        <b v-else class="cut">{{ chat.title || '新建对话' }}</b>
+        <button v-if="editing" class="blue" @click="commitTitle">保存</button>
+        <span class="sp"></span>
+        <button v-if="!history" title="新对话" @click="a.start()"><I name="edit" /></button>
+        <button popovertarget="chat-menu" title="对话选项"><I name="more" /></button>
+        <div
+          popover="auto"
+          id="chat-menu"
+          class="menu-panel"
+          @click="($event.currentTarget as HTMLElement).hidePopover()"
+        >
+          <button @click="a.start()"><I name="plus" />新建无引用对话</button>
+          <button :disabled="!chat.messages.length" @click="editTitle"><I name="edit" />重命名</button>
+          <button :disabled="!chat.messages.length || !!chat.running" @click="remove">
+            <I name="close" />删除对话
           </button>
-          <button class="btn" style="margin-top: 12px" @click="s.show('search')">查找任务</button>
         </div>
-        <div v-for="(msg, index) in messages" :key="index" class="message">
-          <div class="bubble">{{ msg.ask }}</div>
-          <div class="reply r"><I class="blue" name="spark" :size="19" />AWH 助手</div>
-          <TaskProposal
-            v-if="msg.change"
-            :change="msg.change"
-            :busy="loading"
-            :error="msg.error"
-            @confirm="confirmTask(msg)"
-            @cancel="msg.change = undefined; msg.answer = '已取消，工作规划未更改。'"
-          />
-          <div v-else class="answer" role="status">{{ msg.answer || '正在处理…' }}</div>
-          <template v-if="msg.draft?.length"
-            ><div class="chatcard">
-              <div class="r" style="gap: 9px">
-                <I name="calendar" :size="17" class="blue" /><b>今日日程草稿</b>
-                <div class="sp"></div>
-                <div class="sm">{{ msg.draft.length }} 项</div>
+      </div>
+      <div class="body">
+        <FileCenter
+          v-if="picking"
+          picker
+          :focus="focus"
+          @close="closePicker()"
+        />
+        <div v-else-if="welcome" class="greeting">
+          <I name="spark" class="blue" :size="compact ? 28 : 48" />
+          <h2>今天想做点什么？</h2>
+          <div class="r shortcuts">
+            <button v-if="!compact" class="btn" @click="pick()">
+              <I class="blue" name="folder" :size="16" />引用文件
+            </button>
+            <button v-if="s.enabled('plan')" class="btn" @click="a.send(chat, true)">
+              <I name="calendar" :size="16" />{{ compact ? '帮我安排今天的工作' : '安排今天' }}
+            </button>
+            <button class="btn" @click="s.show('create')"><I name="tasks" :size="16" />创建清单</button>
+          </div>
+        </div>
+        <div
+          v-else
+          class="thread scroll sp"
+          ref="area"
+          @scroll="area && (following = area.scrollHeight - area.scrollTop - area.clientHeight < 60)"
+        >
+          <div v-for="(msg, index) in chat.messages" :key="index" class="message">
+            <div class="bubble">
+              <div v-if="msg.files.length" class="r refs">
+                <button v-for="f in msg.files" :key="f.path" :title="f.path" @click="openFile(f)">
+                  <I name="file" :size="15" class="blue" />{{ sourceName(f, msg.files) }}
+                </button>
               </div>
+              {{ msg.ask }}
+            </div>
+            <div class="reply r">
+              <I class="blue" name="spark" :size="20" />AWH 助手
+              <time class="muted">{{ new Date(msg.time).toTimeString().slice(0, 5) }}</time>
+            </div>
+            <details v-if="msg.tool" class="response-tools">
+              <summary>工作规划 · {{ msg.change || msg.draft?.length ? '等待确认' : '操作详情' }}</summary>
+              <code>{{ msg.tool }}</code>
+              <div v-if="msg.status === 'error'">处理失败</div>
+              <div v-else-if="msg.tool === 'plan_find_tasks'">已在本机查询，结果未发送给模型。</div>
+              <div v-else-if="msg.date">已写入 {{ msg.date }}</div>
+              <div v-else>尚未写入工作规划</div>
+            </details>
+            <TaskProposal
+              v-if="msg.change"
+              :change="msg.change"
+              :busy="!!chat.running"
+              :error="msg.error"
+              @confirm="a.confirm(chat, msg)"
+              @cancel="a.cancel(chat, msg, '已取消，工作规划未更改。')"
+            />
+            <div v-else-if="msg.status === 'chat'" class="answer markdown" v-html="md.render(msg.answer)" />
+            <div v-else class="answer" role="status">
+              {{ msg.answer || (msg.status === 'pending' ? '正在处理…' : '') }}
+            </div>
+            <span v-if="msg.status === 'stopped'" class="muted">已停止</span>
+            <div v-if="msg.draft?.length" class="chatcard">
+              <b>今日日程草稿 · {{ msg.draft.length }} 项</b>
               <div class="evt" v-for="e in msg.draft" :key="e.id">
-                <span
-                  class="stripe"
-                  :style="{ background: ['#3467ee', '#9568ea', '#24b49e', '#fa9a21'][e.tag || 0] }"
-                ></span>
+                <span class="stripe"></span>
                 <div>
                   <div class="sm">{{ e.time }} – {{ e.end }}</div>
                   <b>{{ e.title }}</b>
                 </div>
               </div>
-              <button class="btn primary" :disabled="loading" @click="accept(msg)">
-                <I name="check" :size="16" />确认更新任务时间
+              <div v-if="msg.error" role="alert">{{ msg.error }}</div>
+              <button class="btn primary" :disabled="!!chat.running" @click="a.confirm(chat, msg)">
+                确认更新任务时间
               </button>
-              <button class="btn" :disabled="loading" @click="msg.draft = []; msg.answer = '已取消排程。'">
+              <button class="btn" :disabled="!!chat.running" @click="a.cancel(chat, msg, '已取消排程。')">
                 取消
               </button>
             </div>
-            <div class="light">确认后会替换以上任务在工作规划中的原定时间。</div></template
-          >
+            <button v-if="msg.date && s.enabled('plan')" class="blue" @click="openPlan(msg.date)">
+              在工作规划中查看
+            </button>
+            <div
+              v-if="msg.status === 'chat' || msg.status === 'error' || msg.status === 'stopped'"
+              class="r response-tools"
+            >
+              <details v-if="msg.files.length">
+                <summary>{{ msg.files.length }} 个引用来源</summary>
+                <button v-for="f in msg.files" :key="f.path" @click="openFile(f)">{{ f.path }}</button>
+              </details>
+              <button title="复制" @click="copy(msg.answer)"><I name="copy" :size="16" /></button>
+              <button
+                v-for="(code, k) in msg.answer.matchAll(/\x60\x60\x60[^\n]*\n([\s\S]*?)\x60\x60\x60/g)"
+                :key="k"
+                @click="copy(code[1])"
+              >
+                复制代码 {{ k + 1 }}
+              </button>
+              <button title="重试" :disabled="!!chat.running || !!chat.text.trim()" @click="retry(index)">
+                <I name="refresh" :size="16" />
+              </button>
+            </div>
+          </div>
         </div>
+        <form class="compose" @submit.prevent="submit">
+          <div v-if="chat.files.length" class="r refs">
+            <span v-for="f in chat.files" :key="f.path">
+              <button :title="f.path" @click="pick(f)" type="button">
+                <I name="file" class="blue" :size="15" />{{ sourceName(f, chat.files) }}
+              </button>
+              <button
+                type="button"
+                title="固定到本对话"
+                :class="{ blue: f.pinned }"
+                @click="f.pinned = !f.pinned"
+              >
+                <I name="pin" :size="14" />
+              </button>
+              <button
+                type="button"
+                title="移除引用"
+                @click="removeFile(f)"
+              >
+                <I name="close" :size="14" />
+              </button>
+            </span>
+            <small>{{ fileSize }} 字符</small>
+          </div>
+          <textarea
+            ref="input"
+            rows="2"
+            v-model="chat.text"
+            aria-label="输入消息"
+            placeholder="输入消息，使用 @ 引用文件，/ 选择操作"
+            @input="changeText"
+            @keydown.enter.exact.prevent="!$event.isComposing && submit()"
+          />
+          <div class="r choices">
+            <button
+              class="plus"
+              type="button"
+              :title="compact ? '在智能体中引用文件' : '引用文件'"
+              @click="pick()"
+            >
+              <I name="plus" />
+            </button>
+            <button class="r" type="button" @click="tools = !tools">
+              <I name="filter" :size="16" />工具<I name="down" :size="13" />
+            </button>
+            <select
+              aria-label="模型连接"
+              :disabled="!!chat.running"
+              :value="chat.connection"
+              @change="choose"
+            >
+              <option value="">本地助手</option>
+              <option v-if="chat.connection && !a.connection" :value="chat.connection" disabled>
+                连接已失效
+              </option>
+              <option v-for="c in s.connections" :key="c.id" :value="c.id">{{ c.name }}</option>
+              <option value="manage">管理连接…</option>
+            </select>
+            <span class="sp"></span>
+            <button
+              v-if="chat.running && chat.running !== 'saving'"
+              type="button"
+              class="send"
+              title="停止生成"
+              @click="a.stop(chat)"
+            >
+              <span class="stop"></span>
+            </button>
+            <button
+              v-else
+              class="send"
+              title="发送"
+              :disabled="!chat.text.trim() || tooLong || picking || !!chat.running"
+            >
+              <I name="arrow" />
+            </button>
+          </div>
+          <div v-if="tools" class="r choices tools">
+            <label><input type="checkbox" v-model="chat.tools" />工作规划工具</label>
+            <button
+              type="button"
+              @click="runTool(true)"
+            >
+              本地排程
+            </button>
+            <button
+              type="button"
+              @click="runTool(false)"
+            >
+              创建清单
+            </button>
+          </div>
+          <div v-if="tooLong">内容过长，请减少文件或选择片段。</div>
+          <div v-else-if="chat.warning === 'confirm' && a.connection" class="consent">
+            将 {{ chat.files.length }} 个文件的所选内容发送至 {{ a.connection.url || a.connection.name }}。CLI 或服务商可能保留记录。
+            <button type="button" class="blue" @click="a.send(chat, false, true)">确认发送</button>
+            <button type="button" @click="chat.warning = ''">取消</button>
+          </div>
+          <div v-else-if="chat.warning">
+            {{ chat.warning }} <button type="button" class="blue" @click="s.show('model')">模型设置</button>
+          </div>
+        </form>
       </div>
-      <form class="compose" @submit.prevent="send(text)">
-        <div class="context">
-          {{
-            s.model.url
-              ? s.model.model + (availableTools(s.find('plan')).length ? ' · 工作规划工具' : '') + (s.instructions ? ' · 智能体偏好' : '')
-              : '本地助手 · 工作规划'
-          }}
-        </div>
-        <textarea
-          rows="2"
-          v-model="text"
-          placeholder="输入问题，或说“今天下午5点开一小时的会”…"
-          @keydown.enter.exact.prevent="!$event.isComposing && send(text)"
-        ></textarea>
-        <div class="r">
-          <button
-            type="button"
-            class="sm"
-            :disabled="loading"
-            @click="send('规划今天的工作', true)"
-          >
-            <I name="calendar" :size="16" />本地排程
-          </button>
-          <div class="sp"></div>
-          <button class="send" :disabled="loading || !text.trim()" title="发送">
-            <I name="arrow" />
-          </button>
-        </div>
-      </form>
     </div>
+  </section>
 </template>
-
 <style scoped>
-.compose .context {
+.agent {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  position: relative;
+  container-type: inline-size;
+}
+.history {
+  flex: none;
+  width: 232px;
+  background: color-mix(in srgb, var(--bar) 58%, var(--paper));
+  border-right: 1px solid var(--border);
+  padding: 20px 14px 10px;
+  display: flex;
+  flex-direction: column;
+}
+.history .new {
+  color: var(--blue);
+  height: 40px;
+  gap: 9px;
+}
+.history label,
+.settings,
+.topic {
+  gap: 10px;
+  padding: 0 12px;
+  height: 39px;
+  border-radius: 9px;
+  color: var(--secondary);
+}
+.history label {
+  margin: 8px 0 0;
+}
+.history input {
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 5px 0;
+}
+.group {
+  padding: 21px 0 7px 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.topic {
+  width: 100%;
+  margin-bottom: 2px;
+  color: inherit;
+}
+.topic.active,
+.topic:hover {
   background: var(--tint);
+  color: var(--blue);
+}
+.settings {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+  height: 46px;
+  border-radius: 0;
+}
+.chat {
+  min-width: 0;
+  color: inherit;
+  padding: 0 24px 24px;
+}
+.toolbar {
+  height: 64px;
+  flex: none;
+  gap: 14px;
+  font-size: 16px;
+  color: var(--secondary);
+}
+.toolbar b {
+  color: color-mix(in srgb, currentColor 50%, var(--ink, #1e2837));
+  font-weight: 600;
+}
+.night .toolbar b {
+  color: inherit;
+}
+.toolbar [popovertarget] {
+  anchor-name: --chat-menu;
+}
+#chat-menu {
+  margin: 0;
+  inset: auto;
+  position-anchor: --chat-menu;
+  top: anchor(bottom);
+  right: anchor(right);
+  min-width: 174px;
+  font-size: 14px;
+}
+#chat-menu button {
+  gap: 9px;
+  display: flex;
+  width: 100%;
+  align-items: center;
+  padding: 0 10px;
+}
+.body {
+  margin: 0 auto;
+  max-width: 820px;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+}
+.welcome .body {
+  max-width: 756px;
+  justify-content: center;
+  padding-bottom: min(15vh, 150px);
+  overflow: auto;
+}
+.greeting {
+  text-align: center;
+  margin-bottom: 29px;
+}
+.greeting > .blue {
+  filter: drop-shadow(0 5px 17px #538cff40);
+}
+h2 {
+  font-size: 27px;
+  margin: 14px 0 19px;
+}
+.shortcuts {
+  justify-content: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.shortcuts .btn {
+  font-size: 13px;
+  color: var(--secondary);
+  border-radius: 10px;
+}
+.shortcuts .btn:nth-child(2) svg {
+  color: #199168;
+}
+.shortcuts .btn:last-child svg {
+  color: #8065cf;
+}
+.bubble {
+  white-space: pre-wrap;
+  margin: 20px 0 22px;
+  font-size: 15px;
+}
+.reply {
+  font-size: 15px;
+}
+.reply time {
+  font-size: 12px;
+  font-weight: 400;
+}
+.answer {
+  font-size: 15.5px;
+  overflow-wrap: anywhere;
+  line-height: 1.75;
+}
+.markdown {
+  white-space: normal;
+}
+.markdown :deep(> :first-child) {
+  margin-top: 0;
+}
+.markdown :deep(> :last-child) {
+  margin-bottom: 0;
+}
+.markdown :deep(pre),
+.markdown :deep(table) {
+  display: block;
+  overflow: auto;
+  max-width: 100%;
+  background: var(--bar);
+  padding: 12px;
+  border-radius: 10px;
+}
+.markdown :deep(td),
+.markdown :deep(th) {
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+}
+.response-tools {
+  gap: 14px;
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 9px;
+  flex-wrap: wrap;
+}
+.response-tools summary {
+  cursor: pointer;
+}
+.response-tools details button {
+  display: block;
+}
+.agent:not(.small) .answer,
+.agent:not(.small) .response-tools,
+.agent:not(.small) .chatcard {
+  margin-left: 29px;
+}
+.chatcard {
+  margin-top: 0;
+  max-width: 540px;
+}
+.compose {
+  border-color: var(--border);
+  border-radius: 20px;
+  padding: 16px;
+  box-shadow: 0 4px 16px #2850ac0c;
+}
+.compose textarea {
+  font-size: 15px;
+  line-height: 1.5;
+  min-height: 46px;
+  field-sizing: content;
+  max-height: 125px;
+  flex: none;
+}
+.compose .choices {
+  color: var(--secondary);
+  gap: 12px;
+  font-size: 13.5px;
+  flex-wrap: wrap;
+}
+.choices .r {
+  gap: 5px;
+}
+.choices select {
+  background: var(--bar);
+  border: 1px solid var(--border);
+  padding: 6px 12px;
+  width: clamp(122px, 27%, 230px);
+  border-radius: 10px;
+}
+.choices .plus,
+.choices .send {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+}
+.plus {
+  border: 1px solid var(--border);
+}
+.stop {
+  height: 11px;
+  width: 11px;
+  background: white;
+  border-radius: 2px;
+}
+.refs {
+  gap: 7px;
+  flex-wrap: wrap;
+  max-height: 100px;
+  overflow: auto;
+}
+.refs > span,
+.refs > button {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  border-radius: 8px;
+  padding: 4px 9px;
+  background: var(--paper);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
   color: var(--secondary);
   max-width: 100%;
+}
+.refs button {
   overflow-wrap: anywhere;
+}
+.refs svg {
+  margin-right: 3px;
+}
+.bubble .refs {
+  margin-bottom: 8px;
+}
+.consent {
+  overflow-wrap: anywhere;
+}
+.consent button {
+  margin-left: 8px;
+}
+.small .chat {
+  padding: 0 16px 16px;
+}
+.small .choices {
+  gap: 5px;
+  font-size: 12px;
+}
+.small .compose {
+  padding: 10px;
+}
+.small .compose select {
+  width: 110px;
+  padding-inline: 7px;
+}
+.small h2 {
+  font-size: 18px;
+}
+.small .body {
+  padding-bottom: 0;
+}
+.small .greeting {
+  margin: auto;
+}
+.small .answer,
+.small .bubble,
+.small textarea {
+  font-size: 14px;
+}
+.small .shortcuts {
+  flex-direction: column;
+}
+.dismiss {
+  display: none;
+}
+@container (max-width:900px) {
+  .dismiss {
+    display: block;
+    position: absolute;
+    inset: 64px 0 0;
+    z-index: 2;
+  }
+  .history {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 3;
+    background: var(--paper);
+    box-shadow: 5px 0 18px #17284a12;
+  }
+  .history + .chat .toolbar {
+    padding-left: 230px;
+  }
+  .history + .chat .body {
+    pointer-events: none;
+    opacity: 0.55;
+  }
+}
+@media (max-height: 720px) {
+  .welcome .body {
+    padding-bottom: 16px;
+  }
+  .chat {
+    padding-bottom: 14px;
+  }
 }
 </style>

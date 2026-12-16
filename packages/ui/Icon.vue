@@ -1,6 +1,9 @@
 <script setup lang="ts">
 defineProps<{ name: string; size?: number }>()
 const icons: Record<string, string> = {
+  file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z M14 2v6h6M8 12h8M8 16h6"/>',
+  copy: '<rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 5q0-2-2-2H5q-2 0-2 2v8q0 2 2 2"/>',
+  pin: '<path d="m14 3 7 7-3 .5-4 4-.5 4-8-8 4-.5 4-4zM9.5 14.5 3 21"/>',
   help: '<circle cx="12" cy="12" r="9.5"/><path d="M9.2 9a2.8 2.8 0 1 1 4.4 2.3c-1.1.7-1.6 1.1-1.6 2.3M12 17v.1"/>',
   code: '<path d="M8 6 2 12l6 6M16 6l6 6-6 6m-2-15-4 18"/>',
   camera:'<path d="M4 7h3l2-3h6l2 3h3q2 0 2 2v9q0 2-2 2H4q-2 0-2-2V9q0-2 2-2M16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0"/>',
