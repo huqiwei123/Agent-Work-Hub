@@ -15,7 +15,14 @@ import {
   type PlanAction,
   type TaskChange,
 } from '../../packages/shared/planActions'
-import type { Conversation, SavedMessage, Source, Turn } from '../../packages/shared/agent'
+import type {
+  CliModel,
+  Connection,
+  Conversation,
+  SavedMessage,
+  Source,
+  Turn,
+} from '../../packages/shared/agent'
 
 type Message = SavedMessage & {
   draft?: Item[]
@@ -30,6 +37,7 @@ type Session = Omit<Conversation, 'messages'> & {
   running: string
   tools: boolean
   warning: string
+  followsDefault: boolean
 }
 export function errorText(e: unknown) {
   return e instanceof Error
@@ -37,30 +45,52 @@ export function errorText(e: unknown) {
     : String(e)
 }
 const plain = (value: unknown) => JSON.parse(JSON.stringify(value))
-function session(app: string, connection: string, data?: Conversation): Session {
-  return reactive({
-    id: crypto.randomUUID(),
-    title: '',
-    updated: 0,
-    app,
-    connection,
-    messages: [],
-    ...data,
-    running: '',
-    text: '',
-    tools: true,
-    warning: '',
-    files: [],
-  })
-}
 export const useAgent = defineStore('agent', () => {
   const s = useHub()
+  const catalogs = new Map<string, Promise<CliModel[]>>()
+  function catalog(c: Connection, refresh = false): Promise<CliModel[]> {
+    const key = c.kind + ':' + c.path
+    const cached = catalogs.get(key)
+    if (cached && !refresh) return cached
+    const result: Promise<CliModel[]> = call('cliModels', c.kind, c.path)
+    catalogs.set(key, result)
+    result.catch(() => {
+      if (catalogs.get(key) === result) catalogs.delete(key)
+    })
+    return result
+  }
+  function defaultModel(id: string) {
+    return s.connections.find((c) => c.id === id)?.model ?? ''
+  }
+  function session(app: string, connection: string, data?: Conversation): Session {
+    return reactive({
+      id: crypto.randomUUID(),
+      title: '',
+      updated: 0,
+      app,
+      connection,
+      messages: [],
+      ...data,
+      model: data?.model ?? defaultModel(connection),
+      followsDefault: !data,
+      running: '',
+      text: '',
+      tools: true,
+      warning: '',
+      files: [],
+    })
+  }
   const loaded = ref(false)
   const list = ref<Session[]>([])
   const page = ref(session('', ''))
   const side = reactive<Record<string, Session>>({})
   const selected = computed(() => (s.activeApp ? (side[s.active] ?? page.value) : page.value))
   const connection = computed(() => s.connections.find((c) => c.id === selected.value.connection))
+  function modelLabel(chat: Session) {
+    if (!chat.connection) return '本地助手'
+    const c = s.connections.find((c) => c.id === chat.connection)
+    return c ? c.name + ' · ' + (chat.model || '自动选择') : '连接已失效'
+  }
   const reveal = ref<Source>()
   const pendingPicker = ref(false)
   const fileQuery = ref('')
@@ -78,28 +108,31 @@ export const useAgent = defineStore('agent', () => {
     else enter(chat)
     return chat
   }
-  function switchTo(id: string) {
+  function selectModel(id: string, model: string) {
     const chat = selected.value
-    if (chat.running || chat.connection === id) return
-    if (chat.messages.length) start(id)
-    else {
-      chat.connection = id
-      chat.warning = ''
-    }
-    s.share = { ...shareDefaults }
+    if (chat.running || (chat.messages.length && chat.connection !== id)) return
+    if (id && !s.connections.some((c) => c.id === id)) return
+    chat.followsDefault = false
+    chat.connection = id
+    chat.model = model
+    chat.warning = ''
+    if (chat.messages.length) return save(chat)
   }
   function save(chat: Session) {
-    const { id, title, updated, app, connection } = chat
-    const messages = chat.messages.map(({ ask, answer, status, time, files, date, tool, change, draft }) => ({
-      ask,
-      time,
-      files,
-      date,
-      tool,
-      status,
-      answer: change || draft?.length ? '未确认的草稿已失效，请重新生成。' : answer,
-    }))
-    return call('saveChat', plain({ id, title, updated, app, connection, messages }))
+    const { id, title, updated, app, connection, model } = chat
+    const messages = chat.messages.map(
+      ({ ask, answer, status, time, files, date, tool, model, change, draft }) => ({
+        ask,
+        model,
+        time,
+        files,
+        date,
+        tool,
+        status,
+        answer: change || draft?.length ? '未确认的草稿已失效，请重新生成。' : answer,
+      })
+    )
+    return call('saveChat', plain({ id, title, updated, app, connection, model, messages }))
   }
   async function remove(chat: Session) {
     if (chat.running) return
@@ -135,22 +168,28 @@ export const useAgent = defineStore('agent', () => {
     ensureSide()
   }
   watch(() => s.active, ensureSide, { flush: 'sync' })
-  watch(
-    () => s.model.id,
-    (id, old) => {
-      if (!loaded.value) return
+  watch([() => s.model.id, () => s.model.model], ([id], [old]) => {
+    if (!loaded.value) return
+    if (id !== old) {
       s.share = { ...shareDefaults }
       consent.clear()
-      for (const chat of new Set([page.value, ...Object.values(side)])) {
-        if (chat.connection !== old || chat.running) continue
-        if (!chat.messages.length) chat.connection = id
-        else if (selected.value === chat && !s.connections.some((c) => c.id === old)) {
-          const next = start(id)
-          next.text = chat.text
-        }
-      }
     }
-  )
+    for (const chat of new Set([page.value, ...Object.values(side)])) {
+      if (chat.connection !== old || chat.running) continue
+      if (!chat.messages.length && chat.followsDefault) {
+        chat.connection = id
+        chat.model = defaultModel(id)
+      } else if (
+        id !== old &&
+        chat.messages.length &&
+        selected.value === chat &&
+        !chat.text &&
+        !chat.files.length &&
+        !s.connections.some((c) => c.id === old)
+      )
+        start(id)
+    }
+  })
   function fileSearch(text: string) {
     const query = text.trim()
     const match = query.match(/^(?:查找|搜索|找出)文件[：:\s]*(.*)$/) ??
@@ -229,7 +268,7 @@ export const useAgent = defineStore('agent', () => {
     }
     if (!c && (!fallback || files.length)) {
       chat.warning = chat.connection
-        ? '原连接已失效，请选择其他连接并新建对话。'
+        ? '原连接已失效，请新建对话并选择提供商。'
         : '请先选择模型连接，或使用本地排程。'
       return
     }
@@ -248,6 +287,7 @@ export const useAgent = defineStore('agent', () => {
     const id = crypto.randomUUID()
     chat.running = id
     const msg = reactive<Message>({ ask: input, answer: '', time: Date.now(), status: 'pending', files })
+    if (!local && chat.model) msg.model = chat.model
     chat.messages.push(msg)
     chat.updated = msg.time
     chat.title ||= input.slice(0, 32)
@@ -264,6 +304,7 @@ export const useAgent = defineStore('agent', () => {
       const turn: Turn = {
         id,
         thread: chat.id,
+        model: chat.model,
         input,
         active: chat.app || 'bot',
         instructions: s.instructionsFor(chat.connection),
@@ -271,8 +312,9 @@ export const useAgent = defineStore('agent', () => {
         files,
         tools: chat.tools,
       }
-      const reply: AssistantReply = await call('assistant', chat.connection, plain(turn))
+      const reply: AssistantReply & { model?: string } = await call('assistant', chat.connection, plain(turn))
       if (chat.running !== id || msg.status !== 'pending') return
+      if (reply.model) msg.model = reply.model
       if ('action' in reply) return prepare(msg, reply.action)
       if (fallback) return prepare(msg, fallback)
       if (
@@ -359,6 +401,8 @@ export const useAgent = defineStore('agent', () => {
     stop,
     confirm,
     cancel,
-    switchTo,
+    selectModel,
+    modelLabel,
+    catalog,
   }
 })

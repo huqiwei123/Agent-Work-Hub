@@ -10,8 +10,9 @@ import {
 import I from '../../packages/ui/Icon.vue'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
 import { call, useHub } from './store'
-import { errorText } from './agent'
+import { errorText, useAgent } from './agent'
 const s = useHub()
+const agent = useAgent()
 const c = defineModel<Connection>({ required: true })
 defineProps<{ dirty: boolean }>()
 defineEmits<{ select: [c?: Connection]; remove: [] }>()
@@ -37,7 +38,7 @@ async function loadModels() {
   const current = request
   loadingModels.value = true
   try {
-    const rows = await call('cliModels', c.value.kind, c.value.path)
+    const rows = await agent.catalog(c.value, true)
     if (request === current) models.value = rows
   } catch (e) {
     if (request === current) modelError.value = errorText(e)
@@ -99,7 +100,7 @@ function clearKey() {
 function type(kind: Connection['kind']) {
   if (c.value.kind === kind) return
   c.value.kind = kind
-  c.value.model = c.value.path = c.value.url = ''
+  c.value.additionalModels = c.value.model = c.value.path = c.value.url = ''
   clearKey()
 }
 async function run(action: 'detect' | 'browse' | 'test') {
@@ -157,13 +158,14 @@ async function run(action: 'detect' | 'browse' | 'test') {
           ><I :name="row.kind === 'claude' ? 'spark' : row.kind === 'codex' ? 'code' : 'device'" :size="21"
         /></span>
         <span class="sp cut"
-          >{{ row.name }}<small>{{ row.kind === 'api' ? '第三方 API' : '本地 CLI' }}</small></span
+          >{{ row.name
+          }}<small class="cut">{{ providerName[row.kind] }} · {{ row.model || '自动选择' }}</small></span
         >
         <span v-if="row.primary" class="default">默认</span>
       </button>
     </div>
     <div class="between">
-      <h2>{{ c.id ? '连接详情' : '新增连接' }}</h2>
+      <h2>{{ c.id ? providerName[c.kind] + ' · 连接详情' : '新增连接' }}</h2>
       <button
         v-if="c.id"
         type="button"
@@ -175,20 +177,21 @@ async function run(action: 'detect' | 'browse' | 'test') {
       </button>
     </div>
     <fieldset :disabled="busy">
-      <GlassTrack class="segments r">
+      <GlassTrack v-if="!c.id" class="segments r" aria-label="提供商类型">
         <button
+          v-for="kind in ['codex', 'claude', 'api'] as const"
+          :key="kind"
           type="button"
-          :aria-pressed="c.kind !== 'api'"
-          @click="type(c.kind === 'api' ? 'claude' : c.kind)"
+          :aria-pressed="c.kind === kind"
+          @click="type(kind)"
         >
-          <I name="code" />本地 CLI
-        </button>
-        <button type="button" :aria-pressed="c.kind === 'api'" @click="type('api')">
-          <I name="device" />第三方 API
+          <I :name="kind === 'claude' ? 'spark' : kind === 'codex' ? 'code' : 'device'" />{{
+            providerName[kind]
+          }}
         </button>
       </GlassTrack>
       <div class="formgrid">
-        <label
+        <label :class="{ wide: c.kind !== 'api' }"
           >连接名称<input v-model.trim="c.name" maxlength="48" :placeholder="c.model || providerName[c.kind]"
         /></label>
         <template v-if="c.kind === 'api'">
@@ -219,18 +222,12 @@ async function run(action: 'detect' | 'browse' | 'test') {
             />
             <button v-if="c.hasKey" type="button" class="blue" @click="clearKey">清除密钥</button>
           </label>
-          <label>模型名称 Model Name<input required v-model.trim="c.model" /></label>
+          <label>默认模型名称<input required v-model.trim="c.model" /></label>
+          <label class="wide"
+            >其他模型<input v-model="c.additionalModels" placeholder="多个模型名称用逗号分隔"
+          /></label>
         </template>
         <template v-else>
-          <label
-            >程序类型<select
-              :value="c.kind"
-              @change="type(($event.target as HTMLSelectElement).value as 'codex' | 'claude')"
-            >
-              <option value="claude">Claude Code</option>
-              <option value="codex">Codex</option>
-            </select></label
-          >
           <div class="path wide flex">
             <label v-if="c.kind === 'codex'" class="sp"
               >CLI 版本
@@ -270,7 +267,7 @@ async function run(action: 'detect' | 'browse' | 'test') {
           <div>
             <div class="path flex">
               <label class="sp"
-                >模型
+                >默认模型
                 <select v-model="c.model" aria-label="选择模型" :disabled="scanning || loadingModels">
                   <option value="">{{ loadingModels ? '正在获取模型…' : '自动选择' }}</option>
                   <option v-if="c.model && !models.some((m) => m.id === c.model)" :value="c.model">
@@ -303,7 +300,7 @@ async function run(action: 'detect' | 'browse' | 'test') {
             type="checkbox"
             v-model="c.primary"
             :disabled="!s.connections.length || c.id === s.model.id"
-          />设为默认连接</label
+          />设为新对话默认连接</label
         >
         <label
           ><input
@@ -388,6 +385,7 @@ async function run(action: 'detect' | 'browse' | 'test') {
 .segments {
   margin-top: 14px;
   width: max-content;
+  max-width: 100%;
   padding: 3px;
   background: var(--bar);
   border-radius: 13px;
@@ -398,7 +396,7 @@ async function run(action: 'detect' | 'browse' | 'test') {
   justify-content: center;
   gap: 8px;
   height: 34px;
-  width: 125px;
+  width: 136px;
 }
 .segments [aria-pressed='true'] {
   color: var(--blue);

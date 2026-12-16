@@ -1,7 +1,7 @@
 import { safeStorage } from 'electron'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { endpoint, providerName, type Connection } from '../packages/shared/agent'
+import { apiModels, endpoint, providerName, type Connection } from '../packages/shared/agent'
 
 type Stored = Connection & { encrypted?: string }
 export class Connections {
@@ -33,6 +33,7 @@ export class Connections {
       c.url = c.url.trim()
       const target = endpoint(c)
       if (!c.model) throw Error('请输入模型名称')
+      c.additionalModels = apiModels(c).slice(1).join(', ')
       c.path = ''
       if (
         !c.key &&
@@ -45,7 +46,7 @@ export class Connections {
       }
     } else {
       if (!c.path) throw Error('请先检测或选择程序')
-      c.key = c.url = ''
+      c.key = c.url = c.additionalModels = ''
       c.rememberKey = false
     }
     delete c.encrypted

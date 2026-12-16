@@ -8,6 +8,7 @@ import { dayKey, offset } from '../../packages/shared/model'
 import { type Source, contextLimit, sourceName } from '../../packages/shared/agent'
 import TaskProposal from './TaskProposal.vue'
 import FileCenter from './FileCenter.vue'
+import ModelPicker from './ModelPicker.vue'
 
 const props = defineProps<{ compact?: boolean }>()
 const s = useHub(),
@@ -118,14 +119,6 @@ function submit() {
   }
   return a.send(chat.value)
 }
-function choose(event: Event) {
-  const select = event.target as HTMLSelectElement
-  const id = select.value
-  select.value = chat.value.connection
-  if (id === 'manage') s.show('model')
-  else if (!chat.value.messages.length || window.confirm('使用新连接新建对话？当前历史和引用不会转发。'))
-    a.switchTo(id)
-}
 function openFile(file: Source) {
   a.reveal = file
   s.navigate('folder')
@@ -206,8 +199,11 @@ function retry(index: number) {
             :class="{ active: chat === row }"
             @click="openChat(row)"
           >
-            <span class="cut sp">{{ row.title }}</span
-            ><span v-if="row.running" class="dot"></span>
+            <span class="sp">
+              <span class="cut">{{ row.title }}</span>
+              <small class="cut muted">{{ a.modelLabel(row) }}</small>
+            </span>
+            <span v-if="row.running" class="dot"></span>
             <I v-else-if="chat === row" name="more" :size="16" />
           </button>
         </section>
@@ -288,6 +284,7 @@ function retry(index: number) {
             </div>
             <div class="reply r">
               <I class="blue" name="spark" :size="20" />AWH 助手
+              <span v-if="msg.model" class="cut muted" :title="msg.model">{{ msg.model }}</span>
               <time class="muted">{{ new Date(msg.time).toTimeString().slice(0, 5) }}</time>
             </div>
             <details v-if="msg.tool" class="response-tools">
@@ -398,19 +395,7 @@ function retry(index: number) {
             <button class="r" type="button" @click="tools = !tools">
               <I name="filter" :size="16" />工具<I name="down" :size="13" />
             </button>
-            <select
-              aria-label="模型连接"
-              :disabled="!!chat.running"
-              :value="chat.connection"
-              @change="choose"
-            >
-              <option value="">本地助手</option>
-              <option v-if="chat.connection && !a.connection" :value="chat.connection" disabled>
-                连接已失效
-              </option>
-              <option v-for="c in s.connections" :key="c.id" :value="c.id">{{ c.name }}</option>
-              <option value="manage">管理连接…</option>
-            </select>
+            <ModelPicker :compact="compact" />
             <span class="sp"></span>
             <button
               v-if="chat.running && chat.running !== 'saving'"
@@ -506,9 +491,20 @@ function retry(index: number) {
   color: var(--muted);
 }
 .topic {
+  height: 55px;
   width: 100%;
   margin-bottom: 2px;
   color: inherit;
+}
+.topic .sp {
+  min-width: 0;
+}
+.topic .cut {
+  display: block;
+}
+.topic small {
+  font-size: 12px;
+  margin-top: 3px;
 }
 .topic.active,
 .topic:hover {
@@ -609,6 +605,7 @@ h2 {
 .reply {
   font-size: 15px;
 }
+.reply span,
 .reply time {
   font-size: 12px;
   font-weight: 400;
@@ -686,13 +683,6 @@ h2 {
 .choices .r {
   gap: 5px;
 }
-.choices select {
-  background: var(--bar);
-  border: 1px solid var(--border);
-  padding: 6px 12px;
-  width: clamp(122px, 27%, 230px);
-  border-radius: 10px;
-}
 .choices .plus,
 .choices .send {
   width: 34px;
@@ -753,10 +743,6 @@ h2 {
 }
 .small .compose {
   padding: 10px;
-}
-.small .compose select {
-  width: 110px;
-  padding-inline: 7px;
 }
 .small h2 {
   font-size: 18px;

@@ -7,7 +7,20 @@ import { createServer } from 'node:http'
 import { AgentData } from '../backend/agentData.ts'
 import { cliChat, cliModels, codexPrograms, detect } from '../backend/agentCli.ts'
 import { chat } from '../backend/assistant.ts'
-import { newConnection, endpoint } from '../packages/shared/agent.ts'
+import { apiModels, forTurn, newConnection, endpoint } from '../packages/shared/agent.ts'
+
+test('model selection belongs to a turn and cannot change the provider defaults', () => {
+  const api = { ...newConnection(), model: 'test', additionalModels: 'fast, test， deep, fast, ' }
+  assert.deepEqual(apiModels(api), ['test', 'fast', 'deep'])
+  assert.equal(forTurn(api, 'fast').model, 'fast')
+  assert.equal(forTurn(api, 'deep').model, 'deep')
+  assert.equal(api.model, 'test')
+  assert.throws(() => forTurn(api, 'removed'), /移除/)
+  const cli = { ...api, kind: 'codex' }
+  assert.equal(forTurn(cli, '').model, '')
+  assert.equal(forTurn(cli, 'gpt-6.3-astra').model, 'gpt-6.3-astra')
+  assert.throws(() => forTurn(cli, '--flag'), /无效/)
+})
 
 test('API bases preserve gateways and full URLs are not expanded twice', () => {
   const config = newConnection()

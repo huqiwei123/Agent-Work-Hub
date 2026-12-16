@@ -11,6 +11,7 @@ export function newConnection() {
     url: '',
     full: false,
     model: '',
+    additionalModels: '',
     path: '',
     key: '',
     hasKey: false,
@@ -20,6 +21,17 @@ export function newConnection() {
   }
 }
 export type Connection = ReturnType<typeof newConnection>
+export function apiModels(c: Connection) {
+  const names = [c.model, ...(c.additionalModels || '').split(/[,，\n]/)]
+  return [...new Set(names.map((name) => name.trim()).filter(Boolean))]
+}
+export function forTurn(c: Connection, model: string) {
+  if (typeof model !== 'string' || /[\r\n\0]/.test(model) || (c.kind !== 'api' && model.startsWith('-')))
+    throw Error('模型选择无效，请重新选择。')
+  if (c.kind === 'api' && !apiModels(c).includes(model))
+    throw Error('此模型已从提供商配置中移除，请在当前对话中重新选择。')
+  return { ...c, model }
+}
 export function endpoint(c: Connection) {
   if (c.full) return chatEndpoint(c.url)
   const url = new URL(chatEndpoint(c.url))
@@ -43,6 +55,7 @@ export function sourceName(file: Source, files: Source[]) {
 export type HistoryPair = { ask: string; answer: string }
 export type SavedMessage = HistoryPair & {
   time: number
+  model?: string
   files: Source[]
   status: 'chat' | 'local' | 'pending' | 'stopped' | 'error'
   tool?: string
@@ -53,12 +66,14 @@ export type Conversation = {
   title: string
   app: string
   connection: string
+  model: string
   updated: number
   messages: SavedMessage[]
 }
 export type Turn = {
   id: string
   thread: string
+  model: string
   input: string
   active: string
   instructions: string

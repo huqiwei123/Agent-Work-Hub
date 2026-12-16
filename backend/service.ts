@@ -4,7 +4,7 @@ import { AgentData } from './agentData'
 import { cliChat, cliModels, codexPrograms, detect } from './agentCli'
 import { chat } from './assistant'
 import { createHash } from 'node:crypto'
-import { endpoint, type Connection, type Turn } from '../packages/shared/agent'
+import { endpoint, forTurn, type Connection, type Turn } from '../packages/shared/agent'
 import { Workspace } from './workspace'
 import { join } from 'node:path'
 import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
@@ -29,7 +29,7 @@ async function reply(c: Connection, text: string, turn?: Turn, testing = false) 
         active: turn.active, tools: turn.tools ? ws.planTools() : [], history: turn.history,
         signal: controller.signal, delta: emit,
       } : undefined)
-      if (turn) return result
+      if (turn) return { ...result, model: c.model }
       if ('text' in result) return testing ? {} : result.text
       throw Error('此请求不支持工具调用')
     }
@@ -44,7 +44,7 @@ async function reply(c: Connection, text: string, turn?: Turn, testing = false) 
     if (testing) return { model: result.model }
     if (!turn) return result.text
     agent.set(key, JSON.stringify({ signature, id: result.session }))
-    return { text: result.text }
+    return { text: result.text, model: result.model }
   } finally {
     runs.delete(id)
   }
@@ -97,7 +97,7 @@ function handle(action: string, args: any[]) {
     case 'testConnection':
       return reply(id, '连接测试，请回复 OK。', undefined, true)
     case 'assistant':
-      return reply(id, data.input, data)
+      return reply(forTurn(id, data.model), data.input, data)
     case 'model':
       return reply(id, data)
     case 'stopChat':
