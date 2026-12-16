@@ -21,17 +21,20 @@ async function checkNoRightSidebar() {
 }
 async function checkHomeClock() {
   const clock = page.locator('.hero time')
-  const { time, label, title } = await clock.evaluate((el) => ({
-    time: el.dateTime, label: el.ariaLabel, title: el.title,
-  }))
+  const { dateTime, label } = await clock.evaluate((el) => ({ dateTime: el.dateTime, label: el.ariaLabel }))
+  const [day, time] = dateTime.split('T')
+  assert.match(day, /^\d{4}-\d{2}-\d{2}$/)
   assert.match(time, /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/)
-  assert.equal(label, time)
-  assert.match(title, /星期/)
-  const digits = clock.locator('svg path')
-  assert.equal(await digits.count(), 8)
-  const last = await digits.last().getAttribute('d')
+  const [year, month, date] = day.split('-')
+  assert.equal(label, `${year}年${month}月${date}日 ${time}`)
+  assert.match(await clock.getAttribute('title'), /星期/)
+  assert.ok((await clock.boundingBox()).height <= 20)
+  const groups = clock.locator('span')
+  assert.equal(await groups.first().locator('svg path').count(), 11)
+  assert.equal(await groups.last().locator('svg path').count(), 8)
+  const last = await clock.locator('svg path').last().getAttribute('d')
   await page.waitForFunction((path) =>
-    document.querySelector('.hero time svg:last-of-type path').getAttribute('d') !== path, last)
+    document.querySelector('.hero time span:last-child svg:last-of-type path').getAttribute('d') !== path, last)
 }
 async function verifyHomeAssistant() {
   await checkNoRightSidebar()
