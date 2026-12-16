@@ -327,6 +327,7 @@ header .arr {
 .night .market .product {
   --glass-edge: #deeeff66;
   --glass-glint: #deeeff14;
+  --sheen-opacity: 0.2;
 }
 .product .card-photo {
   position: absolute;
@@ -354,12 +355,38 @@ header .arr {
 .night .market .product:has(.card-photo) :is(.sm, p) {
   color: #e0e9fa;
 }
+.product-sheen {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background:
+    linear-gradient(114deg, transparent 38%, #fff5 45%, #fff9 47%, #fff2 49%, transparent 54%)
+      var(--glass-reflection) center / 180% 100% no-repeat,
+    radial-gradient(ellipse 30% 48%, #ffffff50, transparent 56%, #204c9628)
+      var(--sheen-position, center) / 200% 200% no-repeat;
+}
 .card-icon {
   position: relative;
   display: flex;
   flex: none;
 }
 @media (prefers-reduced-motion: no-preference) {
+  :root:not(.still) .product::before,
+  :root:not(.still) .product::after,
+  :root:not(.still) .product-sheen {
+    transition: inherit;
+    transition-property: background-position, opacity;
+  }
+  :root:not(.still) .product-slot:hover > .product {
+    --glass-reflection: calc(44% - var(--tilt-x, 0) * 46% - var(--tilt-y, 0) * 12%);
+  }
+  :root:not(.still) .product-slot:hover .product-sheen {
+    --sheen-position: calc(50% - var(--tilt-x, 0) * 40%) calc(50% - var(--tilt-y, 0) * 40%);
+    opacity: var(--sheen-opacity, 0.48);
+  }
   :root:not(.still) .card-icon::after {
     content: '';
     position: absolute;

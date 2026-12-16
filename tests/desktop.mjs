@@ -478,13 +478,17 @@ async function checkCardTilt(card) {
         content: style.content,
       }
     })
-  const { x, y, width, height } = await card.boundingBox()
-  const reflection = await card.evaluate((el) => getComputedStyle(el, '::before').backgroundPosition)
+  const { x, y, width, height } = await card.evaluate((el) =>
+    el.closest('.card-slot').getBoundingClientRect().toJSON()
+  )
+  const reflection = () => card.evaluate((el) => getComputedStyle(el, '::before').backgroundPosition)
+  const market = await card.evaluate((el) => el.matches('.market .product'))
+  const sheenOpacity = () => card.locator('.product-sheen').evaluate((el) => Number(getComputedStyle(el).opacity))
   async function move(u, v) {
     await page.mouse.move(x + width * u, y + height * v)
     return card.evaluate(async (el) => {
       await new Promise(requestAnimationFrame)
-      await Promise.allSettled(el.getAnimations().map((animation) => animation.finished))
+      await Promise.allSettled(el.getAnimations({ subtree: true }).map((animation) => animation.finished))
       const transform = getComputedStyle(el).transform
       const matrix = new DOMMatrix(transform === 'none' ? undefined : transform)
       return { horizontal: matrix.m13, vertical: matrix.m23, flat: matrix.isIdentity }
@@ -492,13 +496,18 @@ async function checkCardTilt(card) {
   }
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   try {
+    await move(-0.05, 0.5)
+    const resting = await reflection()
+    const positions = new Set()
     for (const u of [0.1, 0.9]) {
       for (const v of [0.1, 0.9]) {
         const { horizontal, vertical } = await move(u, v)
         assert.ok(horizontal * (u - 0.5) > 0 && vertical * (v - 0.5) > 0)
+        positions.add(await reflection())
       }
     }
-    assert.equal(await card.evaluate((el) => getComputedStyle(el, '::before').backgroundPosition), reflection)
+    assert.equal(positions.size, market ? 4 : 1, 'Only market reflections should track both tilt axes')
+    if (market) assert.ok(await sheenOpacity() > 0)
     const center = await move(0.5, 0.5)
     assert.ok(Math.abs(center.horizontal) < 0.005 && Math.abs(center.vertical) < 0.005)
     const glint = await iconGlint()
@@ -506,8 +515,12 @@ async function checkCardTilt(card) {
     await move(0.9, 0.1)
     assert.notEqual((await iconGlint()).position, glint.position)
     assert.ok((await move(-0.05, 0.5)).flat)
+    assert.equal(await reflection(), resting)
+    if (market) assert.equal(await sheenOpacity(), 0)
     await page.emulateMedia({ reducedMotion: 'reduce' })
     assert.ok((await move(0.1, 0.1)).flat)
+    assert.equal(await reflection(), resting)
+    if (market) assert.equal(await sheenOpacity(), 0)
     assert.equal((await iconGlint()).content, 'none')
   } finally {
     await page.emulateMedia({ reducedMotion: null })
