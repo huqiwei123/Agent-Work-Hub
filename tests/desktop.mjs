@@ -42,6 +42,23 @@ async function checkClock() {
   await page.waitForFunction((path) =>
     document.querySelector('time.date span:last-child svg:last-of-type path').getAttribute('d') !== path, last)
 }
+async function checkHomeInset() {
+  const frame = await page.locator('.home').evaluate((el) => {
+    const outer = el.closest('.work').getBoundingClientRect()
+    const inner = el.getBoundingClientRect()
+    const edge = getComputedStyle(el.parentElement, '::after')
+    return {
+      gaps: [inner.top - outer.top, inner.left - outer.left, outer.right - inner.right, outer.bottom - inner.bottom],
+      radius: parseFloat(getComputedStyle(el).borderRadius),
+      shadow: edge.boxShadow,
+      events: edge.pointerEvents,
+    }
+  })
+  assert.ok(frame.gaps.every(gap => gap > 0 && Math.abs(gap - frame.gaps[0]) < 1))
+  assert.ok(frame.radius > 0)
+  assert.match(frame.shadow, /inset/)
+  assert.equal(frame.events, 'none')
+}
 async function verifyHomePlan() {
   const plan = page.locator('.home-plan')
   const today = (await page.locator('.hero time').getAttribute('datetime')).slice(0, 10)
@@ -840,6 +857,7 @@ async function checkDropdown(select, name) {
 try {
   await run()
   await shot('home')
+  await checkHomeInset()
   await checkClock()
   await verifyHomePlan()
   const wallpaper = await page.locator('.hero .land').getAttribute('src')
@@ -1144,6 +1162,7 @@ try {
   await page.keyboard.press('Escape')
   await page.locator('.hero img[src$="train.webp"]').evaluate((img) => img.decode())
   await shot('dark-home')
+  await checkHomeInset()
   await page.locator('.hero').screenshot({ path: 'test-results/train-banner.png', scale: 'css' })
   await click('.workspace')
   await menu.getByText('个人资料').click()
