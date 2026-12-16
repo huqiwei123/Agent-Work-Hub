@@ -15,7 +15,7 @@ let agent: AgentData
 let cliFolder: string
 const runs = new Map<string, AbortController>()
 
-async function reply(c: Connection, text: string, turn?: Turn, testing = false) {
+async function reply(c: Connection, text: string, turn?: Turn, testing = false, instructions = turn?.instructions) {
   const id = turn?.id ?? crypto.randomUUID()
   const controller = new AbortController()
   runs.set(id, controller)
@@ -25,7 +25,7 @@ async function reply(c: Connection, text: string, turn?: Turn, testing = false) 
   try {
     const prompt = turn ? agent.attach(text, turn.files) : text
     if (c.kind === 'api') {
-      const result = await chat({ ...c, url: endpoint(c) }, prompt, turn?.instructions, turn ? {
+      const result = await chat({ ...c, url: endpoint(c) }, prompt, instructions, turn ? {
         active: turn.active, tools: turn.tools ? ws.planTools() : [], history: turn.history,
         signal: controller.signal, delta: emit,
       } : undefined)
@@ -37,7 +37,7 @@ async function reply(c: Connection, text: string, turn?: Turn, testing = false) 
     const signature = createHash('sha256').update(JSON.stringify([c.id, turn?.instructions])).digest('hex')
     const saved = turn && JSON.parse(agent.get(key) || 'null')
     const session = saved?.signature === signature ? saved.id : undefined
-    const input = turn ? [turn.instructions, '本地日期：' + dayKey() + '。仅提供文字回复，不能执行任务。', prompt].join('\n') : prompt
+    const input = turn ? [turn.instructions, '本地日期：' + dayKey() + '。仅提供文字回复，不能执行任务。', prompt].join('\n') : [instructions, prompt].filter(Boolean).join('\n')
     const result = await cliChat(c, input, cliFolder, session,
       AbortSignal.any([controller.signal, AbortSignal.timeout(120000)]), emit)
     controller.signal.throwIfAborted()
@@ -99,7 +99,7 @@ function handle(action: string, args: any[]) {
     case 'assistant':
       return reply(forTurn(id, data.model), data.input, data)
     case 'model':
-      return reply(id, data)
+      return reply(id, data, undefined, false, extra)
     case 'stopChat':
       return runs.get(id)?.abort()
     case 'cancelAll':

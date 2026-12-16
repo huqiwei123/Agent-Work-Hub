@@ -1,4 +1,5 @@
 import { build, type ViteDevServer } from 'vite'
+import { existsSync } from 'node:fs'
 import vue from '@vitejs/plugin-vue'
 import { readdir, readFile, copyFile, mkdir, rm } from 'node:fs/promises'
 import { relative, resolve, sep } from 'node:path'
@@ -45,6 +46,8 @@ export async function buildApps(dev = false) {
       if (!cardImageName.test(file)) throw Error('无效的应用卡片背景文件名')
       await copyFile(resolve(src, file), resolve(outDir, file))
     }
+    const icon = resolve(src, 'icon.png')
+    if (existsSync(icon)) await copyFile(icon, resolve(outDir, 'icon.png'))
     await copyFile(resolve(src, 'manifest.json'), resolve(outDir, 'manifest.json'))
   }
   await bundle(resolve('packages/checklist'), resolve(root, 'templates/checklist'), dev)

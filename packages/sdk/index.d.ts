@@ -1,5 +1,6 @@
 type Listen = (fn: (data: { type: string; payload: any }) => void) => () => void
 export interface SDK {
+  feed: (action: 'status' | 'lookup' | 'posts' | 'rss' | 'open' | 'forget', data?: unknown) => Promise<any>
   read: () => Promise<unknown>
   save: (data: unknown) => Promise<void>
   ready: () => void
