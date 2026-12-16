@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from 'node:http'
 import { AgentData } from '../backend/agentData.ts'
-import { cliChat } from '../backend/agentCli.ts'
+import { cliChat, cliModels } from '../backend/agentCli.ts'
 import { chat } from '../backend/assistant.ts'
 import { newConnection, endpoint } from '../packages/shared/agent.ts'
 
@@ -138,7 +138,7 @@ else if (codex) {
   require('node:readline').createInterface({input:process.stdin}).on('line', line => {
     const {method,params,id} = JSON.parse(line)
     if (method === 'initialize') emit({id,result:{}})
-    if (method === 'config/read') emit({id,result:{config:{mcp_servers:{
+    if (method === 'config/read') emit({id,result:{config:{model:'desktop-model',mcp_servers:{
       notes:{enabled:mode==='active'},'other-server':{enabled:false}
     }}}})
     if (method === 'mcpServerStatus/list') {
@@ -146,9 +146,19 @@ else if (codex) {
       const tools = params.cursor && mode==='tools' ? {unexpected:{}} : {}
       emit({id,result:{data:[{name,tools,resources:[],resourceTemplates:[]}],nextCursor:params.cursor?null:'next'}})
     }
-    if (method === 'thread/resume' && params.threadId === 'abc' && args.includes('features.shell_tool=false'))
-      emit({id,result:{thread:{id:'abc'},sandbox:{type:'readOnly'},approvalPolicy:'never'}})
+    if (method === 'account/read') emit({id,result:{account:{type:'chatgpt'}}})
+    if (method === 'model/list') {
+      const data = params.cursor ? [{model:'cli-default',isDefault:true}] :
+        [{model:'other',displayName:'Other'},{model:'internal',hidden:true}]
+      emit({id,result:{data,nextCursor:params.cursor?null:'next'}})
+    }
+    if (method === 'thread/resume' && params.threadId === 'abc' && args.includes('features.shell_tool=false')) {
+      if (mode==='list') process.exit(1)
+      emit({id,result:{model:params.model,thread:{id:'abc'},sandbox:{type:'readOnly'},approvalPolicy:'never'}})
+    }
     if (method === 'turn/start') {
+      if (mode==='unavailable') return emit({method:'turn/completed',params:{turn:{status:'failed',
+        error:{message:"The model is not supported when using Codex with a ChatGPT account."}}}})
       emit({id,result:{turn:{id:'t'}}})
       emit({method:'item/agentMessage/delta',params:{delta:params.input[0].text}})
       emit({method:'turn/completed',params:{turn:{status:'completed'}}})
@@ -157,6 +167,14 @@ else if (codex) {
 } else {
   const prompt = require('node:fs').readFileSync(0,'utf8')
   if (!args.includes('--strict-mcp-config') || args[args.indexOf('--tools')+1] !== '') process.exit(1)
+  if (args.includes('--input-format')) {
+    const req = JSON.parse(prompt)
+    if (req.request.subtype !== 'initialize') process.exit(1)
+    emit({type:'control_response',response:{request_id:req.request_id,response:{models:[
+      {value:'default'}, {value:'sonnet',displayName:'Sonnet'}
+    ]}}})
+    return
+  }
   const session_id = args[args.indexOf('--resume')+1]
   emit({type:'system',subtype:'init',session_id,tools:prompt==='reject'?['Bash']:[]})
   emit({type:'stream_event',event:{delta:{text:prompt}}})
@@ -166,17 +184,34 @@ else if (codex) {
       const path = join(root, kind)
       writeFileSync(path, fake, { mode: 0o700 })
       const chunks = []
-      const run = (prompt) =>
-        cliChat({ kind, path }, prompt, root, 'abc', AbortSignal.timeout(5000), (x) => chunks.push(x))
+      const run = (prompt, model = '') =>
+        cliChat({ kind, path, model }, prompt, root, 'abc', AbortSignal.timeout(5000), (x) => chunks.push(x))
+      writeFileSync(join(root, 'mode'), 'list')
+      const models = await cliModels(kind, path, root, AbortSignal.timeout(5000))
+      assert.deepEqual(
+        models,
+        kind === 'codex'
+          ? [
+              { id: 'other', label: 'Other', isDefault: false },
+              { id: 'cli-default', label: 'cli-default', isDefault: true },
+            ]
+          : [{ id: 'sonnet', label: 'Sonnet', isDefault: false }]
+      )
       writeFileSync(join(root, 'mode'), 'disabled')
-      assert.deepEqual(await run('测试 消息'), { text: '测试 消息', session: 'abc' })
+      const result = await run('测试 消息')
+      assert.equal(result.text, '测试 消息')
+      assert.equal(result.session, 'abc')
       assert.deepEqual(chunks, ['测试 消息'])
       if (kind === 'codex') {
+        assert.equal(result.model, 'cli-default')
+        assert.equal((await run('指定模型', 'other')).model, 'other')
+        writeFileSync(join(root, 'mode'), 'unavailable')
+        await assert.rejects(run('不可用', 'old'), /old.*下拉列表/)
         writeFileSync(join(root, 'mode'), 'active')
         await assert.rejects(run('不能发送'), /无法隔离/)
         writeFileSync(join(root, 'mode'), 'tools')
         await assert.rejects(run('不能发送'), /仍提供外部 MCP/)
-        assert.deepEqual(chunks, ['测试 消息'])
+        assert.deepEqual(chunks, ['测试 消息', '指定模型'])
       }
       if (kind === 'claude') await assert.rejects(run('reject'), /外部工具/)
     }

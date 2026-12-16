@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { endpoint, providerName, type Connection } from '../../packages/shared/agent'
+import { endpoint, providerName, type CliModel, type Connection } from '../../packages/shared/agent'
 import I from '../../packages/ui/Icon.vue'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
 import { call, useHub } from './store'
@@ -13,6 +13,31 @@ const busy = ref(false),
   status = ref(''),
   error = ref(''),
   deleting = ref(false)
+const models = ref<CliModel[]>([])
+const loadingModels = ref(false)
+const modelError = ref('')
+let request = 0
+function clearModels() {
+  request++
+  models.value = []
+  modelError.value = ''
+  loadingModels.value = false
+}
+async function loadModels() {
+  clearModels()
+  if (c.value.kind === 'api') return
+  const current = request
+  loadingModels.value = true
+  try {
+    const rows = await call('cliModels', c.value.kind, c.value.path)
+    if (request === current) models.value = rows
+  } catch (e) {
+    if (request === current) modelError.value = errorText(e)
+  } finally {
+    if (request === current) loadingModels.value = false
+  }
+}
+watch([() => c.value.id, () => c.value.kind], loadModels, { immediate: true })
 const target = computed(() => {
   try {
     return endpoint(c.value)
@@ -46,14 +71,15 @@ async function run(action: 'detect' | 'browse' | 'test') {
   try {
     if (action === 'test') {
       if (row.kind !== 'api' && !row.path) row.path = (await call('detect', row.kind)).path
-      await call('testConnection', { ...row })
-      status.value = '连接正常'
+      const result = await call('testConnection', { ...row })
+      status.value = result.model ? '连接正常 · ' + result.model : '连接正常'
     } else {
       const path = action === 'browse' ? await call('pickProgram') : row.path
       if (action === 'browse' && !path) return
       const info = await call('detect', row.kind, path)
       row.path = info.path
       status.value = '已检测到 ' + info.version
+      if (action === 'browse' || (!loadingModels.value && !models.value.length)) void loadModels()
     }
   } catch (e) {
     error.value = errorText(e)
@@ -163,11 +189,42 @@ async function run(action: 'detect' | 'browse' | 'test') {
             </select></label
           >
           <div class="path wide flex">
-            <label class="sp">程序路径<input v-model.trim="c.path" placeholder="留空自动检测" /></label>
+            <label class="sp"
+              >程序路径<input
+                v-model.trim="c.path"
+                @input="clearModels"
+                @change="loadModels"
+                placeholder="留空自动检测"
+            /></label>
             <button type="button" class="btn" @click="run('browse')">浏览…</button>
             <button type="button" class="btn" @click="run('detect')">检测程序</button>
           </div>
-          <label>模型<input v-model.trim="c.model" placeholder="跟随 CLI 设置" /></label>
+          <div>
+            <div class="path flex">
+              <label class="sp"
+                >模型
+                <select v-model="c.model" aria-label="选择模型" :disabled="loadingModels">
+                  <option value="">{{ loadingModels ? '正在获取模型…' : '自动选择' }}</option>
+                  <option v-if="c.model && !models.some((m) => m.id === c.model)" :value="c.model">
+                    {{ c.model }}（已配置）
+                  </option>
+                  <option v-for="m in models" :key="m.id" :value="m.id">
+                    {{ m.label }}{{ m.isDefault ? '（默认）' : '' }}
+                  </option>
+                </select>
+              </label>
+              <button
+                type="button"
+                class="btn"
+                title="刷新模型列表"
+                :disabled="loadingModels"
+                @click="loadModels"
+              >
+                <I name="refresh" :size="17" />
+              </button>
+            </div>
+            <small v-if="modelError" role="alert">{{ modelError }}</small>
+          </div>
           <label>登录方式<input disabled value="使用 CLI 当前登录账户" /></label>
           <small class="wide">CLI 可能连接远程模型并保存历史。仅选择可信的本机程序。</small>
         </template>

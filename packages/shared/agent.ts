@@ -1,6 +1,7 @@
 import { chatEndpoint } from './chatEndpoint.ts'
 
 export type Provider = 'api' | 'codex' | 'claude'
+export type CliModel = { id: string; label: string; isDefault: boolean }
 export function newConnection() {
   return {
     id: '',

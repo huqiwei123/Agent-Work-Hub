@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { basename, delimiter, dirname, isAbsolute, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { promisify } from 'node:util'
-import type { Connection } from '../packages/shared/agent.ts'
+import type { CliModel, Connection } from '../packages/shared/agent.ts'
 
 const run = promisify(execFile)
 const win = process.platform === 'win32'
@@ -116,7 +116,15 @@ const claudeOptions = [
   'dontAsk',
 ]
 
-export async function cliChat(
+type CliRequest = Pick<Connection, 'kind' | 'path' | 'model'>
+type CliResult = { text: string; session: string; model?: string; models?: CliModel[] }
+
+export async function cliModels(kind: 'codex' | 'claude', path: string, cwd: string, signal: AbortSignal) {
+  const result = await runCli({ kind, path, model: '' }, undefined, cwd, undefined, signal, () => {})
+  return result.models ?? []
+}
+
+export function cliChat(
   c: Connection,
   prompt: string,
   cwd: string,
@@ -124,16 +132,33 @@ export async function cliChat(
   signal: AbortSignal,
   delta: (chunk: string) => void
 ) {
+  return runCli(c, prompt, cwd, session, signal, delta)
+}
+
+async function runCli(
+  c: CliRequest,
+  prompt: string | undefined,
+  cwd: string,
+  session: string | undefined,
+  signal: AbortSignal,
+  delta: (chunk: string) => void
+) {
   const codex = c.kind === 'codex'
+  const listOnly = prompt === undefined
   const { path } = await detect(c.kind, c.path)
   signal.throwIfAborted()
   mkdirSync(cwd, { recursive: true })
   if (c.model?.startsWith('-')) throw Error('请输入有效的模型名称')
   const args = codex
     ? await codexArgs(path, cwd, signal)
-    : [...claudeOptions, ...(session ? ['--resume', session] : []), ...(c.model ? ['--model', c.model] : [])]
+    : [
+        ...claudeOptions,
+        ...(listOnly ? ['--input-format', 'stream-json', '--no-session-persistence'] : []),
+        ...(session ? ['--resume', session] : []),
+        ...(c.model ? ['--model', c.model] : []),
+      ]
   signal.throwIfAborted()
-  return new Promise<{ text: string; session: string }>((resolve, reject) => {
+  return new Promise<CliResult>((resolve, reject) => {
     const child = spawn(path, args, { cwd, windowsHide: true, shell: false, detached: !win })
     let text = '',
       thread = session || '',
@@ -141,6 +166,9 @@ export async function cliChat(
       done = false,
       diagnostics = ''
     const disabledServers = new Set<string>()
+    const models: CliModel[] = []
+    let configured = '',
+      model = c.model
     const send = (id: number, method: string, params: unknown) =>
       child.stdin.write(JSON.stringify({ id: id || undefined, method, params }) + '\n')
     function finish(error?: string) {
@@ -148,14 +176,16 @@ export async function cliChat(
       done = true
       signal.removeEventListener('abort', stop)
       child.stdin.end()
-      if (error || !text.trim() || !thread) {
+      if (listOnly && !error) {
+        resolve({ text: '', session: '', models })
+      } else if (error || !text.trim() || !thread) {
         const auth = /login|log in|not authenticated|unauthorized|401|sign in|api key/i.test(diagnostics)
         reject(
           Error(
             auth ? '请先在对应 CLI 登录，再重试。' : error || 'CLI 未返回有效回复，请检查模型或新建对话。'
           )
         )
-      } else resolve({ text, session: thread })
+      } else resolve({ text, session: thread, ...(model && { model }) })
       const kill = () => {
         if (!child.pid || child.exitCode !== null || child.signalCode) return
         if (win) execFile('taskkill.exe', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true })
@@ -177,6 +207,16 @@ export async function cliChat(
         delta(chunk)
       }
     }
+    function startThread() {
+      send(4, session ? 'thread/resume' : 'thread/start', {
+        cwd,
+        threadId: session,
+        model: model || undefined,
+        approvalPolicy: 'never',
+        sandbox: 'read-only',
+        developerInstructions: '只回复文字，不调用工具、不访问本机文件、不执行命令。',
+      })
+    }
     function onCodex(event: any) {
       const { id, result, method, params, error } = event
       if (error) {
@@ -188,14 +228,15 @@ export async function cliChat(
         send(0, 'initialized', {})
         send(2, 'config/read', { cwd, includeLayers: false })
       } else if (id === 2) {
+        if (!result.config?.model_provider || result.config.model_provider === 'openai')
+          configured = result.config?.model || ''
         // The status inventory includes disabled servers too. Check effective
         // configuration before starting a thread or passing any user content.
         const servers = result.config?.mcp_servers
         if (!servers || typeof servers !== 'object' || Array.isArray(servers))
           return finish('无法确认 Codex 的 MCP 服务已隔离，本次未发送内容。')
         for (const name of Object.keys(servers)) {
-          if (servers[name]?.enabled !== false)
-            return finish('无法隔离 Codex 的 MCP 服务，本次未发送内容。')
+          if (servers[name]?.enabled !== false) return finish('无法隔离 Codex 的 MCP 服务，本次未发送内容。')
           disabledServers.add(name)
         }
         send(3, 'mcpServerStatus/list', {})
@@ -211,14 +252,23 @@ export async function cliChat(
             return finish('Codex 仍提供外部 MCP 能力，本次未发送内容。')
         }
         if (result.nextCursor) return send(3, 'mcpServerStatus/list', { cursor: result.nextCursor })
-        send(4, session ? 'thread/resume' : 'thread/start', {
-          cwd,
-          threadId: session,
-          model: c.model || undefined,
-          approvalPolicy: 'never',
-          sandbox: 'read-only',
-          developerInstructions: '只回复文字，不调用工具、不访问本机文件、不执行命令。',
-        })
+        if (listOnly) send(8, 'model/list', { includeHidden: false })
+        else if (!model && configured) send(7, 'account/read', { refreshToken: false })
+        else startThread()
+      } else if (id === 7) {
+        // CLI and desktop can share config.toml but have different model catalogs.
+        if (result.account?.type === 'chatgpt') send(8, 'model/list', { includeHidden: true })
+        else startThread()
+      } else if (id === 8) {
+        for (const row of result.data) {
+          if (typeof row.model !== 'string' || !row.model || (listOnly && row.hidden)) continue
+          models.push({ id: row.model, label: row.displayName || row.model, isDefault: !!row.isDefault })
+        }
+        if (result.nextCursor)
+          return send(8, 'model/list', { includeHidden: !listOnly, cursor: result.nextCursor })
+        if (listOnly) return finish()
+        if (!models.some((m) => m.id === configured)) model = models.find((m) => m.isDefault)?.id || ''
+        startThread()
       } else if (id === 4) {
         if (
           result.sandbox?.type !== 'readOnly' ||
@@ -227,21 +277,43 @@ export async function cliChat(
         )
           return finish('无法确认 Codex 受限模式。')
         thread = result.thread.id
+        model = result.model || model
         send(5, 'turn/start', { threadId: thread, input: [{ type: 'text', text: prompt }] })
       } else if (id === 5) turn = result.turn.id
       else if (method === 'item/agentMessage/delta') append(params.delta)
       else if (method === 'item/completed' && params.item.type === 'agentMessage' && !text)
         append(params.item.text)
       else if (method === 'turn/completed') {
-        diagnostics += params.turn.error?.message || ''
-        finish(params.turn.status === 'completed' ? undefined : 'Codex 回复失败，请检查模型和登录状态。')
+        if (params.turn.status === 'completed') return finish()
+        const failure = params.turn.error
+        diagnostics += failure?.message || ''
+        if (
+          /model_not_found|model_not_in_accessible_catalog|model.*(?:not supported|not available|does not exist)/i.test(
+            diagnostics
+          )
+        )
+          return finish('此账号无法使用模型 ' + (model || configured) + '，请在下拉列表选择其他模型。')
+        if (failure?.codexErrorInfo === 'usageLimitExceeded')
+          return finish('Codex 用量已达上限，请稍后重试。')
+        if (failure?.codexErrorInfo === 'unauthorized') return finish('请先在 Codex CLI 登录，再重试。')
+        finish('Codex 回复失败，请检查网络或稍后重试。')
       }
     }
     function onClaude(event: any) {
+      if (listOnly && event.type === 'control_response' && event.response?.request_id === 'models') {
+        const rows = event.response.response?.models
+        if (!Array.isArray(rows)) return finish('无法获取 Claude Code 模型列表。')
+        for (const row of rows) {
+          if (typeof row.value === 'string' && row.value && row.value !== 'default')
+            models.push({ id: row.value, label: row.displayName || row.value, isDefault: false })
+        }
+        return finish()
+      }
       if (event.type === 'system' && event.subtype === 'init') {
         if (event.tools?.length || event.mcp_servers?.length || event.plugins?.length)
           return finish('Claude Code 仍启用了外部工具，已停止。')
         thread = event.session_id
+        model = event.model || model
       }
       if (event.type === 'stream_event') append(event.event.delta?.text)
       if (event.type === 'result') {
@@ -272,6 +344,14 @@ export async function cliChat(
       }
     })
     if (codex) send(1, 'initialize', { clientInfo: { name: 'awh', version: '1.0.0' } })
+    else if (listOnly)
+      child.stdin.end(
+        JSON.stringify({
+          type: 'control_request',
+          request_id: 'models',
+          request: { subtype: 'initialize' },
+        }) + '\n'
+      )
     else child.stdin.end(prompt)
   })
 }

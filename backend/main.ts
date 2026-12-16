@@ -190,12 +190,13 @@ async function start() {
       case 'unbindFiles':
         return request('bind', '')
       case 'testConnection':
-        return request('model', connections.resolve(id), '连接测试，请回复 OK。')
+        return request('testConnection', connections.resolve(id))
       case 'model':
       case 'assistant':
         if (typeof id !== 'string') throw Error('请选择已保存的连接')
         return request(action, connections.resolve(id), data)
       case 'detect':
+      case 'cliModels':
       case 'files':
       case 'previewFile':
       case 'history':

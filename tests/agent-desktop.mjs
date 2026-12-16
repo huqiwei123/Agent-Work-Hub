@@ -34,7 +34,12 @@ try {
   app = await electron.launch({
     executablePath: process.env.AWH_EXE || createRequire(import.meta.url)('electron'),
     args: process.env.AWH_EXE ? ['--user-data-dir=' + device] : ['.'],
-    env: { ...process.env, AWH_TEST_ROOT: device },
+    env: {
+      ...process.env, AWH_TEST_ROOT: device,
+      CODEX_HOME: join(root, 'codex-home'), CLAUDE_CONFIG_DIR: join(root, 'claude-home'),
+      ANTHROPIC_BASE_URL: 'http://127.0.0.1:1', OPENAI_BASE_URL: 'http://127.0.0.1:1',
+      OPENAI_API_KEY: '', ANTHROPIC_API_KEY: '',
+    },
   })
   page = await app.firstWindow()
   page.setDefaultTimeout(5000)
@@ -75,7 +80,12 @@ try {
   await prefs.locator('.primary:disabled').waitFor()
   await click('新增连接')
   await click('本地 CLI')
+  const cliModel = prefs.getByLabel('选择模型', { exact: true })
+  assert.equal(await cliModel.evaluate((el) => el.tagName), 'SELECT')
   await prefs.getByLabel('程序类型').selectOption('codex')
+  assert.equal(await cliModel.evaluate((el) => el.tagName), 'SELECT')
+  assert.equal(await cliModel.inputValue(), '')
+  assert.equal(await prefs.getByLabel('模型名称').count(), 0)
   await shot('cli')
   await prefs.locator('.savebar').getByText('取消').click()
   assert.ok(!readFileSync(join(device, 'model-connections.json'), 'utf8').includes('test-secret'))

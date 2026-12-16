@@ -1,7 +1,7 @@
 import { watch } from 'chokidar'
 import { dayKey } from '../packages/shared/model'
 import { AgentData } from './agentData'
-import { cliChat, detect } from './agentCli'
+import { cliChat, cliModels, detect } from './agentCli'
 import { chat } from './assistant'
 import { createHash } from 'node:crypto'
 import { endpoint, type Connection, type Turn } from '../packages/shared/agent'
@@ -15,7 +15,7 @@ let agent: AgentData
 let cliFolder: string
 const runs = new Map<string, AbortController>()
 
-async function reply(c: Connection, text: string, turn?: Turn) {
+async function reply(c: Connection, text: string, turn?: Turn, testing = false) {
   const id = turn?.id ?? crypto.randomUUID()
   const controller = new AbortController()
   runs.set(id, controller)
@@ -30,7 +30,7 @@ async function reply(c: Connection, text: string, turn?: Turn) {
         signal: controller.signal, delta: emit,
       } : undefined)
       if (turn) return result
-      if ('text' in result) return result.text
+      if ('text' in result) return testing ? {} : result.text
       throw Error('此请求不支持工具调用')
     }
     const key = 'thread:' + turn?.thread
@@ -41,6 +41,7 @@ async function reply(c: Connection, text: string, turn?: Turn) {
     const result = await cliChat(c, input, cliFolder, session,
       AbortSignal.any([controller.signal, AbortSignal.timeout(120000)]), emit)
     controller.signal.throwIfAborted()
+    if (testing) return { model: result.model }
     if (!turn) return result.text
     agent.set(key, JSON.stringify({ signature, id: result.session }))
     return { text: result.text }
@@ -89,6 +90,10 @@ function handle(action: string, args: any[]) {
       return agent.remove(id)
     case 'detect':
       return detect(id, data)
+    case 'cliModels':
+      return cliModels(id, data, cliFolder, AbortSignal.timeout(30000))
+    case 'testConnection':
+      return reply(id, '连接测试，请回复 OK。', undefined, true)
     case 'assistant':
       return reply(id, data.input, data)
     case 'model':
