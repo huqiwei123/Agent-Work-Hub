@@ -3,6 +3,7 @@ import { computed, ref, onMounted, watch } from 'vue'
 import { useHub, call, icon, setSignedOut } from './store'
 import I from '../../packages/ui/Icon.vue'
 import UninstallOptions from './UninstallOptions.vue'
+import FeedDialog from './FeedDialog.vue'
 import Help from './Help.vue'
 import { tags } from '../../packages/shared/model'
 const s = useHub(),
@@ -114,7 +115,8 @@ async function suggest() {
 <template>
   <dialog ref="dialog" :aria-labelledby="s.modal === 'help' ? 'help-title' : undefined"
     @cancel.prevent="s.modal = ''" @click.self="s.modal = ''">
-    <Help v-if="s.modal === 'help'" />
+    <FeedDialog v-if="s.modal === 'feed'" />
+    <Help v-else-if="s.modal === 'help'" />
     <div v-else-if="s.modal === 'assistant'" id="assistant-dialog">
       <div class="r titlebar">
         <h2>AI 助手</h2>
@@ -178,12 +180,14 @@ async function suggest() {
           ><div>
             申请权限：{{
               selected.permissions
-                .map((x) => (x === 'storage.read' ? '读取本应用数据' : '写入本应用数据'))
+                .map((x) => (x === 'feed.read' ? '联网读取已配置的推文和媒体' : x === 'storage.read' ? '读取本应用数据' : '写入本应用数据'))
                 .join('、') || '无'
             }}
           </div>
-          <small class="muted">只安装你信任的应用。重新安装时可使用此前保留的数据。</small></template
+          <small v-if="selected.builtin && selected.id === 'x-feed'" class="muted">配置数据源后可在 AWH 运行时后台同步。发送推文给模型前会另行确认。</small>
+          <small v-else class="muted">只安装你信任的应用。重新安装时可使用此前保留的数据。</small></template
         >
+        <small v-if="selected.enabled && selected.builtin && selected.id === 'x-feed'" class="muted">卸载将停止同步和通知，清除本机保存的数据源凭据。</small>
         <div v-if="removing" class="r fields">
           <div class="sp"></div>
           <button type="button" class="btn" :disabled="busy" @click="s.modal = ''">取消</button>
@@ -241,6 +245,13 @@ async function suggest() {
           在资源管理器中打开工作空间
         </button>
         <div class="scroll choices">
+          <template v-if="s.modal === 'alerts' && s.feed.alerts.length">
+            <button v-for="a in s.feed.alerts" :key="a.id" type="button" class="result"
+              @click="s.feed.alerts = s.feed.alerts.filter(item => item.id !== a.id); s.openFeed('post', a.id)">
+              <img :src="icon('x-feed')" width="18" alt="X" />
+              <span class="cut">{{ a.name }} · {{ a.text || a.count + ' 条新推文' }}</span>
+            </button>
+          </template>
           <template v-if="s.modal === 'search'"
             ><button
               type="button"
@@ -261,7 +272,7 @@ async function suggest() {
           >
             <I name="tasks" />{{ t.title }}<span class="sp"></span>{{ t.time }}
           </button>
-          <p v-if="!tasks.length && !(s.modal === 'search' && results.length)" class="muted">
+          <p v-if="!tasks.length && !(s.modal === 'alerts' && s.feed.alerts.length) && !(s.modal === 'search' && results.length)" class="muted">
             暂无匹配内容
           </p>
         </div></template

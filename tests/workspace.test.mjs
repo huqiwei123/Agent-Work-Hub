@@ -400,3 +400,20 @@ test('local planner retains task IDs and skips finished tasks and other dates', 
   ])
   assert.equal(schedule(tasks, day, new Date(day + 'T22:00:00')).length, 0)
 })
+
+test('only the approved built-in X bundle can use feed.read', () => {
+  const { root, builtin, w } = setup()
+  const permissions = ['storage.read', 'storage.write', 'feed.read']
+  const local = add(root, 'x-feed', permissions)
+  assert.throws(() => w.importApp(join(local, 'manifest.json')), /仅限内置/)
+  add(w.appsDir, 'x-feed', permissions)
+  assert.equal(w.scan().apps.length, 0)
+  const dir = add(builtin, 'x-feed', permissions)
+  const [reader] = w.scan().apps
+  assert.equal(reader.enabled, false)
+  w.enable(reader.id, reader.hash, true)
+  assert.equal(w.scan().apps[0].enabled, true)
+  writeFileSync(join(dir, 'main.js'), '/* updated */')
+  assert.equal(w.scan().apps[0].enabled, false)
+  assert.throws(() => w.storage(reader.id, false))
+})

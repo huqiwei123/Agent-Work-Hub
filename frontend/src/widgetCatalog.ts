@@ -1,3 +1,4 @@
+import { isFeed } from '../../packages/shared/feed'
 import type { AppInfo } from '../../packages/shared/model'
 import type { WidgetId } from '../../packages/shared/widgets'
 
@@ -20,6 +21,8 @@ export function catalog(apps: AppInfo[]) {
         { id: 'plan:month', title: '月历概览', app: app.id, size: 'medium' },
         { id: 'plan:agenda', title: '每周日程', app: app.id, size: 'large' }
       )
+    } else if (isFeed(app)) {
+      entries.push({ id: 'app:x-feed', title: '最新动态', app: app.id, size: 'medium' })
     } else {
       entries.push({
         id: `app:${app.id}`, title: app.name, app: app.id, size: 'medium',

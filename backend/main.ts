@@ -11,6 +11,9 @@ import {
 } from 'electron'
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
+import type { AppInfo } from '../packages/shared/model'
+import { FeedAccess } from './feedAccess'
+import { feedId, isFeed } from '../packages/shared/feed'
 import { AppViews } from './views'
 import { chat } from './assistant'
 
@@ -84,10 +87,21 @@ async function start() {
   function emit(type: string, payload: any) {
     if (!win.isDestroyed()) win.webContents.send('event', { type, payload })
   }
+  const feed = new FeedAccess(device, root)
   const views = new AppViews(win, request, emit)
+  ipcMain.handle('feed', (event, method, data) => {
+    const entry = views.owner(event.sender)
+    if (event.senderFrame !== event.sender.mainFrame || !isFeed(entry.info)) throw Error('无订阅权限')
+    return feed.read(method, data)
+  })
+  function syncViews(apps: AppInfo[]) {
+    const hadFeed = views.entries.has(feedId)
+    views.sync(apps)
+    if (hadFeed && !views.entries.has(feedId)) feed.reset()
+  }
   service.on('message', ({ seq, data, event, error }) => {
     if (event) {
-      if (event === 'catalog') views.sync(data.apps)
+      if (event === 'catalog') syncViews(data.apps)
       emit(event, data)
       return
     }
@@ -111,6 +125,7 @@ async function start() {
       }
     }
     for (const key of views.entries.keys()) views.close(key)
+    feed.reset()
     service.kill()
   })
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
@@ -119,6 +134,7 @@ async function start() {
   })
   // Child views belong to the current renderer session, including during development reloads.
   win.webContents.on('did-start-loading', () => {
+    feed.reset()
     for (const key of views.entries.keys()) views.close(key)
   })
   await request('init', root, builtin, device)
@@ -154,7 +170,7 @@ async function start() {
         })
         if (canceled || !filePaths.length) return null
         const result = await request('importApp', filePaths[0])
-        views.sync(result.catalog.apps)
+        syncViews(result.catalog.apps)
         return result
       }
       case 'name':
@@ -167,6 +183,14 @@ async function start() {
         return views.close(id)
       case 'tell':
         return views.tell(id, data, value)
+      case 'feedConfig':
+      case 'feedAuthorize':
+      case 'feedCancel': {
+        if (!isFeed(views.entries.get(feedId)?.info)) throw Error('X 已停用')
+        if (action === 'feedCancel') return feed.cancel()
+        if (action === 'feedAuthorize') return feed.authorize(id)
+        return feed.configure(id, data === true)
+      }
       case 'model': {
         const reply = await chat(id, data, value)
         if ('text' in reply) return reply.text
@@ -227,7 +251,8 @@ async function start() {
       case 'removeApp':
       case 'toggle': {
         const catalog = await request(action, ...args)
-        views.sync(catalog.apps)
+        syncViews(catalog.apps)
+        if (action === 'toggle' && id === feedId && !value) feed.reset(true)
         return catalog
       }
       default:

@@ -1,6 +1,14 @@
 <script setup lang="ts">
 defineProps<{ name: string; size?: number }>()
 const icons: Record<string, string> = {
+  layers: '<path d="m12 2 10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5"/>',
+  mail: '<path d="m3 9 9-6 9 6v10q0 2-2 2H5q-2 0-2-2zM3 9l9 6 9-6"/>',
+  bookmark: '<path d="M5 21V5q0-2 2-2h10q2 0 2 2v16l-7-4z"/>',
+  star: '<path d="m12 2 3 6.4 7 .9-5 5 1.2 7-6.2-3.4-6.2 3.4 1.2-7-5-5 7-.9z"/>',
+  heart: '<path d="M12 21 4 13C-2 6 7 0 12 6 17 0 26 6 20 13Z"/>',
+  chat: '<path d="M4 16a9 9 0 1 1 4 4l-5 1z"/>',
+  repost: '<path d="m2 8 4-4 4 4M6 4v12q0 3 3 3h3m10-3-4 4-4-4m4 4V8q0-3-3-3h-3"/>',
+  translate: '<path d="M2 5h12M8 2v3m3 0C10 10 7 14 3 16m2-8 5 6m2 7 5-12 5 12m-8-4h6"/>',
   help: '<circle cx="12" cy="12" r="9.5"/><path d="M9.2 9a2.8 2.8 0 1 1 4.4 2.3c-1.1.7-1.6 1.1-1.6 2.3M12 17v.1"/>',
   code: '<path d="M8 6 2 12l6 6M16 6l6 6-6 6m-2-15-4 18"/>',
   camera:'<path d="M4 7h3l2-3h6l2 3h3q2 0 2 2v9q0 2-2 2H4q-2 0-2-2V9q0-2 2-2M16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0"/>',

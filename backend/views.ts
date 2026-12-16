@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import appTheme from '../packages/ui/app-theme.css?raw'
 import scrollbars from '../packages/ui/scrollbars.css?raw'
 import type { AppInfo, Bounds } from '../packages/shared/model'
+import { isFeed } from '../packages/shared/feed'
 import { readCountdown } from '../packages/shared/widgets'
 type Entry = {
   view: WebContentsView
@@ -97,9 +98,14 @@ export class AppViews {
     bucket.setPermissionCheckHandler(() => false)
     bucket.setPermissionRequestHandler((_w, _p, cb) => cb(false))
     bucket.on('will-download', (e) => e.preventDefault())
-    bucket.webRequest.onBeforeRequest((d, cb) => cb({ cancel: !d.url.startsWith('awh://app/') }))
+    const feed = isFeed(info)
+    bucket.webRequest.onBeforeRequest((d, cb) => {
+      const image = d.resourceType === 'image' && d.url.startsWith('https://pbs.twimg.com/')
+      const video = d.resourceType === 'media' && d.url.startsWith('https://video.twimg.com/')
+      cb({ cancel: !(d.url.startsWith('awh://app/') || (feed && (image || video))) })
+    })
     const csp =
-      "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'"
+      "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:" + (feed ? " https://pbs.twimg.com; media-src https://video.twimg.com" : "") + "; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'"
     bucket.protocol.handle('awh', (req) => {
       const path = new URL(req.url).pathname
       if (path === '/main.js')
@@ -134,6 +140,7 @@ export class AppViews {
     wc.on('will-navigate', (e) => e.preventDefault())
     wc.on('will-attach-webview', (e) => e.preventDefault())
     wc.on('before-input-event', (e, k) => {
+      if (feed && k.key === 'Escape') return
       if (k.type === 'keyDown' && ((k.control && k.key.toLowerCase() === 'k') || k.key === 'Escape')) {
         e.preventDefault()
         this.emit('shortcut', k.key)

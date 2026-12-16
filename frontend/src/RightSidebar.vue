@@ -2,30 +2,40 @@
 import { computed, ref, watch } from 'vue'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
 import I from '../../packages/ui/Icon.vue'
+import { isFeed } from '../../packages/shared/feed'
+import FeedSidebar from './FeedSidebar.vue'
 import Assistant from './Assistant.vue'
 import { icon, useHub } from './store'
 
 const s = useHub()
 const app = computed(() => s.activeApp)
 const labels = {
+  profile: '博主资料',
   tasks: '今日待办',
   info: '应用信息',
   assistant: 'AI 助手',
 }
 type Tab = keyof typeof labels
 const tabs = computed<Tab[]>(() => {
+  if (isFeed(app.value)) return ['profile', 'info', 'assistant']
   if (s.active === 'plan' && app.value?.builtin) return ['tasks', 'info', 'assistant']
   return ['info', 'assistant']
 })
 const selected = ref<Tab>()
 const assistantTarget = computed(() => {
   if (s.modal === 'assistant') return '#assistant-dialog'
-  return app.value ? '#right-panel-assistant' : '#assistant-cache'
+  return app.value && !isFeed(app.value) ? '#right-panel-assistant' : '#assistant-cache'
 })
 const current = computed(() =>
   selected.value && tabs.value.includes(selected.value) ? selected.value : tabs.value[0]
 )
 watch(() => s.active, () => (selected.value = undefined))
+watch(() => s.feed.panel, tab => {
+  if (tab && isFeed(app.value)) {
+    selected.value = tab
+    s.feed.panel = undefined
+  }
+})
 watch(() => s.token, () => (selected.value = 'assistant'))
 
 function moveTab(event: KeyboardEvent) {
@@ -73,7 +83,8 @@ function moveTab(event: KeyboardEvent) {
       :class="tab === 'assistant' ? 'conversation' : 'content scroll'"
     >
       <template v-if="s.rightOpen && current === tab">
-        <template v-if="tab === 'tasks'">
+        <FeedSidebar v-if="isFeed(app)" :tab="tab" />
+        <template v-else-if="tab === 'tasks'">
           <button class="item blue" @click="s.edit('plan')"><I name="plus" />新建待办</button>
           <button v-for="task in s.tasks" :key="task.id" class="item" @click="s.edit('plan', task)">
             <time class="muted">{{ task.time || '全天' }}{{ task.end ? '–' + task.end : '' }}</time>
@@ -93,9 +104,9 @@ function moveTab(event: KeyboardEvent) {
     </div>
   </aside>
   <!-- Keep a single conversation alive across the app sidebar and the workspace dialog. -->
-  <div v-else id="assistant-cache" hidden></div>
+  <div v-if="!app || isFeed(app)" id="assistant-cache" hidden></div>
   <Teleport defer :to="assistantTarget">
-    <Assistant :visible="s.modal === 'assistant' || (!!app && s.rightOpen && current === 'assistant')" />
+    <Assistant :visible="s.modal === 'assistant' || (!!app && !isFeed(app) && s.rightOpen && current === 'assistant')" />
   </Teleport>
 </template>
 

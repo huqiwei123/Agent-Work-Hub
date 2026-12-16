@@ -14,7 +14,7 @@
     "build": "pnpm apps && electron-vite build",
     "start": "electron .",
     "test": "node --test tests/*.test.mjs",
-    "e2e": "node tests/desktop.mjs",
+    "e2e": "node tests/desktop.mjs && node tests/feed-desktop.mjs",
     "pack:win": "pnpm build && electron-builder --win --x64 --dir",
     "release:win": "pnpm build && electron-builder --win nsis --x64 --publish never"
   },

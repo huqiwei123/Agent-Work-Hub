@@ -71,7 +71,7 @@ function selectApp(id: string) {
           />
         </label>
         <small
-          >{{ widget.countdown ? '倒计时' : widget.id.startsWith('plan:') ? '工作规划' : '应用快捷入口' }} ·
+          >{{ widget.id === 'app:x-feed' ? '最新动态' : widget.countdown ? '倒计时' : widget.id.startsWith('plan:') ? '工作规划' : '应用快捷入口' }} ·
           {{ sizes[widget.size] }}</small
         >
         <div class="preview" inert aria-hidden="true">

@@ -1,3 +1,5 @@
+import { feedSession } from './feed'
+import { feedId, isFeed } from '../../packages/shared/feed'
 import { defineStore } from 'pinia'
 import { validAvatar } from './avatars'
 import { ref, computed, shallowRef, watch } from 'vue'
@@ -31,6 +33,7 @@ export function icon(id: string): string {
   return useHub().find(id)?.iconImage ?? (id === 'plan' ? './plan.png' : './code.svg')
 }
 export const useHub = defineStore('hub', () => {
+  const feed = feedSession()
   const apps = ref<AppInfo[]>([]),
     issues = ref<string[]>([]),
     root = ref('')
@@ -192,6 +195,7 @@ export const useHub = defineStore('hub', () => {
     items.value[id] = enabled(id) && find(id)?.builtin ? await call('get', id) : []
   }
   async function applyCatalog(c: Catalog) {
+    const previousFeed = find(feedId)
     apps.value = c.apps
     issues.value = c.issues
     root.value = c.root
@@ -199,6 +203,13 @@ export const useHub = defineStore('hub', () => {
     tabs.value = tabs.value.filter(ok)
     if (!ok(active.value)) navigate('market')
     await Promise.all(Object.keys(items.value).map(refresh))
+    const reader = find(feedId)
+    if (!isFeed(reader)) {
+      feed.reset()
+      if (modal.value === 'feed') modal.value = ''
+    } else if (!isFeed(previousFeed) || reader?.hash !== previousFeed?.hash) {
+      await call('open', feedId).catch(fail)
+    }
   }
   async function init() {
     const settings = await call('settings')
@@ -239,6 +250,8 @@ export const useHub = defineStore('hub', () => {
     if (!tabs.value.includes(id))
       id === 'market' ? tabs.value.splice(1, 0, id) : tabs.value.push(id)
     modal.value = ''
+    if (id === feedId && active.value !== id && isFeed(find(id))) void feed.tell('opened')
+    if (active.value === feedId && id !== feedId && isFeed(find(feedId))) void feed.tell('hidden')
     active.value = id
     if (root.value) {
       try {
@@ -264,7 +277,14 @@ export const useHub = defineStore('hub', () => {
     const index = tabs.value.indexOf(id)
     if (index >= 0) tabs.value.splice(index, 1)
     if (active.value === id) navigate(tabs.value[Math.max(index - 1, 0)])
-    if (id !== 'market' && !pinnedTimers.value.has(id)) void call('close', id)
+    if (id !== 'market' && !isFeed(find(id)) && !pinnedTimers.value.has(id)) void call('close', id)
+  }
+  async function openFeed(type: string, payload?: string) {
+    if (!isFeed(find(feedId))) return
+    page.value = undefined
+    navigate(feedId)
+    await call('open', feedId)
+    await feed.tell(type, payload)
   }
   function manage(app: AppInfo, action: 'app' | 'removeApp' = 'app') {
     selection.value = app
@@ -342,6 +362,25 @@ export const useHub = defineStore('hub', () => {
       if (type === 'shortcut') keyboard(payload)
       if (type === 'action') {
         const { id, type: action, data } = payload
+        if (id === feedId && isFeed(find(id))) {
+          if (action === 'feed-preview') feed.preview.value = data
+          if (action === 'feed-alert') {
+            feed.alerts.value = [data, ...feed.alerts.value.filter(a => a.id !== data.id)].slice(0, 20)
+            toast(data.name + ' 发布了 ' + data.count + ' 条新推文')
+          }
+          if (active.value !== id) return
+          if (action === 'feed-connect' || action === 'feed-ai') {
+            feed.connection.value = action === 'feed-connect' ? data : undefined
+            feed.prompt.value = action === 'feed-ai' ? data : undefined
+            show('feed')
+          }
+          if (action === 'feed-panel') {
+            rightOpen.value = true
+            feed.panel.value = 'profile'
+          }
+          if (action === 'feed-close') rightOpen.value = false
+          return
+        }
         if (action === 'edit') edit(id, data)
         if (action === 'assistant') ask('帮我安排今天的工作')
       }
@@ -350,6 +389,8 @@ export const useHub = defineStore('hub', () => {
     }
   })
   return {
+    feed,
+    openFeed,
     page,
     configAppId,
     configureApp,

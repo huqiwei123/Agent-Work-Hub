@@ -52,7 +52,7 @@ const validate = new Ajv().compile<Manifest>({
     permissions: {
       type: 'array',
       uniqueItems: true,
-      items: { enum: ['storage.read', 'storage.write'] },
+      items: { enum: ['storage.read', 'storage.write', 'feed.read'] },
     },
   },
 })
@@ -112,7 +112,7 @@ function save(path: string, value: unknown) {
   renameSync(temp, path)
 }
 const reservedIds = new Set(['home', 'market', 'settings', 'bot', 'folder', 'constructor', 'prototype'])
-function readManifest(file: string, directoryName?: string) {
+function readManifest(file: string, directoryName?: string, builtin = false) {
   let manifest: unknown
   try {
     manifest = json(file, null)
@@ -122,6 +122,8 @@ function readManifest(file: string, directoryName?: string) {
   }
   if (!validate(manifest) || !manifest.name.trim())
     throw Error('应用清单无效，请检查 manifest.json 的字段和 API 版本')
+  if (manifest.permissions.includes('feed.read') && (!builtin || manifest.id !== 'x-feed'))
+    throw Error('订阅读取权限仅限内置 X 应用')
   if (directoryName !== undefined && manifest.id !== directoryName)
     throw Error('应用目录名与 manifest.json 中的 ID 不一致')
   if (reservedIds.has(manifest.id)) throw Error('应用 ID 与工作台冲突')
@@ -279,7 +281,7 @@ export class Workspace {
         try {
           const location = join(base, dir.name)
           checked(location, true)
-          const manifest = readManifest(join(location, 'manifest.json'), dir.name)
+          const manifest = readManifest(join(location, 'manifest.json'), dir.name, builtin)
           const { id } = manifest
           if (next.has(id)) throw Error('应用 ID 冲突')
           const js = bytes(join(location, 'main.js'))
@@ -294,7 +296,7 @@ export class Workspace {
           const active = builtin
             ? enabled === null
               ? id === 'plan'
-              : enabled.includes(id)
+              : enabled.includes(id) && (id !== 'x-feed' || trust[id] === hash)
             : Array.isArray(enabled) && enabled.includes(id) && trust[id] === hash
           const info: AppInfo = { ...manifest, builtin, enabled: active, hash }
           const icon = readIcon(location)

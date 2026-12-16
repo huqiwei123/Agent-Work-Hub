@@ -72,9 +72,12 @@ async function choose(event: Event, id: WidgetId) {
       <span>已授权</span>
       <small>{{
         app.permissions
-          .map((p) => (p === 'storage.read' ? '读取应用数据' : '写入应用数据'))
+          .map((p) => (p === 'feed.read' ? '联网读取推文和媒体' : p === 'storage.read' ? '读取应用数据' : '写入应用数据'))
           .join('、') || '无'
       }}</small>
+    </div>
+    <div v-if="app.builtin && app.id === 'x-feed'" class="setting">
+      <span>同步与阅读</span><button class="btn" @click="s.openFeed('settings')">同步设置</button>
     </div>
     <p v-if="s.widgetError" role="alert">{{ s.widgetError }}</p>
     <template v-else>
@@ -88,7 +91,7 @@ async function choose(event: Event, id: WidgetId) {
           />
         </div>
         <label class="sp" :for="'show-' + widget.id">
-          {{ widget.countdown ? '倒计时' : widget.id.startsWith('app:') ? '快捷入口' : widget.title }}
+          {{ widget.countdown ? '倒计时' : widget.id.startsWith('app:') && app.id !== 'x-feed' ? '快捷入口' : widget.title }}
           <small>{{ sizes[widget.size] }}</small>
         </label>
         <button
@@ -113,7 +116,7 @@ async function choose(event: Event, id: WidgetId) {
           :id="'show-' + widget.id"
           type="checkbox"
           role="switch"
-          :aria-label="widget.countdown ? '倒计时' : widget.id.startsWith('app:') ? '快捷入口' : widget.title"
+          :aria-label="widget.countdown ? '倒计时' : widget.id.startsWith('app:') && app.id !== 'x-feed' ? '快捷入口' : widget.title"
           :checked="s.selectionLayout.some((item) => item.id === widget.id)"
           @change="s.toggleWidget(widget.id)"
         />
