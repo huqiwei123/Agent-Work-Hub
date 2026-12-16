@@ -1,4 +1,6 @@
 import { build, type ViteDevServer } from 'vite'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { existsSync } from 'node:fs'
 import vue from '@vitejs/plugin-vue'
 import { readdir, readFile, writeFile, copyFile, mkdir, rm } from 'node:fs/promises'
@@ -65,7 +67,11 @@ export async function buildApps(dev = false) {
 }
 
 export async function watchApps(server: ViteDevServer) {
-  await buildApps(true)
+  // Use the same Vue compiler mode as the release so X's digest never includes local paths.
+  const rebuild = () => promisify(execFile)(process.execPath, ['scripts/apps.mjs', '--dev'], {
+    env: { ...process.env, NODE_ENV: 'production' },
+  })
+  await rebuild()
   const roots = ['apps', 'local-apps', 'packages'].map((dir) => resolve(dir))
   server.watcher.add(roots)
   let timer: NodeJS.Timeout
@@ -78,7 +84,7 @@ export async function watchApps(server: ViteDevServer) {
     timer = setTimeout(() => {
       pending = pending
         .then(async () => {
-          await buildApps(true)
+          await rebuild()
           server.ws.send({ type: 'custom', event: 'awh:builtins' })
           console.log('[AWH] 已更新', relative(process.cwd(), file))
         })

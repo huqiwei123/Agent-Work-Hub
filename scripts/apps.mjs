@@ -1,3 +1,3 @@
 import { buildApps } from './bundles.ts'
 
-await buildApps()
+await buildApps(process.argv.includes('--dev'))
