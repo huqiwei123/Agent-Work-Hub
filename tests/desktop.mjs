@@ -19,6 +19,20 @@ const sideTab = (name) => page.locator('#right-sidebar').getByRole('tab', { name
 async function checkNoRightSidebar() {
   assert.equal(await page.locator('header [aria-controls="right-sidebar"], #right-sidebar').count(), 0)
 }
+async function checkHomeClock() {
+  const clock = page.locator('.hero time')
+  const { time, label, title } = await clock.evaluate((el) => ({
+    time: el.dateTime, label: el.ariaLabel, title: el.title,
+  }))
+  assert.match(time, /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/)
+  assert.equal(label, time)
+  assert.match(title, /星期/)
+  const digits = clock.locator('svg path')
+  assert.equal(await digits.count(), 8)
+  const last = await digits.last().getAttribute('d')
+  await page.waitForFunction((path) =>
+    document.querySelector('.hero time svg:last-of-type path').getAttribute('d') !== path, last)
+}
 async function verifyHomeAssistant() {
   await checkNoRightSidebar()
   await page.locator('.hero .ask input').fill('搜索侧栏测试')
@@ -507,6 +521,7 @@ async function checkDropdown(select, name) {
 try {
   await run()
   await shot('home')
+  await checkHomeClock()
   const weekArrows = page.getByRole('group', { name: '切换周' })
   await weekArrows.getByTitle('上周').hover()
   await checkGlass(weekArrows.getByTitle('上周'))
