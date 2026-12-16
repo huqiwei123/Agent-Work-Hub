@@ -9,6 +9,7 @@ const groups = computed(() => [
   { name: '常用', favorite: true, apps: s.favorites },
   { name: '我的应用', favorite: false, apps: s.loaded },
 ])
+const expanded = ref(true)
 const selectedFavorite = ref('')
 watch(() => s.favorites, (apps) => {
   if (!apps.some((app) => app.id === selectedFavorite.value)) selectedFavorite.value = ''
@@ -19,7 +20,8 @@ function open(id: string, favorite: boolean) {
 }
 function entryClass(id: string, favorite: boolean) {
   if (s.active !== id) return
-  return favorite === (selectedFavorite.value === id) ? 'active' : 'alternate'
+  const highlightFavorite = expanded.value && selectedFavorite.value === id
+  return favorite === highlightFavorite ? 'active' : 'alternate'
 }
 
 let press: { event: PointerEvent; app: AppInfo; favorite: boolean } | undefined
@@ -56,6 +58,7 @@ async function drop(event: PointerEvent) {
   if (!changed) return
   await s.setFavorite(app.id, !favorite)
   if (!favorite) {
+    expanded.value = true
     await nextTick()
     document.querySelector(`.favorites [data-app="${app.id}"]`)?.scrollIntoView({ block: 'nearest' })
   }
@@ -88,17 +91,34 @@ function escape(event: KeyboardEvent) {
         removing: group.favorite && drag && !drag.inside && press?.favorite,
       }"
     >
-      <div v-if="!s.mini || !group.favorite" class="r cap">
+      <button
+        v-if="group.favorite"
+        class="r cap"
+        aria-label="常用"
+        aria-controls="favorite-apps"
+        :aria-expanded="expanded"
+        :title="expanded ? '收起常用' : '展开常用'"
+        @click="expanded = !expanded"
+      >
         <template v-if="!s.mini">{{ group.name }}<span class="sp"></span></template>
-        <button v-if="!group.favorite" title="添加应用" @click="s.navigate('market')">
+        <span v-if="!s.mini && drag && press?.favorite && !drag.inside">松开移除</span>
+        <I v-else :name="expanded ? 'down' : 'right'" :size="16" />
+      </button>
+      <div v-else class="r cap">
+        <template v-if="!s.mini">{{ group.name }}<span class="sp"></span></template>
+        <button title="添加应用" @click="s.navigate('market')">
           <I name="plus" :size="16" />
         </button>
-        <span v-else-if="drag && press?.favorite && !drag.inside">松开移除</span>
       </div>
-      <div v-if="group.favorite && !group.apps.length" class="r favorite-empty" :title="s.mini ? '常用' : undefined">
-        <span v-if="!s.mini">拖动应用到这里</span>
-      </div>
-      <div v-else class="scroll" :class="{ 'sp appList': !group.favorite }">
+      <div
+        v-show="!group.favorite || expanded"
+        :id="group.favorite ? 'favorite-apps' : undefined"
+        class="scroll"
+        :class="{ 'sp appList': !group.favorite }"
+      >
+        <div v-if="group.favorite && !group.apps.length" class="r favorite-empty" :title="s.mini ? '常用' : undefined">
+          <span v-if="!s.mini">拖动应用到这里</span>
+        </div>
         <button
           v-for="app in group.apps"
           :key="app.id"
