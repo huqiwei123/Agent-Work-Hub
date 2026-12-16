@@ -2,6 +2,7 @@
 import I from '../../packages/ui/Icon.vue'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
 import TaskRow from '../../packages/ui/TaskRow.vue'
+import DatePicker from './DatePicker.vue'
 import { dayKey, offset, week, weekdays, tags, type Item } from '../../packages/shared/model'
 import { ref, computed, onUnmounted } from 'vue'
 const p = defineProps<{ items: Item[]; save: (items: Item[]) => Promise<boolean> }>()
@@ -74,10 +75,7 @@ function toggle(t: Item) {
     </div>
     <template v-if="tab === 0">
       <div class="r month">
-        {{ date.slice(0, 4) }} 年 {{ +date.slice(5, 7) }} 月
-        <label class="datepick"
-          ><I name="down" :size="15" /><input v-model="date" type="date" aria-label="选择日期"
-        /></label>
+        <DatePicker v-model="date" />
         <div class="sp"></div>
         <GlassTrack actions class="chevs" aria-label="切换周">
           <button title="上周" @click="date = offset(date, -7)"><I name="left" :size="16" /></button

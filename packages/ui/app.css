@@ -194,23 +194,6 @@ select:not([multiple], [size]:not([size='1'])) {
   font-size: 16px;
   font-weight: 580;
 }
-.datepick {
-  position: relative;
-}
-.datepick input {
-  position: absolute;
-  inset: 0;
-  width: 20px;
-  opacity: 0;
-  padding: 0 !important;
-}
-.datepick ::-webkit-calendar-picker-indicator {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  cursor: pointer;
-}
 .planner .week .datecell {
   padding: 0;
 }
