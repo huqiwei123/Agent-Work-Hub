@@ -24,6 +24,11 @@ async function checkHostPage(name) {
   await page.locator('.sidebar > .nav.active').getByText(name, { exact: true }).waitFor()
   assert.deepEqual(await page.locator('header .tab .cut').allTextContents(), ['工作规划'])
   assert.equal(await page.locator('header .tab.live, header .tab [aria-current]').count(), 0)
+  const work = page.locator('.work')
+  await checkMainInset(work)
+  const content = page.locator('.work > :first-child')
+  assert.deepEqual(await content.boundingBox(), await work.boundingBox())
+  assert.equal(await content.evaluate(el => getComputedStyle(el).borderRadius), '0px')
 }
 async function checkClock() {
   const clock = page.locator('time.date')
@@ -42,20 +47,18 @@ async function checkClock() {
   await page.waitForFunction((path) =>
     document.querySelector('time.date span:last-child svg:last-of-type path').getAttribute('d') !== path, last)
 }
-async function checkHomeInset() {
-  const frame = await page.locator('.home').evaluate((el) => {
-    const outer = el.closest('.work').getBoundingClientRect()
-    const inner = el.getBoundingClientRect()
-    const edge = getComputedStyle(el.parentElement, '::after')
+async function checkMainInset(target) {
+  const frame = await target.evaluate((el) => {
+    const edge = getComputedStyle(el, '::after')
     return {
-      gaps: [inner.top - outer.top, inner.left - outer.left, outer.right - inner.right, outer.bottom - inner.bottom],
-      radius: parseFloat(getComputedStyle(el).borderRadius),
+      inset: edge.inset,
+      radius: edge.borderRadius,
       shadow: edge.boxShadow,
       events: edge.pointerEvents,
     }
   })
-  assert.ok(frame.gaps.every(gap => gap > 0 && Math.abs(gap - frame.gaps[0]) < 1))
-  assert.ok(frame.radius > 0)
+  assert.equal(frame.inset, '0px')
+  assert.equal(frame.radius, '0px')
   assert.match(frame.shadow, /inset/)
   assert.equal(frame.events, 'none')
 }
@@ -800,6 +803,7 @@ async function checkAppTheme(view, dark) {
     dark ? 'dark' : 'light',
     { timeout: 2500, polling: 100 }
   )
+  await checkMainInset(view.locator('html'))
   const style = await view.evaluate(() => {
     const root = getComputedStyle(document.documentElement)
     return { foreground: root.color, background: root.backgroundColor }
@@ -847,7 +851,6 @@ async function checkDropdown(select, name) {
 try {
   await run()
   await shot('home')
-  await checkHomeInset()
   await checkClock()
   await verifyHomePlan()
   const wallpaper = await page.locator('.hero .land').getAttribute('src')
@@ -1004,6 +1007,7 @@ try {
   await click('.workspace')
   await menu.getByText('个人资料').click()
   const pref = page.locator('.prefs')
+  await checkMainInset(pref.locator('.prefcontent'))
   const category = (name) => pref.locator('nav').getByText(name, { exact: true }).click()
   const editProfile = () => page.getByRole('button', { name: '编辑', exact: true })
   const saveProfile = () => page.getByRole('button', { name: '保存', exact: true })
@@ -1152,7 +1156,7 @@ try {
   await page.keyboard.press('Escape')
   await page.locator('.hero img[src$="train.webp"]').evaluate((img) => img.decode())
   await shot('dark-home')
-  await checkHomeInset()
+  await checkMainInset(page.locator('.work'))
   await page.locator('.hero').screenshot({ path: 'test-results/train-banner.png', scale: 'css' })
   await click('.workspace')
   await menu.getByText('个人资料').click()
@@ -1664,6 +1668,7 @@ try {
   await click('#user-menu button:has-text("退出登录")')
   await click('.modal .primary')
   await page.getByText('使用本机账号登录').waitFor()
+  await checkMainInset(page.locator('main.welcome'))
   assert.equal((await findApp()).length, 0)
   await page.reload()
   await page.getByText('使用本机账号登录').click()
