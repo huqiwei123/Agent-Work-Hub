@@ -67,10 +67,7 @@ export async function buildApps(dev = false) {
 }
 
 export async function watchApps(server: ViteDevServer) {
-  // Use the same Vue compiler mode as the release so X's digest never includes local paths.
-  const rebuild = () => promisify(execFile)(process.execPath, ['scripts/apps.mjs', '--dev'], {
-    env: { ...process.env, NODE_ENV: 'production' },
-  })
+  const rebuild = () => promisify(execFile)(process.execPath, ['scripts/apps.mjs', '--dev'])
   await rebuild()
   const roots = ['apps', 'local-apps', 'packages'].map((dir) => resolve(dir))
   server.watcher.add(roots)
