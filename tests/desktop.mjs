@@ -19,6 +19,11 @@ const sideTab = (name) => page.locator('#right-sidebar').getByRole('tab', { name
 async function checkNoRightSidebar() {
   assert.equal(await page.locator('header [aria-controls="right-sidebar"], #right-sidebar').count(), 0)
 }
+async function checkHostPage(name) {
+  await page.locator('.sidebar > .nav.active').getByText(name, { exact: true }).waitFor()
+  assert.deepEqual(await page.locator('header .tab .cut').allTextContents(), ['工作规划'])
+  assert.equal(await page.locator('header .tab.live, header .tab [aria-current]').count(), 0)
+}
 async function checkHomeClock() {
   const clock = page.locator('.hero time')
   const { dateTime, label } = await clock.evaluate((el) => ({ dateTime: el.dateTime, label: el.ariaLabel }))
@@ -42,7 +47,7 @@ async function verifyHomeAssistant() {
   await page.locator('.hero .ask input').press('Enter')
   const dialog = page.locator('.agent')
   assert.equal(await page.locator('dialog[open]').count(), 0)
-  await page.locator('.tab.live').getByText('智能体').waitFor()
+  await checkHostPage('智能体')
   await dialog.getByText('没有找到相关任务。').waitFor()
   await dialog.locator('.compose textarea').fill('今天5点开一个小时的会议')
   await dialog.locator('.compose .send').click()
@@ -55,7 +60,6 @@ async function verifyHomeAssistant() {
   await dialog.getByTitle('新对话').click()
   await dialog.getByText('今天想做点什么？').waitFor()
   await go('工作台')
-  await click('[aria-label=关闭智能体]')
   await checkNoRightSidebar()
 }
 async function verifyModelPreferences() {
@@ -658,6 +662,7 @@ try {
   await run()
   await shot('home')
   await checkHomeClock()
+  await checkHostPage('工作台')
   assert.equal(await page.locator('.board').count(), 0)
   assert.equal(await page.locator('.sidebar > .nav[title=工作台] + .nav[title=组件台]').count(), 1)
   await go('组件台')
@@ -668,9 +673,9 @@ try {
   await click('[title=后退]')
   await page.locator('.hero').waitFor()
   await click('[title=前进]')
-  await page.locator('.tab.live').getByText('组件台').waitFor()
+  await page.locator('.board').waitFor()
   await go('组件台')
-  assert.equal(await page.getByLabel('关闭组件台').count(), 1)
+  await checkHostPage('组件台')
   const weekArrows = page.getByRole('group', { name: '切换周' })
   await weekArrows.getByTitle('上周').hover()
   await checkGlass(weekArrows.getByTitle('上周'))
@@ -681,8 +686,10 @@ try {
   await page.keyboard.press('Tab')
   await checkGlass(weekArrows.getByTitle('下周'))
   await verifyWidgets()
+  await go('文件中心')
+  await page.locator('.files').waitFor()
+  await checkHostPage('文件中心')
   await go('工作台')
-  await click('[aria-label=关闭组件台]')
   await verifyFavorites()
   const menu = page.locator('#user-menu')
   const checkUserArea = async (compact = false) => {
@@ -1020,7 +1027,7 @@ try {
   await shot('market')
   await checkMarketGlass()
   await checkCardTilt(page.locator('.market .product').first())
-  await checkGlass(page.locator('.tab.live'))
+  await checkHostPage('应用市场')
   const filters = page.getByRole('group', { name: '应用筛选' })
   const official = filters.getByText('官方内置')
   await official.click()
@@ -1100,6 +1107,7 @@ try {
   await pref.getByRole('switch', { name: '快捷入口' }).uncheck()
   await page.keyboard.press('Escape')
   await go('出差准备')
+  await checkGlass(page.locator('header .tab.live'))
   await page.waitForTimeout(500)
   const custom = app
     .context()
@@ -1536,6 +1544,8 @@ try {
   await go('应用市场')
   // Set up an empty planner in this test workspace without uninstalling it.
   await click('[aria-label=关闭工作规划]')
+  await page.locator('.market').waitFor()
+  assert.equal(await page.locator('header .tab').count(), 0)
   await page.evaluate(() => window.desktop.call('put', 'plan', []))
   const currentFavorites = page.getByRole('group', { name: '常用', exact: true })
   const favoriteList = currentFavorites.getByTitle('出差准备')
@@ -1569,6 +1579,8 @@ try {
     items.map((el) => getComputedStyle(el).textAlign)), ['center', 'center'])
   await cleanPlan.screenshot({ path: 'test-results/plan-empty.png', scale: 'css' })
   await click('[aria-label=关闭工作规划]')
+  await page.locator('.hero').waitFor()
+  assert.equal(await page.locator('header .tab').count(), 0)
   const cleanList = await openAppView('出差准备')
   await cleanList.getByText('还没有记录', { exact: false }).waitFor()
   await click('[aria-label=关闭出差准备]')

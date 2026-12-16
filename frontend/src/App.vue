@@ -69,8 +69,7 @@ const nav = [
   ['bot', 'bot', '智能体'],
   ['folder', 'folder', '文件中心'],
 ]
-const navItem = (id: string) => nav.find(([key]) => key === id)
-const title = (id: string) => navItem(id)?.[2] || s.find(id)?.name
+const title = (id: string) => s.find(id)?.name
 function go(id: string) {
   s.navigate(id)
 }
@@ -251,22 +250,17 @@ onMounted(async () => {
             <I name="right" :size="17" />
           </button>
         </GlassTrack>
-        <GlassTrack class="tabs" aria-label="应用标签">
+        <GlassTrack v-if="s.ready && s.tabs.length" class="tabs" aria-label="应用标签">
           <div v-for="id in s.tabs" :key="id" class="tab" :class="{ live: id === s.active }">
             <button
               class="r"
               :aria-current="id === s.active ? 'page' : undefined"
               @click="go(id)"
             >
-              <I
-                v-if="!s.find(id)"
-                :name="id === 'home' ? 'home' : navItem(id)?.[1] || id"
-                :size="16"
-              /><img v-else class="app-icon" :src="icon(id)" width="16" alt="" /><span class="cut">{{
-                title(id)
-              }}</span>
+              <img class="app-icon" :src="icon(id)" width="16" alt="" />
+              <span class="cut">{{ title(id) }}</span>
             </button>
-            <button v-if="id !== 'home'" :aria-label="'关闭' + title(id)" @click="s.close(id)">
+            <button :aria-label="'关闭' + title(id)" @click="s.close(id)">
               <I name="close" :size="13" />
             </button>
           </div>
