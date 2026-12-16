@@ -84,7 +84,7 @@ function submit() {
             :key="i"
             :width="glyphs[char].width"
             height="17"
-            :class="{ separator: '年月日:'.includes(char), seconds: index === 1 && i > 5 }"
+            :class="{ separator: '年月日:'.includes(char) }"
             fill="currentColor"
           >
             <path :d="glyphs[char].path" />
@@ -129,9 +129,6 @@ function submit() {
 .separator {
   margin-inline: 1px;
   opacity: .7;
-}
-.seconds {
-  color: color-mix(in srgb, var(--blue) 68%, currentColor);
 }
 .date small {
   margin-left: 4px;
