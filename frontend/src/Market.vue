@@ -7,14 +7,14 @@ import CardIcon from './CardIcon.vue'
 import I from '../../packages/ui/Icon.vue'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
 const s = useHub(),
-  filter = ref(0),
+  filter = ref('全部应用'),
   q = ref('')
 const uploading = ref(false)
 const shelf = ref<HTMLElement>()
 const list = computed(() =>
   s.apps.filter(
     (a) =>
-      [true, a.builtin, !a.bundled, a.enabled][filter.value] &&
+      (filter.value === '全部应用' || (filter.value === '已安装' ? a.enabled : appSource(a) === filter.value)) &&
       (a.name + a.id).toLowerCase().includes(q.value.trim().toLowerCase())
   )
 )
@@ -33,7 +33,7 @@ async function upload() {
     const result: { id: string; catalog: Catalog } | null = await call('importApp')
     if (!result) return
     await s.applyCatalog(result.catalog)
-    filter.value = 2
+    filter.value = '本地应用'
     q.value = ''
     await nextTick()
     const card = shelf.value?.querySelector('[data-app="' + result.id + '"]')
@@ -70,10 +70,10 @@ async function upload() {
     <div class="switch">
       <GlassTrack class="segments" aria-label="应用筛选">
         <button
-          v-for="(title, i) in ['全部应用', '官方内置', '本地应用', '已安装']"
-          :key="i"
-          :aria-pressed="filter === i"
-          @click="filter = i"
+          v-for="title in ['全部应用', '官方内置', '第三方应用', '本地应用', '已安装']"
+          :key="title"
+          :aria-pressed="filter === title"
+          @click="filter = title"
         >
           {{ title }}
         </button>

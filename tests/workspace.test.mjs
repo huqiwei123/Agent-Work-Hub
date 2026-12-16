@@ -8,10 +8,12 @@ import { dayKey } from '../packages/shared/model.ts'
 import { schedule } from '../packages/shared/schedule.ts'
 function setup() {
   const root = mkdtempSync(join(tmpdir(), 'awh-test-'))
-  const builtin = join(root, 'builtin')
+  const builtin = join(root, 'builtin-apps')
+  const thirdParty = join(root, 'third-party-apps')
   mkdirSync(builtin)
+  mkdirSync(thirdParty)
   const w = new Workspace(root, builtin, root)
-  return { root, builtin, w }
+  return { root, builtin, thirdParty, w }
 }
 function add(base, id, permissions = ['storage.read', 'storage.write']) {
   const dir = join(base, id)
@@ -403,14 +405,31 @@ test('local planner retains task IDs and skips finished tasks and other dates', 
   assert.equal(schedule(tasks, day, new Date(day + 'T22:00:00')).length, 0)
 })
 
-test('only the approved optional X bundle can use feed.read', () => {
-  const { root, builtin, w } = setup()
+test('third-party packages require approval and cannot be overwritten by local imports', () => {
+  const { root, thirdParty, w } = setup()
+  add(thirdParty, 'reader')
+  const copy = add(root, 'reader')
+  const [reader] = w.scan().apps
+  assert.equal(reader.builtin, false)
+  assert.equal(reader.bundled, true)
+  assert.equal(reader.enabled, false)
+  assert.throws(() => w.importApp(join(copy, 'manifest.json')), /冲突/)
+  w.enable(reader.id, reader.hash, true)
+  assert.equal(w.app(reader.id).info.enabled, true)
+  w.enable(reader.id, reader.hash, false)
+  assert.equal(w.scan().apps[0].enabled, false)
+})
+test('only the approved third-party X bundle can use feed.read', () => {
+  const { root, builtin, thirdParty, w } = setup()
   const permissions = ['storage.read', 'storage.write', 'feed.read']
   const local = add(root, 'x-feed', permissions)
   assert.throws(() => w.importApp(join(local, 'manifest.json')), /仅限随软件分发/)
   add(w.appsDir, 'x-feed', permissions)
   assert.equal(w.scan().apps.length, 0)
-  const dir = add(builtin, 'x-feed', permissions)
+  add(builtin, 'x-feed', permissions)
+  add(thirdParty, 'other', permissions)
+  assert.equal(w.scan().apps.length, 0)
+  const dir = add(thirdParty, 'x-feed', permissions)
   const [reader] = w.scan().apps
   assert.equal(reader.builtin, false)
   assert.equal(reader.bundled, true)

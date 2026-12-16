@@ -113,7 +113,7 @@ function save(path: string, value: unknown) {
   renameSync(temp, path)
 }
 const reservedIds = new Set(['home', 'market', 'settings', 'bot', 'folder', 'constructor', 'prototype'])
-function readManifest(file: string, directoryName?: string, bundled = false) {
+function readManifest(file: string, directoryName?: string, thirdParty = false) {
   let manifest: unknown
   try {
     manifest = json(file, null)
@@ -123,7 +123,7 @@ function readManifest(file: string, directoryName?: string, bundled = false) {
   }
   if (!validate(manifest) || !manifest.name.trim())
     throw Error('应用清单无效，请检查 manifest.json 的字段和 API 版本')
-  if (manifest.permissions.includes('feed.read') && (!bundled || manifest.id !== feedId))
+  if (manifest.permissions.includes('feed.read') && (!thirdParty || manifest.id !== feedId))
     throw Error('订阅读取权限仅限随软件分发的 X 应用')
   if (directoryName !== undefined && manifest.id !== directoryName)
     throw Error('应用目录名与 manifest.json 中的 ID 不一致')
@@ -172,11 +172,13 @@ export class Workspace {
   trusted: string
   root: string
   builtin: string
+  thirdParty: string
   bundles = new Map<string, Bundle>()
   private seedPlan = false
   constructor(root: string, builtin: string, device: string) {
     this.root = root
     this.builtin = builtin
+    this.thirdParty = join(dirname(builtin), 'third-party-apps')
     const dir = directory(root, '.awh')
     this.config = directory(dir, 'config')
     this.appsDir = directory(dir, 'apps')
@@ -241,7 +243,8 @@ export class Workspace {
     checked(dirname(this.appsDir), true)
     checked(this.appsDir, true)
     const target = join(this.appsDir, id)
-    if (existsSync(join(this.builtin, id))) throw Error('应用 ID 与随软件分发的应用冲突')
+    if (existsSync(join(this.builtin, id)) || existsSync(join(this.thirdParty, id)))
+      throw Error('应用 ID 与随软件分发的应用冲突')
     if (existsSync(target)) throw Error('该应用已在应用目录中，未覆盖已有文件')
 
     // The watcher ignores hidden folders until the complete package is published.
@@ -278,17 +281,17 @@ export class Workspace {
     const enabled = json(this.stateFile, null)
     const trust = json(this.trusted, {})
     const next = new Map<string, Bundle>()
-    for (const [base, bundled] of [
-      [this.builtin, true],
-      [this.appsDir, false],
-    ] as const) {
+    for (const base of [this.builtin, this.thirdParty, this.appsDir]) {
+      if (base === this.thirdParty && !existsSync(base)) continue
+      const builtin = base === this.builtin
+      const bundled = base !== this.appsDir
       checked(base, true)
       for (const dir of readdirSync(base, { withFileTypes: true })) {
         if (!dir.isDirectory() || dir.name.startsWith('.')) continue
         try {
           const location = join(base, dir.name)
           checked(location, true)
-          const manifest = readManifest(join(location, 'manifest.json'), dir.name, bundled)
+          const manifest = readManifest(join(location, 'manifest.json'), dir.name, base === this.thirdParty)
           const { id } = manifest
           if (next.has(id)) throw Error('应用 ID 冲突')
           const js = bytes(join(location, 'main.js'))
@@ -300,7 +303,6 @@ export class Workspace {
             .update(js)
             .update(css)
             .digest('hex')
-          const builtin = bundled && id !== feedId
           const active = builtin || (Array.isArray(enabled) && enabled.includes(id) && trust[id] === hash)
           const info: AppInfo = { ...manifest, bundled, builtin, enabled: active, hash }
           const icon = readIcon(location)
