@@ -10,7 +10,8 @@ import ProfileEditor from './ProfileEditor.vue'
 import SettingsActions from './SettingsActions.vue'
 import WidgetSettings from './WidgetSettings.vue'
 import AppSettings from './AppSettings.vue'
-import { chatEndpoint } from '../../packages/shared/chatEndpoint'
+import ModelSettings from './ModelSettings.vue'
+import { newConnection, type Connection } from '../../packages/shared/agent'
 
 const s = useHub()
 const pages: Record<Exclude<Page, 'appConfig'>, [string, string]> = {
@@ -41,6 +42,7 @@ const busy = ref(false),
   error = ref(''),
   editingProfile = ref(false)
 const editButton = ref<HTMLButtonElement>()
+const chosen = ref<Connection>()
 const state = () => ({
   profile: { ...s.profile },
   agent: { ...s.agent },
@@ -49,7 +51,7 @@ const state = () => ({
   appearance: { ...s.appearance },
   habits: { ...s.habits },
   alerts: { ...s.alerts },
-  model: { ...s.model },
+  model: { ...(chosen.value ?? s.model) },
 })
 const d = ref(state())
 const dirty = computed(() => JSON.stringify(d.value) !== JSON.stringify(state()))
@@ -105,22 +107,14 @@ function discard() {
   s.page = target
 }
 defineExpose({ back })
-async function test() {
-  busy.value = true
-  error.value = ''
-  try {
-    const url = chatEndpoint(d.value.model.url)
-    const model = d.value.model.model.trim()
-    if (!model) throw Error('请输入模型名称')
-    d.value.model.url = url
-    await call('model', { ...d.value.model, model }, '连接测试，请回复 OK。')
-    s.toast('模型连接成功')
-  } catch (e) {
-    const message = e instanceof Error ? e.message : String(e)
-    error.value = message.replace(/^Error invoking remote method 'host': (?:Error: )?/, '')
-  } finally {
-    busy.value = false
-  }
+function chooseConnection(c?: Connection) {
+  chosen.value = c ?? { ...newConnection(), primary: !s.connections.length }
+  reset()
+}
+async function removeConnection() {
+  s.connections = await call('deleteConnection', d.value.model.id)
+  chooseConnection(s.model)
+  s.share = { ...shareDefaults }
 }
 async function save(exit = false) {
   if (busy.value || (page.value === 'profile' && !editingProfile.value)) return
@@ -150,12 +144,10 @@ async function save(exit = false) {
         s.share = { ...data.share }
         break
       case 'model': {
-        const model = { ...data.model, url: data.model.url.trim(), model: data.model.model.trim() }
-        if (model.url) model.url = chatEndpoint(model.url)
-        if (!model.url && (model.key || model.model))
-          throw Error('请填写完整请求地址，或选择使用本地规则')
-        if (model.url !== s.model.url) s.share = { ...shareDefaults }
-        s.model = model
+        const { rows, id } = await call('saveConnection', { ...data.model })
+        s.connections = rows
+        chosen.value = s.connections.find(c => c.id === id)
+        s.share = { ...shareDefaults }
         break
       }
       case 'general':
@@ -191,7 +183,7 @@ async function save(exit = false) {
   <div class="prefs">
     <nav aria-label="个人资料与设置">
       <button class="return" @click="back">
-        <I name="back" />{{ s.active === 'market' && !s.modal ? '返回应用市场' : '返回工作台' }}
+        <I name="back" />{{ s.active === 'bot' ? '返回智能体' : s.active === 'market' && !s.modal ? '返回应用市场' : '返回工作台' }}
       </button>
       <template v-for="([title, ic], key) in pages" :key="key">
         <small v-if="key === 'profile' || key === 'general'">{{
@@ -269,8 +261,8 @@ async function save(exit = false) {
                 </div>
                 <p>
                   {{
-                    s.model.url
-                      ? '授权只对本次会话有效，发送至 ' + s.model.url
+                    s.model.id
+                      ? '授权仅本次登录有效，仅发送至默认连接 ' + (s.model.url || s.model.name)
                       : '连接模型后可逐项授权。头像和使用活动不会发送给模型。'
                   }}
                 </p>
@@ -282,7 +274,7 @@ async function save(exit = false) {
                     type="checkbox"
                     role="switch"
                     v-model="d.share[k]"
-                    :disabled="!s.model.url || !s.profile[k]"
+                    :disabled="!s.model.id || !s.profile[k]"
                 /></label>
               </template>
               <template v-else-if="page === 'general'">
@@ -443,39 +435,8 @@ async function save(exit = false) {
                     :disabled="!d.alerts.enabled"
                 /></label>
               </template>
-              <template v-else-if="page === 'model'">
-                <div class="between">
-                  <h2>模型服务</h2>
-                  <button
-                    class="btn"
-                    type="button"
-                    @click="d.model = { url: '', model: '', key: '' }"
-                  >
-                    使用本地规则
-                  </button>
-                </div>
-                <p>兼容 Chat Completions。连接信息仅本次会话有效，切换地址会重置个人资料授权。</p>
-                <label class="wide"
-                  >完整请求地址<input
-                    type="url"
-                    v-model.trim="d.model.url"
-                    autocomplete="off"
-                    placeholder="http://localhost:11434/v1/chat/completions"
-                    @change="d.model.url !== s.model.url && (d.model.key = '')"
-                /></label>
-                <label class="wide"
-                  >模型名称<input v-model.trim="d.model.model" :required="!!d.model.url"
-                /></label>
-                <label class="wide"
-                  >API Key<input type="password" autocomplete="off" v-model="d.model.key"
-                /></label>
-                <div class="setting">
-                  <small>测试仅发送固定文字。对话附带智能体偏好、当前页面类型、日期和可用工具。任务列表留在本机。</small
-                  ><button type="button" class="btn" :disabled="!d.model.url" @click="test">
-                    测试连接
-                  </button>
-                </div>
-              </template>
+              <ModelSettings v-else-if="page === 'model'" v-model="d.model" :dirty="dirty"
+                @select="chooseConnection" @remove="removeConnection" />
               <div v-if="page !== 'profile'" class="savebar flex">
                 <small v-if="page === 'agent'">仅适用于模型对话。</small>
                 <button class="plain right" type="button" @click="reset">取消</button>
@@ -486,7 +447,7 @@ async function save(exit = false) {
                       : page === 'agent'
                         ? '保存偏好'
                         : page === 'model'
-                          ? '应用到本次会话'
+                          ? '保存'
                           : '应用更改'
                   }}
                 </button>

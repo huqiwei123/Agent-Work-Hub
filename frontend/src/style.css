@@ -595,16 +595,3 @@ dialog::backdrop {
     margin-bottom: 10px;
   }
 }
-#assistant-dialog {
-  display: flex;
-  flex-direction: column;
-  height: min(660px, 84vh);
-}
-#assistant-dialog .titlebar {
-  padding: 18px 23px;
-  border-bottom: 1px solid var(--border);
-}
-#assistant-dialog h2 {
-  margin: 0;
-  font-size: 17px;
-}

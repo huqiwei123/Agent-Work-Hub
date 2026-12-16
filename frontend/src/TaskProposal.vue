@@ -29,9 +29,7 @@ const conflict = computed(() => s.items.plan.find(t =>
       <I name="calendar" class="blue" :size="17" />
       <b>工作规划 · {{ change.original ? '修改任务' : '新建任务' }}</b>
       <span class="sp"></span>
-      <button type="button" class="blue" :disabled="busy" @click="toggleEdit">
-        {{ editing ? '预览' : '修改' }}
-      </button>
+      <span class="pending">等待确认</span>
     </div>
     <div v-if="change.original" class="muted">原任务　{{ taskLabel(change.original) }}</div>
     <fieldset v-if="editing" :disabled="busy">
@@ -43,14 +41,17 @@ const conflict = computed(() => s.items.plan.find(t =>
       </div>
     </fieldset>
     <div v-else class="summary">
-      <strong>{{ task.title }}</strong>
-      <div>{{ task.date }}　{{ task.time || '全天' }}{{ task.end ? '–' + task.end : '' }}</div>
+      <span class="day"><small>{{ Number(task.date.slice(5,7)) }} 月</small>{{ task.date.slice(8) }}</span>
+      <div><strong>{{ task.title }}</strong>
+        <div>{{ task.date }}　{{ task.time || '全天' }}{{ task.end ? '–' + task.end : '' }}</div>
+      </div>
     </div>
     <div v-if="invalid" role="alert">结束时间须晚于开始时间，且在同一天。</div>
     <div v-else-if="error" role="alert">{{ error }}</div>
     <div v-else-if="conflict" class="muted">与「{{ conflict.title }}」时间重叠</div>
     <div class="actions">
       <button type="button" class="btn" :disabled="busy" @click="emit('cancel')">取消</button>
+      <button type="button" class="btn" :disabled="busy" @click="toggleEdit">{{ editing ? '预览' : '修改' }}</button>
       <button class="btn primary" :disabled="busy || invalid || !task.title.trim() || !task.date">
         {{ change.original ? '确认修改' : '确认添加' }}
       </button>
@@ -80,16 +81,39 @@ fieldset label {
 .r {
   gap: 7px;
 }
-.r button {
-  width: auto;
-  font-size: 13px;
+.pending {
+  font-size: 12px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  background: #e39b3218;
+  color: #995c0b;
 }
+.night .pending { color: #ffc574 }
 .summary {
-  border-left: 3px solid var(--blue);
-  padding-left: 11px;
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding-block: 6px;
   font-variant-numeric: tabular-nums;
 }
+.day {
+  width: 46px;
+  flex: none;
+  text-align: center;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  overflow: hidden;
+  font-size: 19px;
+  font-weight: 600;
+  color: var(--blue);
+}
+.day small {
+  display: block;
+  font-size: 11px;
+  background: var(--tint);
+}
 .summary strong {
+  color: var(--secondary);
   font-size: 16px;
 }
 .summary div,
@@ -114,15 +138,22 @@ input {
   border: 1px solid var(--line, #8996ab80);
   border-radius: 8px;
 }
-.hours,
-.actions {
+.hours {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
+.actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
 .actions .btn {
+  width: auto;
   margin-top: 0;
-  padding: 0 6px;
+  padding: 0 10px;
 }
 [role='alert'] {
   font-size: 13px;

@@ -14,11 +14,12 @@
     "build": "pnpm apps && electron-vite build",
     "start": "electron .",
     "test": "node --test tests/*.test.mjs",
-    "e2e": "node tests/desktop.mjs",
+    "e2e": "node tests/desktop.mjs && node tests/agent-desktop.mjs",
     "pack:win": "pnpm build && electron-builder --win --x64 --dir",
     "release:win": "pnpm build && electron-builder --win nsis --x64 --publish never"
   },
   "devDependencies": {
+    "@types/markdown-it": "^14.2.0",
     "@types/node": "^24.10.0",
     "@vitejs/plugin-vue": "6.1.1",
     "ajv": "^8.17.1",
@@ -26,6 +27,7 @@
     "electron": "45.7.0",
     "electron-builder": "26.18.0",
     "electron-vite": "6.0.0",
+    "markdown-it": "^15.1.0",
     "pinia": "^3.0.3",
     "playwright-core": "1.66.0",
     "typescript": "~5.9.3",

@@ -1,3 +1,4 @@
+import { newConnection, type Connection } from '../../packages/shared/agent'
 import { defineStore } from 'pinia'
 import { validAvatar } from './avatars'
 import { ref, computed, shallowRef, watch } from 'vue'
@@ -20,6 +21,7 @@ import {
   type Page,
 } from './preferences'
 import { dayKey, type AppInfo, type Catalog, type Item, type UninstallOptions } from '../../packages/shared/model'
+const pages = ['home', 'market', 'bot', 'folder']
 export const call = window.desktop.call
 export const signedOut = localStorage.getItem('awh:signedOut') === '1'
 export function setSignedOut(value: boolean) {
@@ -134,23 +136,24 @@ export const useHub = defineStore('hub', () => {
   const query = ref(''),
     request = ref(''),
     token = ref(0),
-    model = ref({ url: '', model: '', key: '' })
+    connections = ref<Connection[]>([])
+  const model = computed(() => connections.value.find(c => c.primary) ?? newConnection())
   const loaded = computed(() => apps.value.filter((a) => a.enabled))
   const activeApp = computed(() => loaded.value.find((app) => app.id === active.value))
-  const instructions = computed(() => {
+  function instructionsFor(connection: string) {
     const a = agent.value,
       p = profile.value
     return [
       a.language !== agentDefaults.language && '回复语言：' + a.language,
       a.style !== agentDefaults.style && '回复风格：' + a.style,
       a.instructions.trim(),
-      share.value.name && '称呼：' + p.name,
-      share.value.occupation && p.occupation && '职业：' + p.occupation,
-      share.value.bio && p.bio && '个人简介：' + p.bio,
+      connection === model.value.id && share.value.name && '称呼：' + p.name,
+      connection === model.value.id && share.value.occupation && p.occupation && '职业：' + p.occupation,
+      connection === model.value.id && share.value.bio && p.bio && '个人简介：' + p.bio,
     ]
       .filter(Boolean)
       .join('\n')
-  })
+  }
   const tasks = computed(() =>
     items.value.plan
       .filter((t) => t.date === today.value)
@@ -195,7 +198,7 @@ export const useHub = defineStore('hub', () => {
     apps.value = c.apps
     issues.value = c.issues
     root.value = c.root
-    const ok = (id: string) => ['home', 'market'].includes(id) || enabled(id)
+    const ok = (id: string) => pages.includes(id) || enabled(id)
     tabs.value = tabs.value.filter(ok)
     if (!ok(active.value)) navigate('market')
     await Promise.all(Object.keys(items.value).map(refresh))
@@ -211,6 +214,7 @@ export const useHub = defineStore('hub', () => {
     habits.value = values(habitsDefaults, settings.habits)
     alerts.value = values(alertDefaults, settings.alerts)
     await applyCatalog(await call('scan'))
+    connections.value = await call('connections')
     await loadWidgets()
     try {
       usage.value = loadUsage(root.value)
@@ -226,13 +230,13 @@ export const useHub = defineStore('hub', () => {
       (import.meta.env.DEV && !localStorage.getItem('awh:general'))
     ) {
       const previous = localStorage.getItem('awh:last:' + root.value)
-      if (previous && (previous === 'market' || enabled(previous))) navigate(previous)
+      if (previous && (pages.includes(previous) || enabled(previous))) navigate(previous)
     }
     rightOpen.value = prefs.assistant
     ready.value = true
   }
   function navigate(id: string, remember = true) {
-    if (id !== 'home' && id !== 'market' && !enabled(id)) {
+    if (!pages.includes(id) && !enabled(id)) {
       navigate('market')
       return
     }
@@ -264,7 +268,7 @@ export const useHub = defineStore('hub', () => {
     const index = tabs.value.indexOf(id)
     if (index >= 0) tabs.value.splice(index, 1)
     if (active.value === id) navigate(tabs.value[Math.max(index - 1, 0)])
-    if (id !== 'market' && !pinnedTimers.value.has(id)) void call('close', id)
+    if (!pages.includes(id) && !pinnedTimers.value.has(id)) void call('close', id)
   }
   function manage(app: AppInfo, action: 'app' | 'removeApp' = 'app') {
     selection.value = app
@@ -321,7 +325,7 @@ export const useHub = defineStore('hub', () => {
     if (activeApp.value) {
       rightOpen.value = true
       modal.value = ''
-    } else show('assistant')
+    } else navigate('bot')
   }
   function keyboard(key: string) {
     if (page.value) return
@@ -358,7 +362,7 @@ export const useHub = defineStore('hub', () => {
     share,
     habits,
     alerts,
-    instructions,
+    instructionsFor,
     ...device,
     usage,
     usageError,
@@ -385,6 +389,7 @@ export const useHub = defineStore('hub', () => {
     draft,
     editId,
     query,
+    connections,
     model,
     request,
     token,

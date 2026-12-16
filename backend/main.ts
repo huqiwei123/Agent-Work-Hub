@@ -12,7 +12,7 @@ import {
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { AppViews } from './views'
-import { chat } from './assistant'
+import { Connections } from './connections'
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'awh', privileges: { standard: true, secure: true, supportFetchAPI: true } },
@@ -69,6 +69,7 @@ async function start() {
       preload: join(import.meta.dirname, '../preload/index.cjs'),
     },
   })
+  const connections = new Connections(device)
   const service = utilityProcess.fork(join(import.meta.dirname, 'service.js'))
   const boundsFile = join(device, 'window-bounds.json')
   let rememberBounds = false
@@ -113,7 +114,7 @@ async function start() {
       }
     }
     for (const key of views.entries.keys()) views.close(key)
-    service.kill()
+    void request('cancelAll').catch(() => {}).finally(() => setTimeout(() => service.kill(), 600))
   })
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (e) => {
@@ -121,6 +122,8 @@ async function start() {
   })
   // Child views belong to the current renderer session, including during development reloads.
   win.webContents.on('did-start-loading', () => {
+    connections.reset()
+    void request('cancelAll').catch(() => {})
     for (const key of views.entries.keys()) views.close(key)
   })
   await request('init', root, builtin, device)
@@ -169,13 +172,41 @@ async function start() {
         return views.close(id)
       case 'tell':
         return views.tell(id, data, value)
-      case 'model': {
-        const reply = await chat(id, data, value)
-        if ('text' in reply) return reply.text
-        throw Error('此请求不支持工具调用')
+      case 'connections':
+        return connections.list()
+      case 'saveConnection':
+        if (id.kind !== 'api') id.path = (await request('detect', id.kind, id.path)).path
+        return connections.save(id)
+      case 'deleteConnection':
+        return connections.remove(id)
+      case 'pickProgram':
+      case 'bindFiles': {
+        const folder = action === 'bindFiles'
+        const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+          title: folder ? '选择文件中心目录' : '选择 CLI 程序',
+          properties: [folder ? 'openDirectory' : 'openFile'],
+        })
+        if (canceled) return
+        return folder ? request('bind', filePaths[0]) : filePaths[0]
       }
+      case 'unbindFiles':
+        return request('bind', '')
+      case 'testConnection':
+        return request('testConnection', connections.resolve(id))
+      case 'model':
       case 'assistant':
-        return chat(id, data, value, { active: args[3], tools: await request('planTools') })
+        if (typeof id !== 'string') throw Error('请选择已保存的连接')
+        return request(action, connections.resolve(id), data)
+      case 'detect':
+      case 'codexPrograms':
+      case 'cliModels':
+      case 'files':
+      case 'previewFile':
+      case 'history':
+      case 'saveChat':
+      case 'deleteChat':
+      case 'stopChat':
+        return request(action, ...args)
       case 'confirmSchedule':
       case 'confirmTask': {
         const rows = await request(action, id)

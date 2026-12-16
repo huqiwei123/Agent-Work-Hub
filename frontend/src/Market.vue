@@ -61,7 +61,7 @@ async function upload() {
     </div>
     <div class="meet">
       <img class="art" src="/artwork.svg" alt="" />
-      <h2>{{ s.model.url ? '用 AI 创建专属应用' : '创建专属应用' }}</h2>
+      <h2>{{ s.model.id ? '用 AI 创建专属应用' : '创建专属应用' }}</h2>
       <p>从本地清单模板开始，配置 AI 后可按描述生成事项。</p>
       <button class="btn primary" @click="s.show('create')">
         <I name="spark" :size="16" />创建应用
