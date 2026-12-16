@@ -198,7 +198,7 @@ async function save(exit = false) {
         </button>
       </template>
     </nav>
-    <div class="prefcontent">
+    <div class="prefcontent awh-main">
       <div class="prefbar" @dblclick.self="call('max')"><WindowControls /></div>
       <div ref="area" class="scroll">
         <section>

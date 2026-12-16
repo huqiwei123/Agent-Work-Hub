@@ -108,7 +108,7 @@ async function toggle(task: Item, field: 'done' | 'important') {
 .agenda {
   display: flex;
   flex-direction: column;
-  height: clamp(380px, 100vh - 354px - var(--home-inset), 780px);
+  height: clamp(380px, 100vh - 354px, 780px);
 }
 .heading {
   gap: 10px;
