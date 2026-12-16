@@ -214,7 +214,13 @@ try {
   await button(reader, '查找').click()
   await reader.getByText('声音实验室').waitFor()
   await checkAvatar(reader.locator('dialog'), 'orbit_200x200.jpg')
-  assert.match(await reader.locator('dialog:modal').evaluate(el => getComputedStyle(el).backgroundImage), /radial-gradient/)
+  const surface = await reader.locator('dialog:modal').evaluate((el) => {
+    const style = getComputedStyle(el)
+    return { clip: style.backgroundClip, filter: style.backdropFilter, shadow: style.boxShadow }
+  })
+  assert.equal(surface.clip, 'border-area, padding-box')
+  assert.match(surface.filter, /blur\(/)
+  assert.match(surface.shadow, /inset/)
   await button(reader.locator('dialog'), '新建分组').click()
   await reader.getByLabel('分组名称').fill('实验室')
   await button(reader, '创建分组').click()

@@ -67,6 +67,7 @@ async function verifyHomePlan() {
   await add.click()
   assert.equal(await modal.getByLabel('日期').inputValue(), otherDay)
   assert.equal(await modal.getByLabel('开始时间').inputValue(), '10:00')
+  await checkDialogGlass(page.locator('dialog:modal'))
   await modal.getByPlaceholder('输入标题').fill('空白日程验证')
   await save.click()
   const created = agenda.getByText('空白日程验证')
@@ -665,7 +666,10 @@ async function checkDialogGlass(dialog) {
   const surface = () => dialog.evaluate((el) => {
     const style = getComputedStyle(el)
     return {
-      background: style.background,
+      background: style.backgroundColor,
+      image: style.backgroundImage,
+      clip: style.backgroundClip,
+      filter: style.backdropFilter,
       shadow: style.boxShadow,
       transform: style.transform,
       bounds: el.getBoundingClientRect().toJSON(),
@@ -673,7 +677,9 @@ async function checkDialogGlass(dialog) {
   })
   await page.mouse.move(0, 0)
   const before = await surface()
-  assert.match(before.background, /radial-gradient/)
+  assert.match(before.background, /^rgba\(/)
+  assert.match(before.filter, /blur\(/)
+  assert.equal(before.clip, 'border-area, padding-box', 'Keep reflections on the rim')
   assert.match(before.shadow, /inset/)
   assert.equal(before.transform, 'none')
   await dialog.hover({ position: { x: 30, y: 30 } })
