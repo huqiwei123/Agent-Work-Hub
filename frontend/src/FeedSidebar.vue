@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import I from '../../packages/ui/Icon.vue'
 import Portrait from '../../packages/ui/FeedPortrait.vue'
 import { feedId } from '../../packages/shared/feed'
-import { call, icon, useHub } from './store'
+import { appSource, call, icon, useHub } from './store'
 
 defineProps<{ tab: string }>()
 const s = useHub()
@@ -60,7 +60,7 @@ async function send() {
   <section v-else-if="tab === 'info'" class="profilebox">
     <img :src="icon(feedId)" width="46" alt="" />
     <h2>X</h2>
-    <p class="muted">第三方应用 · v{{ s.activeApp?.version }}</p>
+    <p v-if="s.activeApp" class="muted">{{ appSource(s.activeApp) }} · v{{ s.activeApp.version }}</p>
     <p>{{ s.activeApp?.description }}</p>
     <template v-if="s.feed.preview">
       <p>数据源　{{ s.feed.preview.source }}</p>
