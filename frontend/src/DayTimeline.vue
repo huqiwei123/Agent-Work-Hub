@@ -141,7 +141,7 @@ watch([viewport, () => !!props.minute, () => !!props.tasks.length], () => {
   container-type: inline-size;
   display: flex;
   margin-left: 3px;
-  border-radius: 9px;
+  border-radius: 0 9px 9px 0;
   background: var(--face);
   box-shadow: inset 3px 0 var(--tone);
   color: var(--ink);
