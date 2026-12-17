@@ -129,7 +129,7 @@ async function save(task: Item) {
         <section v-for="group in groups" :key="group.id" class="todo-group" :data-priority="group.id"
           :aria-label="group.name" :class="{ receiving: dropGroup === group.id }"
           @dragover="moveToGroup($event, group.id)" @drop="moveToGroup($event, group.id)" @dragleave="leaveGroup">
-          <h3 class="r">{{ group.name }}<span>{{ group.tasks.length }}</span></h3>
+          <h3 class="r">{{ group.name }}</h3>
           <div v-for="task in group.tasks" :key="task.id" class="r plan-row"
             :class="{ finished: task.done, dragging: task.id === draggedId }"
             :draggable="!saving" @dragstart="dragTodo($event, task)" @dragend="endDrag">
@@ -228,11 +228,6 @@ async function save(task: Item) {
   height: 8px;
   border-radius: 50%;
   background: var(--tone);
-}
-.todo-group h3 span {
-  color: var(--secondary);
-  font-size: 12px;
-  font-weight: 400;
 }
 .plan-row {
   height: var(--row);
