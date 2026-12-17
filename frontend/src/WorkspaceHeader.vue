@@ -2,12 +2,10 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { dayKey } from '../../packages/shared/model'
 import { useHub } from './store'
-import { backgrounds } from './backgrounds'
 
 defineProps<{ compact?: boolean }>()
 const emit = defineEmits<{ minute: [value: string] }>()
 const s = useHub(),
-  background = computed(() => backgrounds.find((item) => item.id === s.appearance.background)),
   now = ref(new Date())
 const hour = computed(() => now.value.getHours())
 const day = computed(() => dayKey(now.value))
@@ -55,9 +53,6 @@ const glyphs: Record<string, ReturnType<typeof glyph>> = {
 </script>
 
 <template>
-  <div v-if="background?.src" class="scene" :class="{ compact }" aria-hidden="true">
-    <img class="wallpaper" :src="background.src" alt="" draggable="false" />
-  </div>
   <div :class="compact ? 'r toolbar' : 'hero'">
     <h1 v-if="!compact">
       {{ hour < 6 ? '夜深了' : hour < 12 ? '早上好' : hour < 18 ? '下午好' : '晚上好' }}，{{
@@ -102,26 +97,6 @@ const glyphs: Record<string, ReturnType<typeof glyph>> = {
 }
 .date small {
   margin-left: 4px;
-}
-.scene {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-}
-.scene::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background:
-    radial-gradient(ellipse 62% 42% at top left, light-dark(#fffffff0, #101828ed), transparent),
-    light-dark(#f7faff40, #10192b63);
-}
-.scene:not(.compact)::after {
-  background:
-    radial-gradient(ellipse 60% 38% at top left, light-dark(#ffffffdf, #101828e0), transparent),
-    linear-gradient(transparent 80px, light-dark(#f7faff61, #10192b60) 270px),
-    linear-gradient(100deg, light-dark(#f7faffb5, #10192bc2), light-dark(#f7faff80, #10192b92) 52%, light-dark(#f7faff0a, #10192b26));
 }
 .toolbar {
   position: relative;
