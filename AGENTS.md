@@ -75,14 +75,15 @@ Agent-Work-Hub/
 - 开始任务前阅读本文件，完成架构变更后同步更新本文件。
 - 开发时在仓库根目录执行 `pnpm dev` 或双击 `dev.cmd`。工作台使用 Vite 热更新，后台和预加载使用 electron-vite 的 `--watch`。开发预览使用独立配置和默认工作空间 `AWH Dev Workspace`。
 - `scripts/bundles.ts` 在开发时监听 `apps/`、`local-apps/` 和 `packages/`。官方应用、清单模板和 X 校验值在开发时输出到 `build/dev/`，正式构建由 `pnpm apps` 输出到 `build/`。X 单独生成到 `build/local-apps/x-feed/`，源码变更不会覆盖工作空间内的副本。
-- 验证顺序为 `pnpm check`、`pnpm test`、`pnpm build`、`pnpm e2e`。桌面回归测试使用独立临时工作空间。通过 `pnpm release:win` 生成本地安装包，默认不发布。
+- **集中测试**。日常小改动只核对代码差异，默认不逐项运行检查、测试、构建或桌面回归。多个功能完成后统一验证一次，用户明确要求立即测试时按指定范围执行。
+- 集中验证顺序为 `pnpm check`、`pnpm test`、`pnpm build`、`pnpm e2e`。桌面回归测试使用独立临时工作空间。通过 `pnpm release:win` 生成本地安装包，默认不发布。
 - 使用清晰的 Conventional Commits 提交信息。
 
 ## Git 分支与版本发布（长期规则）
 
 - 长期保留 `develop` 和 `main`。`develop` 是日常开发、集成和测试的默认分支。`main` 保存正式版本，禁止直接提交日常改动或合入功能分支。
 - 开始任务前检查当前分支和工作区，保留未提交的改动。新任务以最新的 `develop` 为起点。继续已有任务时沿用对应分支。Codex 遵循本节命名规则，不自动创建 `codex/*` 分支。
-- 每个新功能从 `develop` 单独创建 `feature/<简短名称>`，开发阶段的缺陷修复使用 `fix/<简短名称>`。完成开发并按上述顺序验证后，提交 Pull Request（PR），明确将目标分支设为 `develop`。
+- 每个新功能从 `develop` 单独创建 `feature/<简短名称>`，开发阶段的缺陷修复使用 `fix/<简短名称>`。提交 Pull Request（PR）时明确将目标分支设为 `develop`。待集中测试的改动可先提交草稿 PR，验证后更新测试结果。
 - PR 合并后切回并同步 `develop`。确认改动已合入且临时分支没有新增的未合并提交后，删除对应的本地和远程临时分支。
 - 正式发布时，在 `develop` 更新版本号和更新日志，完成回归测试。需要单独稳定版本时可从 `develop` 创建 `release/<版本号>`。通过 PR 将待发布分支合入 `main`，在合并后的提交上创建 `v主版本号.次版本号.修订号` 标签，从该标签构建安装包并发布 GitHub Release。发布后将版本变更同步回 `develop`。
 - 已发布版本的紧急修复从 `main` 创建 `hotfix/<简短名称>`，验证后通过 PR 合入 `main`，按补丁版本发布并同步回 `develop`。`release/*` 和 `hotfix/*` 分支在两条长期分支均已包含相关改动后清理。
