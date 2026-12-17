@@ -19,6 +19,11 @@ const s = useHub(),
   }
 const edit = s.draft,
   selected = s.selection
+const timeError = computed(() => {
+  if (!edit?.end) return ''
+  if (!edit.time) return '请先选择开始时间。'
+  return edit.end <= edit.time ? '结束时间须晚于开始时间，且在同一天。' : ''
+})
 const starters = ref('')
 const removing = s.modal === 'removeApp'
 const removal = ref({ removeFiles: removing, removeData: false })
@@ -49,7 +54,7 @@ async function save() {
   try {
     switch (s.modal) {
       case 'edit':
-        if (!edit?.title.trim() || !edit.date || (edit.end && (!edit.time || edit.end <= edit.time))) return
+        if (!edit?.title.trim() || !edit.date || timeError.value) return
         await s.update(s.editId, edit)
         if (s.active === 'home' && s.editId === 'plan' && edit.time) s.date = edit.date
         break
@@ -142,11 +147,8 @@ async function suggest() {
           >
         </div>
         <div class="r fields">
-          <DateTimeField v-model="edit.time" type="time" label="开始时间" />
-          <DateTimeField v-model="edit.end" type="time" label="结束时间" />
-        </div>
-        <div v-if="edit.end && (!edit.time || edit.end <= edit.time)" role="alert">
-          结束时间须晚于开始时间，且在同一天。
+          <DateTimeField v-model="edit.time" type="time" label="开始时间" :validation-message="!edit.time ? timeError : ''" />
+          <DateTimeField v-model="edit.end" type="time" label="结束时间" :validation-message="edit.time ? timeError : ''" />
         </div>
         <div class="r">
           <button type="button" v-if="exists" class="danger" @click="remove">

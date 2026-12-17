@@ -17,16 +17,17 @@ function tick() {
 </script>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, useId } from 'vue'
+import { computed, nextTick, ref, useId, watchEffect } from 'vue'
 import { dayKey } from '../shared/model'
 import GlassTrack from './GlassTrack.vue'
 import I from './Icon.vue'
 import WheelColumn from './WheelColumn.vue'
 
-const props = defineProps<{ type: 'date' | 'time'; label: string; required?: boolean }>()
+const props = defineProps<{ type: 'date' | 'time'; label: string; required?: boolean; validationMessage?: string }>()
 const value = defineModel<string>()
 const id = useId()
 const field = ref<HTMLInputElement>()
+watchEffect(() => field.value?.setCustomValidity(props.validationMessage || ''))
 const panel = ref<HTMLElement>()
 const active = ref(false)
 const parts = ref<number[]>([])
