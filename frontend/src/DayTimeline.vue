@@ -163,8 +163,7 @@ watch([viewport, () => !!props.minute], () => {
         <span class="task-glass glass-marker tilt-card" aria-hidden="true"><span class="card-sheen"></span></span>
         <div class="task-content tilt-card">
           <button class="event" @click="s.edit('plan', block.task)"
-            @pointerdown.prevent="startDrag($event, block.task, 'move')"
-            :title="[block.task.title, time(block.task.time), block.task.end && time(block.task.end)].filter(Boolean).join(' ')">
+            @pointerdown.prevent="startDrag($event, block.task, 'move')">
             <strong class="cut">{{ block.task.title }}</strong>
             <span class="hours cut">
               <time>{{ time(block.task.time) }}</time><template v-if="block.task.end"> – <time>{{ time(block.task.end) }}</time></template>
@@ -179,7 +178,6 @@ watch([viewport, () => !!props.minute], () => {
         </div>
         <span v-for="edge in edges" :key="edge" class="resize-edge"
           :class="[edge, { active: drag?.task.id === block.task.id && drag.mode === edge }]"
-          :title="edge === 'time' ? '拖动调整开始时间' : '拖动调整结束时间'"
           @pointerdown.prevent="startDrag($event, block.task, edge)" />
       </div>
       <div v-if="now !== undefined" class="now" :style="{ top: now + 'px' }">
