@@ -2,6 +2,7 @@
 import { computed, ref, onMounted, watch } from 'vue'
 import { appSource, useHub, call, icon, setSignedOut } from './store'
 import I from '../../packages/ui/Icon.vue'
+import DateTimeField from '../../packages/ui/DateTimeField.vue'
 import UninstallOptions from './UninstallOptions.vue'
 import FeedDialog from './FeedDialog.vue'
 import WidgetPicker from './WidgetPicker.vue'
@@ -133,7 +134,7 @@ async function suggest() {
       <template v-if="s.modal === 'edit' && edit">
         <input v-model="edit.title" placeholder="输入标题" maxlength="100" required />
         <div class="r fields">
-          <label>日期<input v-model="edit.date" type="date" required /></label>
+          <DateTimeField v-model="edit.date" type="date" label="日期" required />
           <label
             >分类<select v-model="edit.tag">
               <option v-for="(t, i) in tags" :value="i" :key="i">{{ t[0] }}</option>
@@ -141,8 +142,8 @@ async function suggest() {
           >
         </div>
         <div class="r fields">
-          <label>开始时间<input v-model="edit.time" type="time" /></label>
-          <label>结束时间<input v-model="edit.end" type="time" /></label>
+          <DateTimeField v-model="edit.time" type="time" label="开始时间" />
+          <DateTimeField v-model="edit.end" type="time" label="结束时间" />
         </div>
         <div v-if="edit.end && (!edit.time || edit.end <= edit.time)" role="alert">
           结束时间须晚于开始时间，且在同一天。

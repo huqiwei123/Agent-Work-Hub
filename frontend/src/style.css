@@ -584,6 +584,7 @@ dialog {
 .modal h2 {
   font-size: 19px;
 }
+.modal .wheel-field,
 .modal label,
 .modal details[open] {
   display: flex;
@@ -598,7 +599,7 @@ dialog {
 .fields {
   gap: 12px;
 }
-.fields label {
+.fields > :is(label, .wheel-field) {
   flex: 1;
   min-width: 0;
 }

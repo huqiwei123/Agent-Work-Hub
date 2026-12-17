@@ -202,7 +202,7 @@
   margin: 4px 0 0;
 }
 .prefs .setting select,
-.prefs .setting input[type='time'] {
+.prefs .setting .wheel-entry {
   min-width: 156px;
   max-width: 45%;
   font-size: 14px;
