@@ -332,7 +332,7 @@ async function save(exit = false) {
                     >{{ theme }}
                   </button>
                 </div>
-                <h2 id="backgrounds-heading">工作台和组件台背景</h2>
+                <h2 id="backgrounds-heading">窗口背景</h2>
                 <div class="themes backgrounds" role="group" aria-labelledby="backgrounds-heading">
                   <button
                     v-for="item in backgrounds"

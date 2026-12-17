@@ -1,4 +1,6 @@
 .shell {
+  position: relative;
+  isolation: isolate;
   display: flex;
   height: 100vh;
   overflow: hidden;
@@ -18,9 +20,6 @@ main {
 }
 .scroll {
   overflow: auto;
-}
-.work {
-  position: relative;
 }
 .surface {
   min-width: 0;
@@ -303,12 +302,54 @@ header .arr {
   object-fit: cover;
   object-position: 72% 16%;
 }
-.home:has(.wallpaper) .home-plan {
+.shell > .wallpaper,
+.has-wallpaper::before {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  pointer-events: none;
+}
+.has-wallpaper::before {
+  content: '';
+  z-index: -1;
+  background:
+    linear-gradient(light-dark(#f7faff5c, #10192b5c), transparent 210px),
+    linear-gradient(105deg, light-dark(#f7faffac, #10192bb5) 22%,
+      light-dark(#f7faff93, #10192b9e) 60%, light-dark(#f7faff45, #10192b69));
+}
+.has-wallpaper > .sidebar,
+.has-wallpaper > main > header {
+  background: light-dark(#f7faff33, #10192b2b);
+  backdrop-filter: blur(2px) saturate(115%);
+  border-color: light-dark(#30456321, #dce9ff21);
+}
+.has-wallpaper > .sidebar {
+  /* Keep the dragged app above the page when backdrop-filter creates a stacking context. */
+  z-index: 1;
+}
+.has-wallpaper :is(.sidebar, header, .home-plan, .market),
+.has-wallpaper .work > :is(.agent, .files) {
   --secondary: light-dark(#35435a, #dce6f7);
   --muted: light-dark(#475670, #c1cce1);
 }
-.home:has(.wallpaper) .timeline {
+.has-wallpaper .timeline {
   --border: light-dark(#20375840, #e1ebff40);
+}
+.has-wallpaper .work > :is(.agent, .files) {
+  background: light-dark(#f7faff63, #10192b6b);
+  backdrop-filter: blur(2px);
+}
+.has-wallpaper .work > .agent > .history,
+.has-wallpaper .work > .files .tree {
+  background: light-dark(#f7faff45, #10192b45);
+  backdrop-filter: blur(5px);
+}
+.has-wallpaper .work > .files .preview textarea {
+  background: transparent !important;
+}
+.night .has-wallpaper .work > .files .chosen,
+.night .has-wallpaper .work > .agent .topic.active {
+  color: color-mix(in srgb, var(--blue), white 54%);
 }
 .hero h1 {
   max-width: 100%;

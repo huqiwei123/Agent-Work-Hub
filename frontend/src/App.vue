@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, watch, ref, nextTick } from 'vue'
+import { computed, onMounted, onUnmounted, watch, ref, nextTick } from 'vue'
 import I from '../../packages/ui/Icon.vue'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
 import WindowControls from './WindowControls.vue'
@@ -14,9 +14,11 @@ import SidebarApps from './SidebarApps.vue'
 import RightSidebar from './RightSidebar.vue'
 import Preferences from './Preferences.vue'
 import UserAvatar from './UserAvatar.vue'
+import { backgrounds } from './backgrounds'
 import { useHub, call, icon } from './store'
 import { dayKey } from '../../packages/shared/model'
 const s = useHub()
+const wallpaper = computed(() => backgrounds.find((item) => item.id === s.appearance.background)?.src)
 const agent = useAgent()
 const host = ref<HTMLElement>()
 const userMenu = ref<HTMLElement>()
@@ -180,7 +182,8 @@ onMounted(async () => {
 </script>
 <template>
   <Preferences v-if="s.page" ref="preferences" />
-  <div v-show="!s.page" class="shell" :class="{ compact: s.mini }">
+  <div v-show="!s.page" class="shell" :class="{ compact: s.mini, 'has-wallpaper': wallpaper }">
+    <img v-if="wallpaper" class="wallpaper" :src="wallpaper" alt="" draggable="false" />
     <aside class="sidebar">
       <div class="brand">
         <img v-if="!s.mini" class="app-icon" src="/icon.png" width="40" alt="" /><span v-if="!s.mini">AWH</span
