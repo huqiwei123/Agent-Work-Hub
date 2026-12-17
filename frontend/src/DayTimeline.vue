@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import type { Item } from '../../packages/shared/model'
 import { clock, minutes } from '../../packages/shared/planActions'
 import I from '../../packages/ui/Icon.vue'
 import { adjustTask, isOverdue, layoutDay, newSlot, type DragMode, type TimedTask } from './dayTimeline'
 import { useHub } from './store'
 
-const props = defineProps<{ date: string; tasks: TimedTask[]; minute: string; saving: boolean }>()
+const props = defineProps<{ date: string; tasks: TimedTask[]; minute: string; saving: boolean; todo?: Item }>()
 const emit = defineEmits<{ toggle: [task: TimedTask]; reschedule: [task: TimedTask] }>()
 const s = useHub()
 const viewport = ref<HTMLElement>()
@@ -14,11 +15,15 @@ const edges = ['time', 'end'] as const
 const drag = ref<{
   pointer: number; mode: DragMode; x: number; origin: number; task: TimedTask; preview?: TimedTask
 }>()
+const incoming = ref<TimedTask>()
+watch(() => props.todo, () => { incoming.value = undefined })
 const blocks = computed(() => {
+  if (incoming.value) return layoutDay([...props.tasks, incoming.value])
   const preview = drag.value?.preview
   return layoutDay(preview ? props.tasks.map(t => t.id === preview.id ? preview : t) : props.tasks)
 })
 const edgeTime = computed(() => {
+  if (incoming.value) return incoming.value.time
   const d = drag.value
   return d?.preview?.[d.mode === 'end' ? 'end' : 'time']
 })
@@ -44,8 +49,22 @@ function time(value: string) {
 function minuteAt(event: MouseEvent) {
   return event.clientY - scale.value!.getBoundingClientRect().top
 }
-function create(event: MouseEvent) {
-  s.edit('plan', { date: props.date, ...newSlot(minuteAt(event), s.habits.duration) }, 'timelineTask')
+function slotAt(event: MouseEvent) {
+  return { date: props.date, ...newSlot(minuteAt(event), s.habits.duration) }
+}
+function dragTodo(event: DragEvent) {
+  if (!props.todo || props.saving) return
+  event.preventDefault()
+  const task = { ...props.todo, ...slotAt(event) }
+  if (event.type === 'drop') {
+    incoming.value = undefined
+    emit('reschedule', task)
+  } else if (task.time !== incoming.value?.time) {
+    incoming.value = task
+  }
+}
+function leaveTodo(event: DragEvent) {
+  if (!viewport.value?.contains(event.relatedTarget as Node | null)) incoming.value = undefined
 }
 function startDrag(event: PointerEvent, task: TimedTask, mode: DragMode) {
   if (props.saving || !event.isPrimary || event.button !== 0) return
@@ -99,14 +118,16 @@ watch([viewport, () => !!props.minute], () => {
   <div ref="viewport" class="timeline scroll"
     :class="{ twelve: s.general.clock12, moving: drag?.mode === 'move', resizing: drag && drag.mode !== 'move' }"
     @pointermove="updateDrag" @pointerup="finishDrag" @pointercancel="cancelDrag"
+    @dragover="dragTodo" @dragleave="leaveTodo" @drop="dragTodo"
     @lostpointercapture.self="cancelDrag" @keydown.esc="cancelDrag" @blur.self="cancelDrag"
     role="region" aria-label="日程时间轴" tabindex="0">
     <div ref="scale" class="scale" :style="{ minWidth: Math.max(1, ...blocks.map(b => b.columns)) * 130 + 'px' }">
-      <div v-for="hour in hours" :key="hour" class="hour" aria-hidden="true" @dblclick="create">
+      <div v-for="hour in hours" :key="hour" class="hour" aria-hidden="true"
+        @dblclick="s.edit('plan', slotAt($event), 'timelineTask')">
         <time v-if="(now === undefined || Math.abs(hour - now) > 18) &&
           (edgeMinute === undefined || Math.abs(hour - edgeMinute) > 18)">{{ time(clock(hour)) }}</time>
       </div>
-      <div v-for="(block, i) in blocks" :key="block.task.id" class="plan-row"
+      <div v-for="(block, i) in blocks" :key="block.task.id" class="plan-row" :inert="block.task === incoming"
         :class="{ compact: block.height < 54, finished: block.task.done, upcoming: block === next }"
         :style="{
           top: block.start + 'px', height: block.height - 3 + 'px',
@@ -254,6 +275,9 @@ watch([viewport, () => !!props.minute], () => {
 }
 .night .plan-row {
   --fill: color-mix(in srgb, var(--tone) 25%, var(--paper));
+}
+.plan-row[inert] {
+  opacity: .7;
 }
 .plan-row:is(:hover, :focus-within, .upcoming) {
   --face: color-mix(in srgb, var(--tone) 9%, var(--fill));

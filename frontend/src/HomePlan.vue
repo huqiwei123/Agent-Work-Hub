@@ -18,6 +18,14 @@ const agenda = computed(() =>
 )
 const todos = computed(() => s.tasks.filter((t) => !t.time))
 const completed = computed(() => todos.value.filter((t) => t.done).length)
+const draggedId = ref('')
+const draggedTodo = computed(() => todos.value.find(t => t.id === draggedId.value))
+function dragTodo(event: DragEvent, task: Item) {
+  if (!event.dataTransfer || saving.value) return
+  event.dataTransfer.effectAllowed = 'move'
+  event.dataTransfer.setData('application/x-awh-todo', task.id)
+  draggedId.value = task.id
+}
 function slide(event: PointerEvent) {
   const track = event.currentTarget as HTMLElement
   if (event.type === 'pointerdown' && event.button === 0) track.setPointerCapture(event.pointerId)
@@ -59,7 +67,7 @@ async function save(task: Item) {
           </button>
         </GlassTrack>
         <DayTimeline :key="selected" :date="selected" :tasks="agenda" :minute="selected === s.today ? minute : ''"
-          :saving="saving" @toggle="toggle($event, 'done')" @reschedule="save" />
+          :todo="draggedTodo" :saving="saving" @toggle="toggle($event, 'done')" @reschedule="save" />
       </section>
       <section class="todos">
         <div class="r heading">
@@ -69,7 +77,9 @@ async function save(task: Item) {
             已完成 {{ completed }} / {{ todos.length }}
           </span>
         </div>
-        <div v-for="task in todos" :key="task.id" class="r plan-row" :class="{ finished: task.done }">
+        <div v-for="task in todos" :key="task.id" class="r plan-row"
+          :class="{ finished: task.done, dragging: task.id === draggedId }"
+          :draggable="!saving" @dragstart="dragTodo($event, task)" @dragend="draggedId = ''">
           <button class="tick" role="checkbox" :aria-label="task.title" :aria-checked="!!task.done"
             :disabled="saving" @click="toggle(task, 'done')">
             <span><I v-if="task.done" name="check" :size="13" /></span>
@@ -141,6 +151,12 @@ async function save(task: Item) {
 .plan-row {
   height: var(--row);
   gap: 6px;
+}
+.plan-row[draggable="true"] .label {
+  cursor: grab;
+}
+.plan-row.dragging {
+  opacity: .5;
 }
 .days {
   --glass-radius: 12px;
