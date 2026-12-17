@@ -45,7 +45,7 @@ function minuteAt(event: MouseEvent) {
   return event.clientY - scale.value!.getBoundingClientRect().top
 }
 function create(event: MouseEvent) {
-  s.edit('plan', { date: props.date, ...newSlot(minuteAt(event), s.habits.duration) })
+  s.edit('plan', { date: props.date, ...newSlot(minuteAt(event), s.habits.duration) }, 'timelineTask')
 }
 function startDrag(event: PointerEvent, task: TimedTask, mode: DragMode) {
   if (props.saving || !event.isPrimary || event.button !== 0) return

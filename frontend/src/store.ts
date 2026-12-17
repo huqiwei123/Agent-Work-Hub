@@ -336,7 +336,7 @@ export const useHub = defineStore('hub', () => {
     else toast(options.removeData ? '已卸载并删除应用数据' : '已卸载，应用文件和数据已保留')
     if (a.enabled) await setFavorite(a.id, false).catch(fail)
   }
-  function edit(id: string, row?: Partial<Item>) {
+  function edit(id: string, row?: Partial<Item>, mode: 'edit' | 'timelineTask' = 'edit') {
     if (!enabled(id)) {
       navigate('market')
       return
@@ -350,7 +350,7 @@ export const useHub = defineStore('hub', () => {
       ...row,
     }
     editId.value = id
-    show('edit')
+    show(mode)
   }
   async function put(id: string, rows: Item[]) {
     await call('put', id, JSON.parse(JSON.stringify(rows)))

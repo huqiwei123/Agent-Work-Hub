@@ -17,7 +17,8 @@ const s = useHub(),
     search: '搜索工作空间',
     alerts: '今日提醒',
   }
-const edit = s.draft,
+const fromTimeline = s.modal === 'timelineTask'
+const edit = s.modal === 'edit' || fromTimeline ? s.draft : undefined,
   selected = s.selection
 const timeError = ref('')
 watch(() => [edit?.time, edit?.end], () => {
@@ -52,6 +53,7 @@ async function save() {
   busy.value = true
   try {
     switch (s.modal) {
+      case 'timelineTask':
       case 'edit':
         if (!edit?.title.trim() || !edit.date) return
         if (edit.end && (!edit.time || edit.end <= edit.time)) {
@@ -131,7 +133,7 @@ async function suggest() {
       <div class="r titlebar">
         <h2>
           {{
-            s.modal === 'edit'
+            edit
               ? (exists ? '编辑任务' : '新建任务')
               : title[s.modal]
           }}
@@ -139,17 +141,15 @@ async function suggest() {
         <div class="sp"></div>
         <button type="button" title="关闭对话框" @click="s.modal = ''"><I name="close" /></button>
       </div>
-      <template v-if="s.modal === 'edit' && edit">
+      <template v-if="edit">
         <input v-model="edit.title" placeholder="输入标题" maxlength="100" required />
-        <div class="r fields">
-          <DateTimeField v-model="edit.date" type="date" label="日期" required />
+        <div class="task-fields" :class="{ stacked: fromTimeline }">
+          <DateTimeField v-if="!fromTimeline" v-model="edit.date" type="date" label="日期" required />
           <label
             >分类<select v-model="edit.tag">
               <option v-for="(t, i) in tags" :value="i" :key="i">{{ t[0] }}</option>
             </select></label
           >
-        </div>
-        <div class="r fields">
           <DateTimeField v-model="edit.time" type="time" label="开始时间" :validation-message="!edit.time ? timeError : ''" />
           <DateTimeField v-model="edit.end" type="time" label="结束时间" :validation-message="edit.time ? timeError : ''" />
         </div>
@@ -272,6 +272,14 @@ async function suggest() {
 </template>
 
 <style scoped>
+.task-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px 12px;
+}
+.task-fields.stacked {
+  grid-template-columns: minmax(0, 1fr);
+}
 .time-error {
   height: 32px;
   margin-right: 12px;
