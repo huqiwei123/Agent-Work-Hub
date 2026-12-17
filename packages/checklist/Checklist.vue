@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import I from '../ui/Icon.vue'
+import DateTimeField from '../ui/DateTimeField.vue'
 import { dayKey, type Item } from '../shared/model'
 const p = defineProps<{
   name: string
@@ -65,7 +66,7 @@ function toggle(item: Item) {
     <form v-else class="editor" @submit.prevent="submit()">
       <input v-model="draft.title" placeholder="标题" maxlength="120" required />
       <div class="r tools">
-        <input v-model="draft.date" type="date" required />
+        <DateTimeField v-model="draft.date" type="date" label="日期" required />
       </div>
       <div class="r tools">
         <button

@@ -2,6 +2,7 @@
 import { computed, ref, onMounted, watch } from 'vue'
 import { appSource, useHub, call, icon, setSignedOut } from './store'
 import I from '../../packages/ui/Icon.vue'
+import DateTimeField from '../../packages/ui/DateTimeField.vue'
 import UninstallOptions from './UninstallOptions.vue'
 import FeedDialog from './FeedDialog.vue'
 import WidgetPicker from './WidgetPicker.vue'
@@ -16,8 +17,13 @@ const s = useHub(),
     search: '搜索工作空间',
     alerts: '今日提醒',
   }
-const edit = s.draft,
+const fromTimeline = s.modal === 'timelineTask'
+const edit = s.modal === 'edit' || fromTimeline ? s.draft : undefined,
   selected = s.selection
+const timeError = ref('')
+watch(() => [edit?.time, edit?.end], () => {
+  timeError.value = ''
+})
 const starters = ref('')
 const removing = s.modal === 'removeApp'
 const removal = ref({ removeFiles: removing, removeData: false })
@@ -47,8 +53,13 @@ async function save() {
   busy.value = true
   try {
     switch (s.modal) {
+      case 'timelineTask':
       case 'edit':
-        if (!edit?.title.trim() || !edit.date || (edit.end && (!edit.time || edit.end <= edit.time))) return
+        if (!edit?.title.trim() || !edit.date) return
+        if (edit.end && (!edit.time || edit.end <= edit.time)) {
+          timeError.value = edit.time ? '结束时间须晚于开始时间' : '请先选择开始时间'
+          return
+        }
         await s.update(s.editId, edit)
         if (s.active === 'home' && s.editId === 'plan' && edit.time) s.date = edit.date
         break
@@ -122,7 +133,7 @@ async function suggest() {
       <div class="r titlebar">
         <h2>
           {{
-            s.modal === 'edit'
+            edit
               ? (exists ? '编辑任务' : '新建任务')
               : title[s.modal]
           }}
@@ -130,28 +141,26 @@ async function suggest() {
         <div class="sp"></div>
         <button type="button" title="关闭对话框" @click="s.modal = ''"><I name="close" /></button>
       </div>
-      <template v-if="s.modal === 'edit' && edit">
+      <template v-if="edit">
         <input v-model="edit.title" placeholder="输入标题" maxlength="100" required />
-        <div class="r fields">
-          <label>日期<input v-model="edit.date" type="date" required /></label>
+        <div class="task-fields" :class="{ stacked: fromTimeline }">
+          <DateTimeField v-if="!fromTimeline" v-model="edit.date" type="date" label="日期" required />
           <label
             >分类<select v-model="edit.tag">
               <option v-for="(t, i) in tags" :value="i" :key="i">{{ t[0] }}</option>
             </select></label
           >
-        </div>
-        <div class="r fields">
-          <label>开始时间<input v-model="edit.time" type="time" /></label>
-          <label>结束时间<input v-model="edit.end" type="time" /></label>
-        </div>
-        <div v-if="edit.end && (!edit.time || edit.end <= edit.time)" role="alert">
-          结束时间须晚于开始时间，且在同一天。
+          <DateTimeField v-model="edit.time" type="time" label="开始时间" :validation-message="!edit.time ? timeError : ''" />
+          <DateTimeField v-model="edit.end" type="time" label="结束时间" :validation-message="edit.time ? timeError : ''" />
         </div>
         <div class="r">
           <button type="button" v-if="exists" class="danger" @click="remove">
             {{ confirm ? '确认删除' : '删除' }}
           </button>
           <div class="sp"></div>
+          <span v-if="timeError" class="r time-error" role="alert">
+            <I name="clock" :size="15" />{{ timeError }}
+          </span>
           <button class="btn primary" :disabled="busy || !edit.title.trim()">保存</button>
         </div>
       </template>
@@ -261,3 +270,34 @@ async function suggest() {
     </form>
   </dialog>
 </template>
+
+<style scoped>
+.task-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px 12px;
+}
+.task-fields.stacked {
+  grid-template-columns: minmax(0, 1fr);
+}
+.task-fields.stacked > * {
+  display: grid;
+  grid-template-columns: 4.5em minmax(0, 1fr);
+  align-items: center;
+  justify-items: stretch;
+  gap: 12px;
+}
+.time-error {
+  height: 32px;
+  margin-right: 12px;
+  padding: 0 10px;
+  gap: 6px;
+  border-radius: 9px;
+  font-size: 13px;
+  white-space: nowrap;
+  color: light-dark(#a32640, #ffc0c9);
+  background: light-dark(#fff3f5b8, #34172573);
+  box-shadow: inset 0 1px var(--dialog-glint);
+  backdrop-filter: blur(12px);
+}
+</style>

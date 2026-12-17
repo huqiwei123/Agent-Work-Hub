@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch, nextTick, onUnmounted } from 'vue'
 import I from '../../packages/ui/Icon.vue'
+import DateTimeField from '../../packages/ui/DateTimeField.vue'
 import { appSource, useHub, call, icon } from './store'
 import { shareDefaults, type Page } from './preferences'
 import { backgrounds } from './backgrounds'
@@ -399,12 +400,8 @@ async function save(exit = false) {
                 >
                 <h2>本地排程</h2>
                 <p>用于 AI 助手生成的今日排程草稿，确认后才会更新工作规划。</p>
-                <label class="setting"
-                  >开始时间<input required type="time" v-model="d.habits.start"
-                /></label>
-                <label class="setting"
-                  >结束时间<input required type="time" v-model="d.habits.end"
-                /></label>
+                <DateTimeField class="setting" v-model="d.habits.start" type="time" label="开始时间" required />
+                <DateTimeField class="setting" v-model="d.habits.end" type="time" label="结束时间" required />
                 <label class="setting"
                   >默认任务时长<select v-model="d.habits.duration">
                     <option v-for="n in [15, 30, 45, 60, 90]" :value="n" :key="n">

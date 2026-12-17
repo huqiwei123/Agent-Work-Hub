@@ -2,6 +2,7 @@
 import { computed, nextTick, ref } from 'vue'
 import { taskLabel, type TaskChange } from '../../packages/shared/planActions'
 import I from '../../packages/ui/Icon.vue'
+import DateTimeField from '../../packages/ui/DateTimeField.vue'
 import { useHub } from './store'
 
 const props = defineProps<{ change: TaskChange; busy: boolean; error?: string }>()
@@ -34,10 +35,10 @@ const conflict = computed(() => s.items.plan.find(t =>
     <div v-if="change.original" class="muted">原任务　{{ taskLabel(change.original) }}</div>
     <fieldset v-if="editing" :disabled="busy">
       <label>任务名称<input v-model.trim="task.title" maxlength="100" required /></label>
-      <label>日期<input v-model="task.date" type="date" required /></label>
+      <DateTimeField v-model="task.date" type="date" label="日期" required />
       <div class="hours">
-        <label>开始时间<input v-model="task.time" type="time" /></label>
-        <label>结束时间<input v-model="task.end" type="time" /></label>
+        <DateTimeField v-model="task.time" type="time" label="开始时间" />
+        <DateTimeField v-model="task.end" type="time" label="结束时间" />
       </div>
     </fieldset>
     <div v-else class="summary">
@@ -117,6 +118,7 @@ fieldset label {
   font-size: 16px;
 }
 .summary div,
+.wheel-field,
 label,
 .muted {
   font-size: 13px;
@@ -125,7 +127,7 @@ label,
 label {
   min-width: 0;
 }
-input {
+input, .wheel-field :deep(input) {
   display: block;
   width: 100%;
   min-width: 0;
@@ -137,6 +139,9 @@ input {
   color: inherit;
   border: 1px solid var(--line, #8996ab80);
   border-radius: 8px;
+}
+.wheel-field :deep(input) {
+  padding-right: 28px;
 }
 .hours {
   display: grid;
