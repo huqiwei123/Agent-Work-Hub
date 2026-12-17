@@ -249,7 +249,7 @@ watch([viewport, () => !!props.minute], () => {
   margin-left: 3px;
   border-radius: 0 9px 9px 0;
   background: var(--face);
-  box-shadow: inset 6px 0 var(--tone);
+  box-shadow: inset 4px 0 var(--tone);
   color: var(--ink);
 }
 .night .plan-row {
@@ -266,7 +266,7 @@ watch([viewport, () => !!props.minute], () => {
   flex-direction: column;
   align-items: start;
   min-width: 0;
-  padding: 7px 0 0 18px;
+  padding: 7px 0 0 16px;
   gap: 2px;
   border-radius: inherit;
 }
