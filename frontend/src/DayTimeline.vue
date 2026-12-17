@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import type { Item } from '../../packages/shared/model'
 import { clock, minutes } from '../../packages/shared/planActions'
 import I from '../../packages/ui/Icon.vue'
+import { resetCard, tiltCard } from './cardEffects'
 import { adjustTask, isOverdue, layoutDay, newSlot, type DragMode, type TimedTask } from './dayTimeline'
 import { useHub } from './store'
 
@@ -152,29 +153,31 @@ watch([viewport, () => !!props.minute], () => {
           (edgeMinute === undefined || Math.abs(hour - edgeMinute) > 18)">{{ time(clock(hour)) }}</time>
       </div>
       <div v-for="(block, i) in blocks" :key="block.task.id" class="plan-row" :inert="block.task === incoming"
-        :class="{ compact: block.height < 54, finished: block.task.done, upcoming: block === next }"
+        @pointermove="!drag && !todo && tiltCard($event)" @pointerleave="resetCard" @pointercancel="resetCard"
+        :class="{ 'card-slot': !drag && !todo, compact: block.height < 54, finished: block.task.done, upcoming: block === next }"
         :style="{
           top: block.start + 'px', height: block.height - 3 + 'px',
           left: block.lane / block.columns * 100 + '%', width: 'calc(' + 100 / block.columns + '% - 5px)',
           '--tone': block.task.done ? 'var(--muted)' : colors[i % colors.length],
         }">
-        <button class="event" @click="s.edit('plan', block.task)"
-          @pointerdown.prevent="startDrag($event, block.task, 'move')"
-          :title="[block.task.title, time(block.task.time), block.task.end && time(block.task.end)].filter(Boolean).join(' ')">
-          <strong class="cut">{{ block.task.title }}</strong>
-          <span class="hours cut">
-            <time>{{ time(block.task.time) }}</time><template v-if="block.task.end"> – <time>{{ time(block.task.end) }}</time></template>
-          </span>
-          <span v-if="block === next" class="badge countdown">{{ countdown }}</span>
-          <span v-else-if="isOverdue(block.task, s.today, minute)" class="badge overdue">已逾期</span>
-        </button>
-        <button class="tick" role="checkbox" :aria-label="block.task.title" :aria-checked="!!block.task.done"
-          :disabled="saving" @click="emit('toggle', block.task)">
-          <span><I v-if="block.task.done" name="check" :size="13" /></span>
-        </button>
+        <span class="task-glass glass-marker tilt-card" aria-hidden="true"><span class="card-sheen"></span></span>
+        <div class="task-content tilt-card">
+          <button class="event" @click="s.edit('plan', block.task)"
+            @pointerdown.prevent="startDrag($event, block.task, 'move')">
+            <strong class="cut">{{ block.task.title }}</strong>
+            <span class="hours cut">
+              <time>{{ time(block.task.time) }}</time><template v-if="block.task.end"> – <time>{{ time(block.task.end) }}</time></template>
+            </span>
+            <span v-if="block === next" class="badge countdown">{{ countdown }}</span>
+            <span v-else-if="isOverdue(block.task, s.today, minute)" class="badge overdue">已逾期</span>
+          </button>
+          <button class="tick" role="checkbox" :aria-label="block.task.title" :aria-checked="!!block.task.done"
+            :disabled="saving" @click="emit('toggle', block.task)">
+            <span><I v-if="block.task.done" name="check" :size="13" /></span>
+          </button>
+        </div>
         <span v-for="edge in edges" :key="edge" class="resize-edge"
           :class="[edge, { active: drag?.task.id === block.task.id && drag.mode === edge }]"
-          :title="edge === 'time' ? '拖动调整开始时间' : '拖动调整结束时间'"
           @pointerdown.prevent="startDrag($event, block.task, edge)" />
       </div>
       <div v-if="now !== undefined" class="now" :style="{ top: now + 'px' }">
@@ -305,20 +308,39 @@ watch([viewport, () => !!props.minute], () => {
   background: var(--tone);
 }
 .plan-row {
-  --ink: color-mix(in srgb, var(--tone) 55%, light-dark(#102042, white));
-  --fill: color-mix(in srgb, var(--tone) 13%, var(--paper));
+  --ink: color-mix(in srgb, var(--tone) 27%, light-dark(#0b1730, white));
+  --fill: color-mix(in srgb, var(--tone) 26%, var(--paper));
   --face: var(--fill);
+  --glass-radius: 0 9px 9px 0;
   position: absolute;
   container-type: inline-size;
-  display: flex;
   margin-left: 3px;
-  border-radius: 0 9px 9px 0;
-  background: var(--face);
-  box-shadow: inset 4px 0 var(--tone);
+  border-radius: var(--glass-radius);
+  background: color-mix(in srgb, var(--tone) 10%, transparent);
   color: var(--ink);
 }
+.task-glass, .task-content {
+  --perspective: max(1150px, 500cqw);
+  --pitch: 5deg;
+  --yaw: -4deg;
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.task-glass {
+  --blue: var(--tone);
+  pointer-events: none;
+  border-left: 4px solid var(--tone);
+  background: color-mix(in srgb, var(--face) 76%, transparent);
+}
+/* Tilt both layers together, keeping the current-time line below the labels. */
+.task-content {
+  --glass-shadow: transparent;
+  display: flex;
+  z-index: 1;
+}
 .night .plan-row {
-  --fill: color-mix(in srgb, var(--tone) 25%, var(--paper));
+  --fill: color-mix(in srgb, var(--tone) 44%, #08152b);
 }
 .plan-row[inert] {
   opacity: .7;
@@ -343,18 +365,17 @@ watch([viewport, () => !!props.minute], () => {
   font-size: 14px;
   font-weight: 600;
 }
-/* Let the time line cross a block without striking through its text or controls. */
+/* Soften the current-time line only where it crosses text and controls. */
 .event strong, .hours, .tick span, .badge {
-  z-index: 1;
-  background: var(--face);
-  box-shadow: 0 0 0 3px var(--face);
+  backdrop-filter: blur(2px);
+  text-shadow: 0 1px 2px light-dark(#ffffffad, #071427aa);
 }
 .hours, .badge {
   font-size: 12px;
   white-space: nowrap;
   max-width: 100%;
 }
-.event:hover, .tick:hover {
+.timeline .plan-row :is(.event, .tick):hover {
   color: inherit;
 }
 .badge {
