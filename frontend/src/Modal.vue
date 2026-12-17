@@ -280,6 +280,13 @@ async function suggest() {
 .task-fields.stacked {
   grid-template-columns: minmax(0, 1fr);
 }
+.task-fields.stacked > * {
+  display: grid;
+  grid-template-columns: 4.5em minmax(0, 1fr);
+  align-items: center;
+  justify-items: stretch;
+  gap: 12px;
+}
 .time-error {
   height: 32px;
   margin-right: 12px;
