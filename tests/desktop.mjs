@@ -25,7 +25,7 @@ async function checkHostPage(name) {
   assert.deepEqual(await page.locator('header .tab .cut').allTextContents(), ['工作规划'])
   assert.equal(await page.locator('header .tab.live, header .tab [aria-current]').count(), 0)
   const work = page.locator('.work')
-  await checkMainInset(work)
+  await checkFlatMain(work)
   const content = page.locator('.work > :first-child')
   assert.deepEqual(await content.boundingBox(), await work.boundingBox())
   assert.equal(await content.evaluate(el => getComputedStyle(el).borderRadius), '0px')
@@ -47,20 +47,11 @@ async function checkClock() {
   await page.waitForFunction((path) =>
     document.querySelector('time.date span:last-child svg:last-of-type path').getAttribute('d') !== path, last)
 }
-async function checkMainInset(target) {
-  const frame = await target.evaluate((el) => {
-    const edge = getComputedStyle(el, '::after')
-    return {
-      inset: edge.inset,
-      radius: edge.borderRadius,
-      shadow: edge.boxShadow,
-      events: edge.pointerEvents,
-    }
-  })
-  assert.equal(frame.inset, '0px')
-  assert.equal(frame.radius, '0px')
-  assert.match(frame.shadow, /inset/)
-  assert.equal(frame.events, 'none')
+async function checkFlatMain(target) {
+  const shadows = await target.evaluate((el) =>
+    [null, '::before', '::after'].map((pseudo) => getComputedStyle(el, pseudo).boxShadow)
+  )
+  assert.deepEqual(shadows, ['none', 'none', 'none'])
 }
 async function checkWallpaper() {
   const img = page.locator('.work .wallpaper')
@@ -811,7 +802,7 @@ async function checkAppTheme(view, dark) {
     dark ? 'dark' : 'light',
     { timeout: 2500, polling: 100 }
   )
-  await checkMainInset(view.locator('html'))
+  await checkFlatMain(view.locator('html'))
   const style = await view.evaluate(() => {
     const root = getComputedStyle(document.documentElement)
     return { foreground: root.color, background: root.backgroundColor }
@@ -1015,7 +1006,7 @@ try {
   await click('.workspace')
   await menu.getByText('个人资料').click()
   const pref = page.locator('.prefs')
-  await checkMainInset(pref.locator('.prefcontent'))
+  await checkFlatMain(pref.locator('.prefcontent'))
   const category = (name) => pref.locator('nav').getByText(name, { exact: true }).click()
   const editProfile = () => page.getByRole('button', { name: '编辑', exact: true })
   const saveProfile = () => page.getByRole('button', { name: '保存', exact: true })
@@ -1168,7 +1159,7 @@ try {
   await page.keyboard.press('Escape')
   assert.match(await checkWallpaper(), /train\.webp$/)
   await shot('dark-home')
-  await checkMainInset(page.locator('.work'))
+  await checkFlatMain(page.locator('.work'))
   await page.locator('.work').screenshot({ path: 'test-results/train-wallpaper.png', scale: 'css' })
   await click('.workspace')
   await menu.getByText('个人资料').click()
@@ -1680,7 +1671,7 @@ try {
   await click('#user-menu button:has-text("退出登录")')
   await click('.modal .primary')
   await page.getByText('使用本机账号登录').waitFor()
-  await checkMainInset(page.locator('main.welcome'))
+  await checkFlatMain(page.locator('main.welcome'))
   assert.equal((await findApp()).length, 0)
   await page.reload()
   await page.getByText('使用本机账号登录').click()

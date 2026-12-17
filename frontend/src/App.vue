@@ -283,7 +283,7 @@ onMounted(async () => {
         <div class="sep"></div>
         <WindowControls />
       </header>
-      <div class="work" :class="{ 'awh-main': !s.activeApp }">
+      <div class="work">
         <section v-if="!s.ready" class="surface empty">正在读取工作空间…</section>
         <Home v-else-if="s.active === 'home'" />
         <WidgetBoard v-else-if="s.active === 'widgetBoard'" />

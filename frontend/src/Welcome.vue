@@ -3,7 +3,7 @@ import WindowControls from './WindowControls.vue'
 import { call, setSignedOut } from './store'
 </script>
 <template>
-  <main class="welcome awh-main">
+  <main class="welcome">
     <header @dblclick.self="call('max')">
       <WindowControls />
     </header>
