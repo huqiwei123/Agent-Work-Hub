@@ -219,7 +219,6 @@ async function save(task: Item) {
   height: 36px;
   padding: 0 12px;
   border-radius: 10px;
-  background: var(--track);
   font-size: 14px;
   font-weight: 600;
 }
@@ -250,6 +249,11 @@ async function save(task: Item) {
   margin-bottom: 14px;
   padding: 3px;
   border-radius: 15px;
+  user-select: none;
+  touch-action: pan-y;
+}
+.days,
+.todo-group h3 {
   background:
     linear-gradient(165deg, light-dark(#45669b1c, #050b1966), transparent 65%, #ffffff0f),
     color-mix(in srgb, var(--track) 68%, transparent);
@@ -259,8 +263,6 @@ async function save(task: Item) {
     inset 3px 4px 9px -2px light-dark(#28497e45, #030a19a6),
     inset -1px -1px 2px light-dark(#ffffffd9, #d6e6ff38),
     0 1px 1px light-dark(#ffffffad, #d6e6ff24);
-  user-select: none;
-  touch-action: pan-y;
 }
 .days button {
   flex: 1;
