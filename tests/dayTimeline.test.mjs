@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { adjustTask, layoutDay, newSlot } from '../frontend/src/dayTimeline.ts'
+import { adjustTask, isOverdue, layoutDay, newSlot } from '../frontend/src/dayTimeline.ts'
+
+test('only unfinished tasks past their time are overdue on the timeline', () => {
+  const today = '2026-12-17'
+  const task = { date: today, time: '14:20', end: '16:20' }
+  assert.equal(isOverdue(task, today, '16:19'), false)
+  assert.equal(isOverdue(task, today, '16:20'), true)
+  assert.equal(isOverdue({ ...task, done: true }, today, '17:14'), false)
+  assert.equal(isOverdue(task, '2026-12-18', ''), true)
+  assert.equal(isOverdue(task, '2026-12-16', ''), false)
+  assert.equal(isOverdue({ date: today, time: '14:20' }, today, '14:20'), false)
+  assert.equal(isOverdue({ date: today, time: '14:20' }, today, '14:21'), true)
+})
 
 test('new timeline slots snap to five minutes and respect the preferred duration and day boundary', () => {
   assert.deepEqual(newSlot(0, 15), { time: '00:00', end: '00:15' })

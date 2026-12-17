@@ -174,6 +174,8 @@ async function verifyHomePlan() {
   await event.waitFor()
   assert.equal(await chosen.getAttribute('aria-label'), otherDay)
   assert.equal(await event.locator('.countdown').count(), 0)
+  const overdue = event.getByText('已逾期')
+  assert.equal(await overdue.isVisible(), otherDay < today)
   assert.deepEqual(await event.locator('.hours time').allTextContents(), ['15:30', '16:15'])
   assert.ok(await event.evaluate((el) => {
     const hour = el.parentElement.querySelector('.hour').offsetHeight
@@ -181,8 +183,10 @@ async function verifyHomePlan() {
   }))
   await event.getByRole('checkbox').click()
   await event.getByRole('checkbox', { checked: true }).waitFor()
+  assert.equal(await overdue.count(), 0)
   await event.getByRole('checkbox').click()
   await event.getByRole('checkbox', { checked: false }).waitFor()
+  assert.equal(await overdue.isVisible(), otherDay < today)
   await strip.getByLabel(otherDay).dragTo(strip.getByLabel(today))
   await event.waitFor({ state: 'detached' })
   assert.equal(await chosen.getAttribute('aria-label'), today)

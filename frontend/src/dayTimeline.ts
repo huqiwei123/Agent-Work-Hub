@@ -8,6 +8,12 @@ const step = 5
 const minHeight = 30
 const lastMinute = 24 * 60 - 1
 
+export function isOverdue(task: TimedTask, today: string, minute: string) {
+  if (task.done) return false
+  if (task.date !== today) return task.date < today
+  return task.end ? task.end <= minute : task.time < minute
+}
+
 export function newSlot(minute: number, duration: number) {
   const start = Math.max(0, Math.min(24 * 60 - step, Math.round(minute / step) * step))
   return { time: clock(start), end: clock(Math.min(lastMinute, start + duration)) }

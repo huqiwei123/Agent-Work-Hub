@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { clock, minutes } from '../../packages/shared/planActions'
 import I from '../../packages/ui/Icon.vue'
-import { adjustTask, layoutDay, newSlot, type DragMode, type TimedTask } from './dayTimeline'
+import { adjustTask, isOverdue, layoutDay, newSlot, type DragMode, type TimedTask } from './dayTimeline'
 import { useHub } from './store'
 
 const props = defineProps<{ date: string; tasks: TimedTask[]; minute: string; saving: boolean }>()
@@ -28,9 +28,7 @@ const hours = Array.from({ length: 24 }, (_, i) => i * 60)
 const colors = ['#477af2', '#12a78c', '#9265e6', '#e58937', '#db5e97']
 const next = computed(() => {
   if (!props.minute) return
-  return blocks.value.find(({ task }) =>
-    !task.done && (task.time >= props.minute || (task.end && task.end > props.minute))
-  )
+  return blocks.value.find(({ task }) => !task.done && !isOverdue(task, s.today, props.minute))
 })
 const countdown = computed(() => {
   if (!next.value || now.value === undefined) return ''
@@ -122,7 +120,8 @@ watch([viewport, () => !!props.minute], () => {
           <span class="hours cut">
             <time>{{ time(block.task.time) }}</time><template v-if="block.task.end"> – <time>{{ time(block.task.end) }}</time></template>
           </span>
-          <span v-if="block === next" class="countdown">{{ countdown }}</span>
+          <span v-if="block === next" class="badge countdown">{{ countdown }}</span>
+          <span v-else-if="isOverdue(block.task, s.today, minute)" class="badge overdue">已逾期</span>
         </button>
         <button class="tick" role="checkbox" :aria-label="block.task.title" :aria-checked="!!block.task.done"
           :disabled="saving" @click="emit('toggle', block.task)">
@@ -250,7 +249,7 @@ watch([viewport, () => !!props.minute], () => {
   margin-left: 3px;
   border-radius: 0 9px 9px 0;
   background: var(--face);
-  box-shadow: inset 3px 0 var(--tone);
+  box-shadow: inset 6px 0 var(--tone);
   color: var(--ink);
 }
 .night .plan-row {
@@ -267,7 +266,7 @@ watch([viewport, () => !!props.minute], () => {
   flex-direction: column;
   align-items: start;
   min-width: 0;
-  padding: 7px 0 0 14px;
+  padding: 7px 0 0 18px;
   gap: 2px;
   border-radius: inherit;
 }
@@ -277,12 +276,12 @@ watch([viewport, () => !!props.minute], () => {
   font-weight: 600;
 }
 /* Let the time line cross a block without striking through its text or controls. */
-.event strong, .hours, .tick span, .countdown {
+.event strong, .hours, .tick span, .badge {
   z-index: 1;
   background: var(--face);
   box-shadow: 0 0 0 3px var(--face);
 }
-.hours, .countdown {
+.hours, .badge {
   font-size: 12px;
   white-space: nowrap;
   max-width: 100%;
@@ -290,7 +289,7 @@ watch([viewport, () => !!props.minute], () => {
 .event:hover, .tick:hover {
   color: inherit;
 }
-.countdown {
+.badge {
   position: absolute;
   right: 38px;
   top: 8px;
@@ -298,6 +297,13 @@ watch([viewport, () => !!props.minute], () => {
   padding: 1px 7px;
   border-radius: 6px;
   font-weight: 550;
+}
+.overdue {
+  color: light-dark(#ac293e, #ffadb6);
+  background: color-mix(in srgb, #e44259 13%, var(--face));
+}
+.plan-row:not(.compact) .event:has(.overdue) strong {
+  max-width: calc(100% - 58px);
 }
 .upcoming:not(.compact) strong {
   max-width: calc(100% - 80px);
@@ -312,8 +318,9 @@ watch([viewport, () => !!props.minute], () => {
   margin-left: auto;
   flex: none;
 }
-.compact .countdown {
+.compact .badge {
   position: static;
+  flex: none;
 }
 .tick {
   display: grid;
@@ -339,8 +346,11 @@ watch([viewport, () => !!props.minute], () => {
   text-decoration: line-through;
 }
 @container (max-width: 300px) {
-  .compact .countdown {
+  .compact .countdown, .compact .event:has(.overdue) .hours {
     display: none;
+  }
+  .compact .overdue {
+    margin-left: auto;
   }
 }
 @container (max-width: 208px) {
@@ -349,6 +359,18 @@ watch([viewport, () => !!props.minute], () => {
   }
   .upcoming:not(.compact) strong {
     max-width: 100%;
+  }
+  .overdue {
+    padding-inline: 0;
+    background: var(--face);
+    font-size: 11px;
+  }
+  .event:has(.overdue) {
+    padding-left: 13px;
+    column-gap: 5px;
+  }
+  .plan-row:not(.compact) .event:has(.overdue) strong {
+    max-width: calc(100% - 40px);
   }
 }
 @container (max-width: 220px) {
