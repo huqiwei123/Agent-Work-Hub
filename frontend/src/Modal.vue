@@ -19,10 +19,9 @@ const s = useHub(),
   }
 const edit = s.draft,
   selected = s.selection
-const timeError = computed(() => {
-  if (!edit?.end) return ''
-  if (!edit.time) return '请先选择开始时间。'
-  return edit.end <= edit.time ? '结束时间须晚于开始时间，且在同一天。' : ''
+const timeError = ref('')
+watch(() => [edit?.time, edit?.end], () => {
+  timeError.value = ''
 })
 const starters = ref('')
 const removing = s.modal === 'removeApp'
@@ -54,7 +53,11 @@ async function save() {
   try {
     switch (s.modal) {
       case 'edit':
-        if (!edit?.title.trim() || !edit.date || timeError.value) return
+        if (!edit?.title.trim() || !edit.date) return
+        if (edit.end && (!edit.time || edit.end <= edit.time)) {
+          timeError.value = edit.time ? '结束时间须晚于开始时间' : '请先选择开始时间'
+          return
+        }
         await s.update(s.editId, edit)
         if (s.active === 'home' && s.editId === 'plan' && edit.time) s.date = edit.date
         break
@@ -155,6 +158,9 @@ async function suggest() {
             {{ confirm ? '确认删除' : '删除' }}
           </button>
           <div class="sp"></div>
+          <span v-if="timeError" class="r time-error" role="alert">
+            <I name="clock" :size="15" />{{ timeError }}
+          </span>
           <button class="btn primary" :disabled="busy || !edit.title.trim()">保存</button>
         </div>
       </template>
@@ -264,3 +270,19 @@ async function suggest() {
     </form>
   </dialog>
 </template>
+
+<style scoped>
+.time-error {
+  height: 32px;
+  margin-right: 12px;
+  padding: 0 10px;
+  gap: 6px;
+  border-radius: 9px;
+  font-size: 13px;
+  white-space: nowrap;
+  color: light-dark(#a32640, #ffc0c9);
+  background: light-dark(#fff3f5b8, #34172573);
+  box-shadow: inset 0 1px var(--dialog-glint);
+  backdrop-filter: blur(12px);
+}
+</style>

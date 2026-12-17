@@ -17,7 +17,7 @@ function tick() {
 </script>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, useId, watchEffect } from 'vue'
+import { computed, nextTick, ref, useId } from 'vue'
 import { dayKey } from '../shared/model'
 import GlassTrack from './GlassTrack.vue'
 import I from './Icon.vue'
@@ -27,7 +27,6 @@ const props = defineProps<{ type: 'date' | 'time'; label: string; required?: boo
 const value = defineModel<string>()
 const id = useId()
 const field = ref<HTMLInputElement>()
-watchEffect(() => field.value?.setCustomValidity(props.validationMessage || ''))
 const panel = ref<HTMLElement>()
 const active = ref(false)
 const parts = ref<number[]>([])
@@ -67,6 +66,7 @@ function finish(result: string | undefined) {
     <label :for="id">{{ label }}</label>
     <span class="wheel-entry">
       <input :id="id" ref="field" v-model="value" :type="type" :required="required"
+        :aria-invalid="validationMessage ? true : undefined" :aria-description="validationMessage || undefined"
         aria-haspopup="dialog" :aria-expanded="active" :aria-controls="id + '-panel'"
         @click.prevent="open" @keydown.enter.prevent="open" @keydown.space.prevent="open"
         @keydown.alt.down.prevent="open" @keydown.f4.prevent="open" />
@@ -122,6 +122,10 @@ function finish(result: string | undefined) {
 .wheel-entry input[aria-expanded='true'] {
   border-color: var(--blue);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--blue) 16%, transparent);
+}
+.wheel-entry input[aria-invalid='true'] {
+  border-color: light-dark(#d25265, #ff96a7);
+  box-shadow: 0 0 0 2px #f5738b29;
 }
 .wheel-panel {
   position-anchor: var(--wheel-anchor);
