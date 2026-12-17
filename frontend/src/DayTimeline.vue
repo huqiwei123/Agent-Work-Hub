@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import type { Item } from '../../packages/shared/model'
 import { clock, minutes } from '../../packages/shared/planActions'
 import I from '../../packages/ui/Icon.vue'
+import { resetCard, tiltCard } from './cardEffects'
 import { adjustTask, isOverdue, layoutDay, newSlot, type DragMode, type TimedTask } from './dayTimeline'
 import { useHub } from './store'
 
@@ -152,12 +153,14 @@ watch([viewport, () => !!props.minute], () => {
           (edgeMinute === undefined || Math.abs(hour - edgeMinute) > 18)">{{ time(clock(hour)) }}</time>
       </div>
       <div v-for="(block, i) in blocks" :key="block.task.id" class="plan-row" :inert="block.task === incoming"
-        :class="{ compact: block.height < 54, finished: block.task.done, upcoming: block === next }"
+        @pointermove="!drag && !todo && tiltCard($event)" @pointerleave="resetCard" @pointercancel="resetCard"
+        :class="{ 'card-slot': !drag && !todo, compact: block.height < 54, finished: block.task.done, upcoming: block === next }"
         :style="{
           top: block.start + 'px', height: block.height - 3 + 'px',
           left: block.lane / block.columns * 100 + '%', width: 'calc(' + 100 / block.columns + '% - 5px)',
           '--tone': block.task.done ? 'var(--muted)' : colors[i % colors.length],
         }">
+        <span class="task-glass glass-marker tilt-card" aria-hidden="true"><span class="card-sheen"></span></span>
         <button class="event" @click="s.edit('plan', block.task)"
           @pointerdown.prevent="startDrag($event, block.task, 'move')"
           :title="[block.task.title, time(block.task.time), block.task.end && time(block.task.end)].filter(Boolean).join(' ')">
@@ -308,41 +311,26 @@ watch([viewport, () => !!props.minute], () => {
   --ink: color-mix(in srgb, var(--tone) 27%, light-dark(#0b1730, white));
   --fill: color-mix(in srgb, var(--tone) 26%, var(--paper));
   --face: var(--fill);
-  --rim: color-mix(in srgb, var(--tone) 35%, white);
-  --depth: color-mix(in srgb, var(--tone) 55%, #091932);
+  --glass-radius: 0 9px 9px 0;
   position: absolute;
   container-type: inline-size;
   display: flex;
   margin-left: 3px;
-  border-radius: 0 9px 9px 0;
-  background: color-mix(in srgb, var(--face) 80%, transparent);
-  box-shadow:
-    0 1px 1px #03132966,
-    0 3px 4px -1px #071c3e42,
-    0 9px 14px -7px color-mix(in srgb, var(--depth) 56%, transparent);
+  border-radius: var(--glass-radius);
+  background: color-mix(in srgb, var(--tone) 10%, transparent);
   color: var(--ink);
 }
-.plan-row::before {
-  content: '';
+.task-glass {
+  --blue: var(--tone);
+  --perspective: max(1150px, 500cqw);
+  --pitch: 5deg;
+  --yaw: -4deg;
   position: absolute;
   inset: 0;
   pointer-events: none;
   border-radius: inherit;
-  backdrop-filter: blur(12px) saturate(125%);
-  background:
-    radial-gradient(ellipse 48% 5px at 24% 0, #fff, transparent),
-    radial-gradient(ellipse 42% 6px at 75% 100%, var(--rim), transparent),
-    linear-gradient(115deg, transparent 32%, #ffffff0a 44%, #ffffff30 45%, #ffffff12 51%, transparent 64%),
-    linear-gradient(90deg, #ffffff38 4px, transparent 13px calc(100% - 14px), #ffffff38 calc(100% - 4px), transparent),
-    linear-gradient(#ffffff40, transparent 26%, #0614320a 68%, color-mix(in srgb, var(--tone) 33%, transparent));
-  box-shadow:
-    inset 0 1px 1px #ffffffdb,
-    inset -1px -1px 1px var(--rim),
-    inset 4px 0 var(--tone),
-    inset 0 4px 4px -1px #ffffff4d,
-    inset 0 -4px 1px -1px color-mix(in srgb, var(--depth) 65%, transparent),
-    inset 0 -7px 5px -3px #ffffff62,
-    inset -4px 0 4px -2px #ffffff91;
+  border-left: 4px solid var(--tone);
+  background: color-mix(in srgb, var(--face) 76%, transparent);
 }
 .night .plan-row {
   --fill: color-mix(in srgb, var(--tone) 44%, #08152b);
@@ -381,7 +369,7 @@ watch([viewport, () => !!props.minute], () => {
   white-space: nowrap;
   max-width: 100%;
 }
-.event:hover, .tick:hover {
+.timeline .plan-row :is(.event, .tick):hover {
   color: inherit;
 }
 .badge {
