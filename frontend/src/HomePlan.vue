@@ -32,7 +32,6 @@ const todos = computed(() => s.items.plan
 const groups = computed(() => priorities.map(group => ({
   ...group, tasks: todos.value.filter(task => priorityOf(task) === group.id),
 })))
-const completed = computed(() => todos.value.filter((t) => t.done).length)
 const draggedId = ref('')
 const draggedTodo = computed(() => todos.value.find(t => t.id === draggedId.value))
 const dropGroup = ref<Priority>()
@@ -118,14 +117,10 @@ async function save(task: Item) {
       <section ref="todoList" class="todos">
         <div class="r heading">
           <h2>待办清单</h2>
-          <span v-if="todos.length" class="r progress" aria-live="polite">
-            <span :style="{ '--progress': completed / todos.length * 100 + '%' }"></span>
-            已完成 {{ completed }} / {{ todos.length }}
-          </span>
+          <button class="r add-todo" @click="s.edit('plan', { time: '' }, 'newTodo')">
+            <I name="plus" :size="16" />添加待办
+          </button>
         </div>
-        <button class="r add-todo" @click="s.edit('plan', { time: '' }, 'newTodo')">
-          <I name="plus" />添加待办
-        </button>
         <section v-for="group in groups" :key="group.id" class="todo-group" :data-priority="group.id"
           :aria-label="group.name" :class="{ receiving: dropGroup === group.id }"
           @dragover="moveToGroup($event, group.id)" @drop="moveToGroup($event, group.id)" @dragleave="leaveGroup">
@@ -183,21 +178,12 @@ async function save(task: Item) {
   font-size: 17px;
   font-weight: 600;
 }
-.heading > span {
+.add-todo {
+  margin-left: auto;
+  height: 100%;
+  gap: 5px;
   font-size: 13px;
   color: var(--secondary);
-  font-weight: 400;
-}
-.progress {
-  margin-left: auto;
-  gap: 7px;
-}
-.progress span {
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: conic-gradient(var(--accent) var(--progress), var(--border) 0);
-  mask: radial-gradient(closest-side, transparent 64%, black 69%);
 }
 .todo-group {
   --tone: var(--muted);
@@ -324,12 +310,6 @@ async function save(task: Item) {
 }
 .plan-row:not(:hover, :focus-within) .flag[aria-pressed='false'] {
   opacity: 0;
-}
-.add-todo {
-  color: var(--secondary);
-  height: 38px;
-  gap: 12px;
-  margin-bottom: 8px;
 }
 @container (max-width: 640px) {
   .columns {
