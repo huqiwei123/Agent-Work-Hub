@@ -18,7 +18,8 @@ const s = useHub(),
     alerts: '今日提醒',
   }
 const fromTimeline = s.modal === 'timelineTask'
-const edit = s.modal === 'edit' || fromTimeline ? s.draft : undefined,
+const newTodo = s.modal === 'newTodo'
+const edit = s.modal === 'edit' || fromTimeline || newTodo ? s.draft : undefined,
   selected = s.selection
 const timeError = ref('')
 watch(() => [edit?.time, edit?.end], () => {
@@ -53,6 +54,7 @@ async function save() {
   busy.value = true
   try {
     switch (s.modal) {
+      case 'newTodo':
       case 'timelineTask':
       case 'edit':
         if (!edit?.title.trim() || !edit.date) return
@@ -131,27 +133,25 @@ async function suggest() {
     <Help v-else-if="s.modal === 'help'" />
     <form v-else class="modal" @submit.prevent="save">
       <div class="r titlebar">
-        <h2>
-          {{
-            edit
-              ? (exists ? '编辑任务' : '新建任务')
-              : title[s.modal]
-          }}
-        </h2>
+        <h2 v-if="newTodo">添加待办</h2>
+        <h2 v-else>{{ edit ? (exists ? '编辑任务' : '新建任务') : title[s.modal] }}</h2>
         <div class="sp"></div>
         <button type="button" title="关闭对话框" @click="s.modal = ''"><I name="close" /></button>
       </div>
       <template v-if="edit">
-        <input v-model="edit.title" placeholder="输入标题" maxlength="100" required />
-        <div class="task-fields" :class="{ stacked: fromTimeline }">
-          <DateTimeField v-if="!fromTimeline" v-model="edit.date" type="date" label="日期" required />
+        <input v-if="!newTodo" v-model="edit.title" placeholder="输入标题" maxlength="100" required />
+        <div class="task-fields" :class="{ stacked: fromTimeline || newTodo }">
+          <label v-if="newTodo">事项名称<input v-model="edit.title" maxlength="100" required /></label>
+          <DateTimeField v-else-if="!fromTimeline" v-model="edit.date" type="date" label="日期" required />
           <label
             >分类<select v-model="edit.tag">
               <option v-for="(t, i) in tags" :value="i" :key="i">{{ t[0] }}</option>
             </select></label
           >
-          <DateTimeField v-model="edit.time" type="time" label="开始时间" :validation-message="!edit.time ? timeError : ''" />
-          <DateTimeField v-model="edit.end" type="time" label="结束时间" :validation-message="edit.time ? timeError : ''" />
+          <template v-if="!newTodo">
+            <DateTimeField v-model="edit.time" type="time" label="开始时间" :validation-message="!edit.time ? timeError : ''" />
+            <DateTimeField v-model="edit.end" type="time" label="结束时间" :validation-message="edit.time ? timeError : ''" />
+          </template>
         </div>
         <div class="r">
           <button type="button" v-if="exists" class="danger" @click="remove">

@@ -7,6 +7,7 @@ export type Item = {
   tag?: number
   done?: boolean
   important?: boolean
+  priority?: 'important' | 'urgent' | 'normal'
   body?: string
   changed?: number
 }
