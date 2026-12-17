@@ -1,10 +1,11 @@
+export type PlanCategory = { id: string; name: string }
 export type Item = {
   id: string
   title: string
   date: string
   time?: string
   end?: string
-  tag?: number
+  tag?: string | number
   done?: boolean
   important?: boolean
   priority?: 'important' | 'urgent' | 'normal'
@@ -53,22 +54,16 @@ export function week(date: string, sunday = false) {
   const first = offset(date, -(sunday ? day : (day + 6) % 7))
   return Array.from({ length: 7 }, (_, i) => offset(first, i))
 }
-export const tags = [
-  ['产品', '#e9f1ff', '#386cd7'],
-  ['设计', '#f1eefe', '#8055ce'],
-  ['开发', '#e4f7f3', '#158575'],
-  ['个人', '#fff2e1', '#ae6618'],
-]
 export const weekdays = '一二三四五六日'
 export function initialItems(app: string, date = dayKey()): Item[] {
   const values: Record<string, Partial<Item>[]> = {
     plan: [
-      { title: '完善 AWH 项目规划书', tag: 0, time: '10:30', done: false },
-      { title: '整理应用市场交互原型', tag: 1, time: '14:00', done: false },
-      { title: '编写 SDK 接口文档', tag: 2, time: '16:30', done: false },
-      { title: '阅读《设计心理学》', tag: 3, time: '20:00', done: false },
-      { title: '梳理本周工作目标', tag: 0, time: '09:00', done: true },
-      { title: '同步上周会议纪要', tag: 0, time: '08:30', done: true },
+      { title: '完善 AWH 项目规划书', time: '10:30', done: false },
+      { title: '整理应用市场交互原型', time: '14:00', done: false },
+      { title: '编写 SDK 接口文档', time: '16:30', done: false },
+      { title: '阅读《设计心理学》', time: '20:00', done: false },
+      { title: '梳理本周工作目标', time: '09:00', done: true },
+      { title: '同步上周会议纪要', time: '08:30', done: true },
     ],
   }
   return (values[app] || []).map((e, i) => ({ title: '', id: 'sample-' + app + i, date, ...e }))

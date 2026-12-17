@@ -7,7 +7,6 @@ import UninstallOptions from './UninstallOptions.vue'
 import FeedDialog from './FeedDialog.vue'
 import WidgetPicker from './WidgetPicker.vue'
 import Help from './Help.vue'
-import { tags } from '../../packages/shared/model'
 const s = useHub(),
   title: Record<string, string> = {
     logout: '退出登录',
@@ -145,7 +144,8 @@ async function suggest() {
           <DateTimeField v-else-if="!fromTimeline" v-model="edit.date" type="date" label="日期" required />
           <label
             >分类<select v-model="edit.tag">
-              <option v-for="(t, i) in tags" :value="i" :key="i">{{ t[0] }}</option>
+              <option value="">未分类</option>
+              <option v-for="c in s.planCategories" :key="c.id" :value="c.id">{{ c.name }}</option>
             </select></label
           >
           <template v-if="!newTodo">

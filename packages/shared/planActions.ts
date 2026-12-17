@@ -86,7 +86,7 @@ export function applyChange(rows: Item[], change: TaskChange) {
       t.date === fields.date && (t.time || '') === (fields.time || '')))
     throw Error('工作规划中已有同一时间的同名任务。')
   const task: Item = {
-    ...(current ?? { id: crypto.randomUUID(), tag: 0, done: false }),
+    ...(current ?? { id: crypto.randomUUID(), done: false }),
     ...fields, changed: Date.now(),
   }
   return current ? rows.map(t => t === current ? task : t) : [...rows, task]
