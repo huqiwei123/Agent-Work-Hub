@@ -19,6 +19,9 @@ main {
 .scroll {
   overflow: auto;
 }
+.work {
+  position: relative;
+}
 .surface {
   min-width: 0;
   flex: 1;

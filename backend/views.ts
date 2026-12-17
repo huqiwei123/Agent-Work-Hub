@@ -2,7 +2,6 @@ import { BrowserWindow, WebContentsView, ipcMain, session, type WebContents } fr
 import { join } from 'node:path'
 import appTheme from '../packages/ui/app-theme.css?raw'
 import dialogs from '../packages/ui/dialog.css?raw'
-import mainInset from '../packages/ui/main-inset.css?raw'
 import scrollbars from '../packages/ui/scrollbars.css?raw'
 import type { AppInfo, Bounds } from '../packages/shared/model'
 import { isFeed } from '../packages/shared/feed'
@@ -117,7 +116,7 @@ export class AppViews {
         return new Response(
           `<!doctype html><html lang="zh-CN" data-awh-theme="${this.theme}"${this.reduce ? ' data-awh-reduce' : ''}><meta charset="UTF-8">
           <meta name="color-scheme" content="light dark">
-          <link rel="stylesheet" href="/styles.css"><style>${appTheme}\n${mainInset}\n${scrollbars}\n${feed ? dialogs : ''}</style>
+          <link rel="stylesheet" href="/styles.css"><style>${appTheme}\n${scrollbars}\n${feed ? dialogs : ''}</style>
           <body><div id="app"></div><script type="module" src="/main.js"></script></body></html>`,
           { headers: { 'Content-Type': 'text/html', 'Content-Security-Policy': csp } }
         )
