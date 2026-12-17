@@ -19,8 +19,8 @@ const agenda = computed(() =>
 const todoList = ref<HTMLElement>()
 type Priority = NonNullable<Item['priority']>
 const priorities = [
-  { id: 'important', name: '重要' },
   { id: 'urgent', name: '紧急' },
+  { id: 'important', name: '重要' },
   { id: 'normal', name: '一般' },
 ] as const
 function priorityOf(task: Item) {
@@ -201,9 +201,8 @@ async function save(task: Item) {
 }
 .todo-group {
   --tone: var(--muted);
-  margin: 6px -10px 0;
-  padding: 10px;
-  min-height: 52px;
+  margin: 0 -10px;
+  padding: 8px 10px;
   border-radius: 12px;
 }
 .todo-group[data-priority="important"] {
@@ -217,7 +216,10 @@ async function save(task: Item) {
 }
 .todo-group h3 {
   gap: 8px;
-  height: 28px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  background: var(--track);
   font-size: 14px;
   font-weight: 600;
 }
@@ -225,7 +227,6 @@ async function save(task: Item) {
   content: '';
   width: 8px;
   height: 8px;
-  margin: 0 5px;
   border-radius: 50%;
   background: var(--tone);
 }
@@ -306,9 +307,6 @@ async function save(task: Item) {
 .finished .label {
   text-decoration: line-through;
   font-weight: 400;
-}
-.todos .tick {
-  margin-left: -6px;
 }
 .flag {
   width: 30px;
