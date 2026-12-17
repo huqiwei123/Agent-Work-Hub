@@ -2,14 +2,27 @@
 import { computed, ref, watch } from 'vue'
 import { clock, minutes } from '../../packages/shared/planActions'
 import I from '../../packages/ui/Icon.vue'
-import { layoutDay, type TimedTask } from './dayTimeline'
+import { adjustTask, layoutDay, newSlot, type DragMode, type TimedTask } from './dayTimeline'
 import { useHub } from './store'
 
-const props = defineProps<{ tasks: TimedTask[]; minute: string; saving: boolean }>()
-const emit = defineEmits<{ toggle: [task: TimedTask] }>()
+const props = defineProps<{ date: string; tasks: TimedTask[]; minute: string; saving: boolean }>()
+const emit = defineEmits<{ toggle: [task: TimedTask]; reschedule: [task: TimedTask] }>()
 const s = useHub()
 const viewport = ref<HTMLElement>()
-const blocks = computed(() => layoutDay(props.tasks))
+const scale = ref<HTMLElement>()
+const edges = ['time', 'end'] as const
+const drag = ref<{
+  pointer: number; mode: DragMode; x: number; origin: number; task: TimedTask; preview?: TimedTask
+}>()
+const blocks = computed(() => {
+  const preview = drag.value?.preview
+  return layoutDay(preview ? props.tasks.map(t => t.id === preview.id ? preview : t) : props.tasks)
+})
+const edgeTime = computed(() => {
+  const d = drag.value
+  return d?.preview?.[d.mode === 'end' ? 'end' : 'time']
+})
+const edgeMinute = computed(() => edgeTime.value ? minutes(edgeTime.value) : undefined)
 const now = computed(() => props.minute ? minutes(props.minute) : undefined)
 const hours = Array.from({ length: 24 }, (_, i) => i * 60)
 const colors = ['#477af2', '#12a78c', '#9265e6', '#e58937', '#db5e97']
@@ -30,8 +43,52 @@ function time(value: string) {
   return (+hour < 12 ? '上午' : '下午') + (+hour % 12 || 12) + ':' + minute
 }
 
+function minuteAt(event: MouseEvent) {
+  return event.clientY - scale.value!.getBoundingClientRect().top
+}
+function create(event: MouseEvent) {
+  s.edit('plan', { date: props.date, ...newSlot(minuteAt(event), s.habits.duration) })
+}
+function startDrag(event: PointerEvent, task: TimedTask, mode: DragMode) {
+  if (props.saving || !event.isPrimary || event.button !== 0) return
+  viewport.value!.focus({ preventScroll: true })
+  const target = event.currentTarget as HTMLElement
+  target.setPointerCapture(event.pointerId)
+  drag.value = { pointer: event.pointerId, mode, x: event.clientX, origin: minuteAt(event), task }
+}
+let scrollFrame = 0
+function updateDrag(event: PointerEvent) {
+  const d = drag.value
+  const el = viewport.value
+  if (!d || !el || d.pointer !== event.pointerId) return
+  if (!d.preview) {
+    if (Math.hypot(event.clientX - d.x, minuteAt(event) - d.origin) < 3) return
+    // Transfer capture so releasing a drag won't click the task, even if it changes lanes.
+    el.setPointerCapture(event.pointerId)
+  }
+  cancelAnimationFrame(scrollFrame)
+  const { top, bottom } = el.getBoundingClientRect()
+  const direction = event.clientY < top ? -1 : event.clientY > bottom ? 1 : 0
+  if (direction) {
+    const previous = el.scrollTop
+    el.scrollTop += direction * 4
+    if (el.scrollTop !== previous) scrollFrame = requestAnimationFrame(() => updateDrag(event))
+  }
+  d.preview = adjustTask(d.task, d.mode, minuteAt(event) - d.origin)
+}
+function cancelDrag() {
+  cancelAnimationFrame(scrollFrame)
+  drag.value = undefined
+}
+function finishDrag(event: PointerEvent) {
+  const d = drag.value
+  if (d?.pointer !== event.pointerId) return
+  cancelDrag()
+  if (d.preview && d.preview !== d.task) emit('reschedule', d.preview)
+}
+
 // Start near now or the first appointment. A clock tick must not undo manual scrolling.
-watch([viewport, () => !!props.minute, () => !!props.tasks.length], () => {
+watch([viewport, () => !!props.minute], () => {
   const el = viewport.value
   if (!el) return
   const focus = now.value ?? blocks.value[0]?.start ?? minutes(s.habits.start)
@@ -41,11 +98,15 @@ watch([viewport, () => !!props.minute, () => !!props.tasks.length], () => {
 </script>
 
 <template>
-  <div ref="viewport" class="timeline scroll" :class="{ twelve: s.general.clock12 }"
+  <div ref="viewport" class="timeline scroll"
+    :class="{ twelve: s.general.clock12, moving: drag?.mode === 'move', resizing: drag && drag.mode !== 'move' }"
+    @pointermove="updateDrag" @pointerup="finishDrag" @pointercancel="cancelDrag"
+    @lostpointercapture.self="cancelDrag" @keydown.esc="cancelDrag" @blur.self="cancelDrag"
     role="region" aria-label="日程时间轴" tabindex="0">
-    <div class="scale" :style="{ minWidth: Math.max(1, ...blocks.map(b => b.columns)) * 130 + 'px' }">
-      <div v-for="hour in hours" :key="hour" class="hour" aria-hidden="true">
-        <time v-if="now === undefined || Math.abs(hour - now) > 18">{{ time(clock(hour)) }}</time>
+    <div ref="scale" class="scale" :style="{ minWidth: Math.max(1, ...blocks.map(b => b.columns)) * 130 + 'px' }">
+      <div v-for="hour in hours" :key="hour" class="hour" aria-hidden="true" @dblclick="create">
+        <time v-if="(now === undefined || Math.abs(hour - now) > 18) &&
+          (edgeMinute === undefined || Math.abs(hour - edgeMinute) > 18)">{{ time(clock(hour)) }}</time>
       </div>
       <div v-for="(block, i) in blocks" :key="block.task.id" class="plan-row"
         :class="{ compact: block.height < 54, finished: block.task.done, upcoming: block === next }"
@@ -55,6 +116,7 @@ watch([viewport, () => !!props.minute, () => !!props.tasks.length], () => {
           '--tone': block.task.done ? 'var(--muted)' : colors[i % colors.length],
         }">
         <button class="event" @click="s.edit('plan', block.task)"
+          @pointerdown.prevent="startDrag($event, block.task, 'move')"
           :title="[block.task.title, time(block.task.time), block.task.end && time(block.task.end)].filter(Boolean).join(' ')">
           <strong class="cut">{{ block.task.title }}</strong>
           <span class="hours cut">
@@ -66,10 +128,16 @@ watch([viewport, () => !!props.minute, () => !!props.tasks.length], () => {
           :disabled="saving" @click="emit('toggle', block.task)">
           <span><I v-if="block.task.done" name="check" :size="13" /></span>
         </button>
+        <span v-for="edge in edges" :key="edge" class="resize-edge"
+          :class="[edge, { active: drag?.task.id === block.task.id && drag.mode === edge }]"
+          :title="edge === 'time' ? '拖动调整开始时间' : '拖动调整结束时间'"
+          @pointerdown.prevent="startDrag($event, block.task, edge)" />
       </div>
       <div v-if="now !== undefined" class="now" :style="{ top: now + 'px' }">
-        <time :datetime="minute">{{ time(minute) }}</time>
+        <time v-if="edgeMinute === undefined || Math.abs(now - edgeMinute) > 22"
+          :datetime="minute">{{ time(minute) }}</time>
       </div>
+      <time v-if="edgeTime" class="edge-time" :style="{ top: edgeMinute + 'px' }">{{ time(edgeTime) }}</time>
     </div>
   </div>
 </template>
@@ -86,6 +154,7 @@ watch([viewport, () => !!props.minute, () => !!props.tasks.length], () => {
 }
 .scale {
   position: relative;
+  user-select: none;
 }
 .hour {
   height: 60px;
@@ -98,7 +167,7 @@ watch([viewport, () => !!props.minute, () => !!props.tasks.length], () => {
   top: 29px;
   border-top: 1px dashed color-mix(in srgb, var(--border) 55%, transparent);
 }
-.hour time, .now time {
+.hour time, .now time, .edge-time {
   position: absolute;
   right: calc(100% + 14px);
   transform: translateY(-50%);
@@ -124,14 +193,52 @@ watch([viewport, () => !!props.minute, () => !!props.tasks.length], () => {
   border-radius: 50%;
   background: inherit;
 }
-.now time {
+.now time, .edge-time {
   right: calc(100% + 11px);
-  top: 50%;
   padding: 2px 6px;
   border-radius: 7px;
   color: white;
-  background: #dc354b;
   font-weight: 600;
+}
+.now time {
+  top: 50%;
+  background: #dc354b;
+}
+.edge-time {
+  background: var(--blue);
+  pointer-events: none;
+  z-index: 2;
+}
+.timeline:is(.moving, .resizing) {
+  outline: none;
+}
+.moving, .moving .event {
+  cursor: grabbing;
+}
+.resize-edge, .resizing {
+  cursor: ns-resize;
+}
+.resize-edge {
+  position: absolute;
+  inset-inline: 0;
+  height: 6px;
+  z-index: 2;
+  touch-action: none;
+}
+.resize-edge.time {
+  top: 0;
+}
+.resize-edge.end {
+  bottom: 0;
+}
+.resize-edge:is(:hover, .active)::after {
+  content: '';
+  display: block;
+  margin: 2px auto;
+  width: 24px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--tone);
 }
 .plan-row {
   --ink: color-mix(in srgb, var(--tone) 55%, light-dark(#102042, white));
@@ -153,6 +260,8 @@ watch([viewport, () => !!props.minute, () => !!props.tasks.length], () => {
   --face: color-mix(in srgb, var(--tone) 9%, var(--fill));
 }
 .event {
+  cursor: grab;
+  touch-action: none;
   display: flex;
   flex: 1;
   flex-direction: column;

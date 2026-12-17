@@ -26,11 +26,14 @@ function slide(event: PointerEvent) {
   const index = Math.floor((event.clientX - left) / width * 7)
   s.date = days.value[Math.max(0, Math.min(6, index))]
 }
-async function toggle(task: Item, field: 'done' | 'important') {
+function toggle(task: Item, field: 'done' | 'important') {
+  return save({ ...task, [field]: !task[field] })
+}
+async function save(task: Item) {
   if (saving.value) return
   saving.value = true
   try {
-    await s.update('plan', { ...task, [field]: !task[field] })
+    await s.update('plan', task)
   } catch (error) {
     s.fail(error)
   } finally {
@@ -55,8 +58,8 @@ async function toggle(task: Item, field: 'done' | 'important') {
             <span>周{{ labels[i] }}</span><b>{{ +day.slice(8) }}</b>
           </button>
         </GlassTrack>
-        <DayTimeline :key="selected" :tasks="agenda" :minute="selected === s.today ? minute : ''"
-          :saving="saving" @toggle="toggle($event, 'done')" />
+        <DayTimeline :key="selected" :date="selected" :tasks="agenda" :minute="selected === s.today ? minute : ''"
+          :saving="saving" @toggle="toggle($event, 'done')" @reschedule="save" />
       </section>
       <section class="todos">
         <div class="r heading">
