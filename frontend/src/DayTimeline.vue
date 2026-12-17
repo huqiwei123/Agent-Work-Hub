@@ -6,14 +6,22 @@ import I from '../../packages/ui/Icon.vue'
 import { adjustTask, isOverdue, layoutDay, newSlot, type DragMode, type TimedTask } from './dayTimeline'
 import { useHub } from './store'
 
-const props = defineProps<{ date: string; tasks: TimedTask[]; minute: string; saving: boolean; todo?: Item }>()
-const emit = defineEmits<{ toggle: [task: TimedTask]; reschedule: [task: TimedTask] }>()
+const props = defineProps<{
+  date: string; tasks: TimedTask[]; minute: string; saving: boolean; todo?: Item
+  todoTarget: (event: PointerEvent) => { name: string; id?: Item['priority'] } | undefined
+}>()
+const emit = defineEmits<{
+  toggle: [task: TimedTask]
+  reschedule: [task: TimedTask]
+  unschedule: [task: TimedTask, priority: Item['priority']]
+}>()
 const s = useHub()
 const viewport = ref<HTMLElement>()
 const scale = ref<HTMLElement>()
 const edges = ['time', 'end'] as const
 const drag = ref<{
   pointer: number; mode: DragMode; x: number; origin: number; task: TimedTask; preview?: TimedTask
+  outside?: { x: number; y: number; target?: string }
 }>()
 const incoming = ref<TimedTask>()
 watch(() => props.todo, () => { incoming.value = undefined })
@@ -78,13 +86,22 @@ function updateDrag(event: PointerEvent) {
   const d = drag.value
   const el = viewport.value
   if (!d || !el || d.pointer !== event.pointerId) return
-  if (!d.preview) {
+  if (!d.preview && !d.outside) {
     if (Math.hypot(event.clientX - d.x, minuteAt(event) - d.origin) < 3) return
     // Transfer capture so releasing a drag won't click the task, even if it changes lanes.
     el.setPointerCapture(event.pointerId)
   }
   cancelAnimationFrame(scrollFrame)
-  const { top, bottom } = el.getBoundingClientRect()
+  const { top, bottom, left, right } = el.getBoundingClientRect()
+  if (d.mode === 'move') {
+    const target = props.todoTarget(event)
+    if (target || event.clientX < left || event.clientX > right) {
+      d.preview = undefined
+      d.outside = { x: event.clientX, y: event.clientY, target: target?.name }
+      return
+    }
+    d.outside = undefined
+  }
   const direction = event.clientY < top ? -1 : event.clientY > bottom ? 1 : 0
   if (direction) {
     const previous = el.scrollTop
@@ -101,7 +118,9 @@ function finishDrag(event: PointerEvent) {
   const d = drag.value
   if (d?.pointer !== event.pointerId) return
   cancelDrag()
-  if (d.preview && d.preview !== d.task) emit('reschedule', d.preview)
+  const target = d.outside && props.todoTarget(event)
+  if (target) emit('unschedule', d.task, target.id)
+  else if (d.preview && d.preview !== d.task) emit('reschedule', d.preview)
 }
 
 // Start near now or the first appointment. A clock tick must not undo manual scrolling.
@@ -121,6 +140,11 @@ watch([viewport, () => !!props.minute], () => {
     @dragover="dragTodo" @dragleave="leaveTodo" @drop="dragTodo"
     @lostpointercapture.self="cancelDrag" @keydown.esc="cancelDrag" @blur.self="cancelDrag"
     role="region" aria-label="日程时间轴" tabindex="0">
+    <div v-if="drag?.outside" class="r drag-task" :class="{ returning: drag.outside.target }"
+      :style="{ left: drag.outside.x + 'px', top: drag.outside.y + 'px' }" aria-hidden="true">
+      <strong class="cut">{{ drag.task.title }}</strong>
+      <span v-if="drag.outside.target">松开移至{{ drag.outside.target }}</span>
+    </div>
     <div ref="scale" class="scale" :style="{ minWidth: Math.max(1, ...blocks.map(b => b.columns)) * 130 + 'px' }">
       <div v-for="hour in hours" :key="hour" class="hour" aria-hidden="true"
         @dblclick="s.edit('plan', slotAt($event), 'timelineTask')">
@@ -234,6 +258,26 @@ watch([viewport, () => !!props.minute], () => {
 }
 .moving, .moving .event {
   cursor: grabbing;
+}
+.drag-task {
+  position: fixed;
+  pointer-events: none;
+  z-index: 10;
+  width: max-content;
+  translate: calc(-100% - 12px) 12px;
+  gap: 12px;
+  padding: 9px 13px;
+  border-radius: 9px;
+  background: var(--paper);
+  box-shadow: 0 4px 16px #17284a33;
+  font-size: 13px;
+}
+.drag-task strong {
+  max-width: 180px;
+}
+.drag-task.returning {
+  background: var(--blue);
+  color: white;
 }
 .resize-edge, .resizing {
   cursor: ns-resize;
