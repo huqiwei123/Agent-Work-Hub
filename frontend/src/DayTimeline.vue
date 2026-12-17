@@ -305,20 +305,47 @@ watch([viewport, () => !!props.minute], () => {
   background: var(--tone);
 }
 .plan-row {
-  --ink: color-mix(in srgb, var(--tone) 55%, light-dark(#102042, white));
-  --fill: color-mix(in srgb, var(--tone) 13%, var(--paper));
+  --ink: color-mix(in srgb, var(--tone) 27%, light-dark(#0b1730, white));
+  --fill: color-mix(in srgb, var(--tone) 26%, var(--paper));
   --face: var(--fill);
+  --rim: color-mix(in srgb, var(--tone) 35%, white);
+  --depth: color-mix(in srgb, var(--tone) 55%, #091932);
   position: absolute;
   container-type: inline-size;
   display: flex;
   margin-left: 3px;
   border-radius: 0 9px 9px 0;
-  background: var(--face);
-  box-shadow: inset 4px 0 var(--tone);
+  background: color-mix(in srgb, var(--face) 80%, transparent);
+  box-shadow:
+    0 1px 1px #03132966,
+    0 3px 4px -1px #071c3e42,
+    0 9px 14px -7px color-mix(in srgb, var(--depth) 56%, transparent);
   color: var(--ink);
 }
+.plan-row::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  backdrop-filter: blur(12px) saturate(125%);
+  background:
+    radial-gradient(ellipse 48% 5px at 24% 0, #fff, transparent),
+    radial-gradient(ellipse 42% 6px at 75% 100%, var(--rim), transparent),
+    linear-gradient(115deg, transparent 32%, #ffffff0a 44%, #ffffff30 45%, #ffffff12 51%, transparent 64%),
+    linear-gradient(90deg, #ffffff38 4px, transparent 13px calc(100% - 14px), #ffffff38 calc(100% - 4px), transparent),
+    linear-gradient(#ffffff40, transparent 26%, #0614320a 68%, color-mix(in srgb, var(--tone) 33%, transparent));
+  box-shadow:
+    inset 0 1px 1px #ffffffdb,
+    inset -1px -1px 1px var(--rim),
+    inset 4px 0 var(--tone),
+    inset 0 4px 4px -1px #ffffff4d,
+    inset 0 -4px 1px -1px color-mix(in srgb, var(--depth) 65%, transparent),
+    inset 0 -7px 5px -3px #ffffff62,
+    inset -4px 0 4px -2px #ffffff91;
+}
 .night .plan-row {
-  --fill: color-mix(in srgb, var(--tone) 25%, var(--paper));
+  --fill: color-mix(in srgb, var(--tone) 44%, #08152b);
 }
 .plan-row[inert] {
   opacity: .7;
@@ -343,11 +370,11 @@ watch([viewport, () => !!props.minute], () => {
   font-size: 14px;
   font-weight: 600;
 }
-/* Let the time line cross a block without striking through its text or controls. */
+/* Soften the current-time line only where it crosses text and controls. */
 .event strong, .hours, .tick span, .badge {
   z-index: 1;
-  background: var(--face);
-  box-shadow: 0 0 0 3px var(--face);
+  backdrop-filter: blur(2px);
+  text-shadow: 0 1px 2px light-dark(#ffffffad, #071427aa);
 }
 .hours, .badge {
   font-size: 12px;
