@@ -31,6 +31,16 @@ test('move between applications without overlapping the second row of a large wi
     [1, 3, 4]
   )
 })
+test('small widgets can move within a slot and keep their alignment when displaced', () => {
+  const original = addWidget(defaultWidgets, 'plan:today')
+  const center = moveWidget(original, 'plan:today', 3, 'center')
+  assert.deepEqual(center[2], { id: 'plan:today', slot: 3, align: 'center' })
+  const right = moveWidget(center, 'plan:today', 3, 'end')
+  assert.deepEqual(moveWidget(right, 'plan:today', 3, 'start'), original)
+  const swapped = moveWidget(right, 'plan:month', 3)
+  assert.deepEqual(swapped[1], { id: 'plan:today', slot: 1, align: 'end' })
+  assert.deepEqual(moveWidget(swapped, 'plan:today', 3), right)
+})
 test('reject invalid, duplicate and overlapping widgets', () => {
   for (const row of [
     { id: 'plan:month', slot: 5 },
@@ -38,6 +48,8 @@ test('reject invalid, duplicate and overlapping widgets', () => {
     { id: 'unknown', slot: 4 },
     { id: 'app:other', slot: 1.5 },
     { id: 'app:other', slot: Infinity },
+    { id: 'plan:today', slot: 3, align: 'outside' },
+    { id: 'app:other', slot: 3, align: 'end' },
   ])
     assert.throws(() => checkWidgets([...defaultWidgets, row]))
 })

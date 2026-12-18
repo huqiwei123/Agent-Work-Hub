@@ -120,7 +120,7 @@ export const useHub = defineStore('hub', () => {
   }
   async function saveWidgets(layout: Placement[], backgrounds?: WidgetBackgrounds) {
     const images = backgrounds && { ...backgrounds }
-    widgets.value = await call('widgets', layout.map(({ id, slot }) => ({ id, slot })), images)
+    widgets.value = await call('widgets', layout.map((item) => ({ ...item })), images)
     if (images) widgetBackgrounds.value = images
     widgetError.value = ''
   }

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import {
+  alignments,
   height,
   moveWidget,
   occupies,
@@ -18,7 +19,7 @@ const s = useHub()
 const draft = ref<Placement[]>()
 const widgetGrid = ref<HTMLElement>()
 const source = ref<WidgetId>()
-const target = ref<number>()
+const target = ref<Placement>()
 const saving = ref(false)
 const library = computed(() => new Map(catalog(s.apps).map((widget) => [widget.id, widget])))
 const visible = computed(() =>
@@ -65,9 +66,18 @@ function drag(event: DragEvent, id: WidgetId) {
   event.dataTransfer.effectAllowed = 'move'
   event.dataTransfer.setData('text/plain', id)
 }
-function drop(slot: number) {
-  if (draft.value && source.value && !saving.value)
-    draft.value = moveWidget(draft.value, source.value, slot)
+function destination(event: DragEvent, slot: number): Placement | undefined {
+  const id = source.value
+  if (!id) return
+  if (library.value.get(id)?.size !== 'small') return { id, slot }
+  const { left, width } = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  const x = (event.clientX - left) / width
+  return { id, slot, align: x < 1 / 3 ? 'start' : x < 2 / 3 ? 'center' : 'end' }
+}
+function drop(event: DragEvent, slot: number) {
+  const to = destination(event, slot)
+  if (draft.value && to && !saving.value)
+    draft.value = moveWidget(draft.value, to.id, to.slot, to.align)
   finishDrag()
 }
 function keyboard(e: KeyboardEvent, item: Placement) {
@@ -77,9 +87,17 @@ function keyboard(e: KeyboardEvent, item: Placement) {
   e.preventDefault()
   const grid = (e.currentTarget as HTMLElement).closest('.widget-grid')!
   const compact = getComputedStyle(grid).gridTemplateColumns.split(' ').length === 1
+  const step = steps[e.key]
+  if (Math.abs(step) === 1 && library.value.get(item.id)?.size === 'small') {
+    const align = alignments[alignments.indexOf(item.align ?? 'start') + step]
+    if (align) draft.value = moveWidget(draft.value, item.id, item.slot, align)
+    else if (!compact && (item.slot % 2 === 0 ? step > 0 : step < 0))
+      draft.value = moveWidget(draft.value, item.id, item.slot + step, step > 0 ? 'start' : 'end')
+    return
+  }
   if (compact) {
     const index = visible.value.findIndex((w) => w.id === item.id)
-    const neighbor = visible.value[index + Math.sign(steps[e.key])]
+    const neighbor = visible.value[index + Math.sign(step)]
     if (neighbor) draft.value = moveWidget(draft.value, item.id, neighbor.slot)
     return
   }
@@ -88,7 +106,7 @@ function keyboard(e: KeyboardEvent, item: Placement) {
     (e.key === 'ArrowRight' && item.slot % 2 === 1)
   )
     return
-  draft.value = moveWidget(draft.value, item.id, item.slot + steps[e.key])
+  draft.value = moveWidget(draft.value, item.id, item.slot + step)
 }
 async function save() {
   if (saving.value || !draft.value) return
@@ -129,7 +147,8 @@ async function save() {
       v-else
       ref="widgetGrid"
       class="widget-grid scroll"
-      :class="{ editing: !!draft }"
+      :class="{ editing: !!draft, 'small-drop': target?.align }"
+      :style="{ '--drop-align': target?.align }"
       role="region"
       aria-label="我的组件"
       tabindex="0"
@@ -140,53 +159,58 @@ async function save() {
         :data-widget="item.id"
         class="tile"
         :style="position(item.slot, height(item.id))"
-        :class="{
-          'card-slot': !draft,
-          compact: item.widget.size === 'small',
-          over: source && source !== item.id && target === item.slot,
-          moving: source === item.id,
-        }"
-        @pointermove="!draft && tiltCard($event)"
-        @pointerleave="resetCard"
-        @pointercancel="resetCard"
-        @dragover.prevent="target = item.slot"
-        @drop.prevent="drop(item.slot)"
+        :class="{ over: target?.slot === item.slot && (source !== item.id || target.align) }"
+        @dragover.prevent="target = destination($event, item.slot)"
+        @drop.prevent="drop($event, item.slot)"
       >
-        <WidgetCard :widget="item.widget" :inert="!!draft" />
-        <button
-          v-if="draft"
-          class="handle"
-          draggable="true"
-          :disabled="saving"
-          :aria-label="'移动' + item.widget.title"
-          title="拖动或使用方向键移动"
-          @dragstart="drag($event, item.id)"
-          @dragend="finishDrag"
-          @keydown="keyboard($event, item)"
+        <div
+          class="frame"
+          :class="{
+            'card-slot': !draft,
+            compact: item.widget.size === 'small',
+            moving: source === item.id,
+          }"
+          :style="{ justifySelf: item.align }"
+          @pointermove="!draft && tiltCard($event)"
+          @pointerleave="resetCard"
+          @pointercancel="resetCard"
         >
-          <span class="r"
-            ><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-              <circle
-                v-for="i in 6"
-                :key="i"
-                :cx="i % 2 ? 5 : 11"
-                :cy="2 + Math.floor((i - 1) / 2) * 6"
-                r="1.6"
-                fill="currentColor"
-              /></svg
-            >{{ item.widget.title }}</span
+          <WidgetCard :widget="item.widget" :inert="!!draft" />
+          <button
+            v-if="draft"
+            class="handle"
+            draggable="true"
+            :disabled="saving"
+            :aria-label="'移动' + item.widget.title"
+            title="拖动或使用方向键移动"
+            @dragstart="drag($event, item.id)"
+            @dragend="finishDrag"
+            @keydown="keyboard($event, item)"
           >
-        </button>
-        <button
-          v-if="draft"
-          class="remove"
-          :disabled="saving"
-          :aria-label="'移除' + item.widget.title"
-          title="从组件台移除"
-          @click="remove(item.id)"
-        >
-          <I name="close" :size="16" />
-        </button>
+            <span class="r"
+              ><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+                <circle
+                  v-for="i in 6"
+                  :key="i"
+                  :cx="i % 2 ? 5 : 11"
+                  :cy="2 + Math.floor((i - 1) / 2) * 6"
+                  r="1.6"
+                  fill="currentColor"
+                /></svg
+              >{{ item.widget.title }}</span
+            >
+          </button>
+          <button
+            v-if="draft"
+            class="remove"
+            :disabled="saving"
+            :aria-label="'移除' + item.widget.title"
+            title="从组件台移除"
+            @click="remove(item.id)"
+          >
+            <I name="close" :size="16" />
+          </button>
+        </div>
       </div>
       <div
         v-for="slot in free"
@@ -194,9 +218,9 @@ async function save() {
         class="vacant"
         :style="position(slot)"
         :data-slot="slot"
-        :class="{ over: source && target === slot }"
-        @dragover.prevent="target = slot"
-        @drop.prevent="drop(slot)"
+        :class="{ over: target?.slot === slot }"
+        @dragover.prevent="target = destination($event, slot)"
+        @drop.prevent="drop($event, slot)"
       />
     </div>
   </div>
@@ -230,6 +254,7 @@ async function save() {
 }
 .widget-grid {
   --gap: 22px;
+  --row-height: clamp(209px, 23cqw, 255px);
   flex: 1;
   min-height: 0;
   overflow-x: hidden;
@@ -239,22 +264,33 @@ async function save() {
   display: grid;
   /* Keep the cards aligned with the toolbar even when the scrollbar appears. */
   grid-template-columns: repeat(2, calc((100cqw - var(--gap)) / 2));
-  grid-auto-rows: clamp(209px, 23cqw, 255px);
+  grid-auto-rows: var(--row-height);
   gap: var(--gap);
 }
 .tile,
 .vacant {
   grid-column: var(--col);
   grid-row: var(--row) / span var(--rows);
+  display: grid;
+  grid-template: 100% / 100%;
   min-width: 0;
-  position: relative;
   border-radius: 28px;
 }
-.tile.compact {
+.frame {
+  grid-area: 1 / 1;
+  min-width: 0;
+  position: relative;
+  border-radius: inherit;
+}
+.frame.compact,
+.small-drop .over::after {
   justify-self: start;
-  height: 100%;
+  height: var(--row-height);
   aspect-ratio: 1;
   max-width: 100%;
+}
+.editing .tile:has(> .frame.compact) {
+  outline: 1px dashed color-mix(in srgb, var(--secondary) 32%, transparent);
 }
 .handle {
   position: absolute;
@@ -300,15 +336,25 @@ async function save() {
   background: var(--bar);
   border: 1.5px dashed color-mix(in srgb, var(--secondary) 32%, transparent);
 }
-.over {
+.widget-grid:not(.small-drop) .over,
+.small-drop .over::after {
   outline: 3px solid var(--blue);
   outline-offset: 3px;
   background: var(--tint);
 }
+.small-drop .over::after {
+  content: '';
+  grid-area: 1 / 1;
+  justify-self: var(--drop-align);
+  z-index: 1;
+  pointer-events: none;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--blue) 12%, transparent);
+}
 @container (max-width:735px) {
   .widget-grid {
     grid-template-columns: 100cqw;
-    grid-auto-rows: clamp(205px, 48cqw, 262px);
+    --row-height: clamp(205px, 48cqw, 262px);
   }
   .tile {
     grid-column: 1;
