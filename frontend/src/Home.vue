@@ -36,6 +36,10 @@ function submit() {
 
 <style scoped>
 .home {
+  container-type: inline-size;
   overflow-y: auto;
+}
+.ask {
+  grid-column: 1 / -1;
 }
 </style>

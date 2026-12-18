@@ -26,15 +26,23 @@ const priorities = [
 function priorityOf(task: Item) {
   return task.priority ?? (task.important ? 'important' : 'normal')
 }
-const todos = computed(() => s.items.plan
-  .filter(t => !t.time)
-  .sort((a, b) => Number(!!a.done) - Number(!!b.done)))
-const groups = computed(() => priorities.map(group => ({
-  ...group, tasks: todos.value.filter(task => priorityOf(task) === group.id),
-})))
+const todos = computed(() => s.items.plan.filter(t => !t.time))
+const groups = computed(() => {
+  const active = priorities.map(group => ({
+    ...group, tasks: todos.value.filter(t => !t.done && priorityOf(t) === group.id),
+  }))
+  const done = todos.value.filter(t => t.done)
+  return done.length ? [...active, { id: 'done' as const, name: '已完成', tasks: done }] : active
+})
+type Group = Priority | 'done'
+const collapsed = ref(new Set<Group>(['done']))
+function toggleGroup(id: Group) {
+  if (collapsed.value.has(id)) collapsed.value.delete(id)
+  else collapsed.value.add(id)
+}
 const draggedId = ref('')
 const draggedTodo = computed(() => todos.value.find(t => t.id === draggedId.value))
-const dropGroup = ref<Priority>()
+const drop = ref<{ group: Priority; before?: string }>()
 function dragTodo(event: DragEvent, task: Item) {
   if (!event.dataTransfer || saving.value) return
   event.dataTransfer.effectAllowed = 'move'
@@ -43,23 +51,35 @@ function dragTodo(event: DragEvent, task: Item) {
 }
 function endDrag() {
   draggedId.value = ''
-  dropGroup.value = undefined
+  drop.value = undefined
 }
-function setPriority(task: Item, priority: Priority) {
-  return save({ ...task, priority, important: priority === 'important' })
+function setPriority(task: Item, priority: Priority, before?: string) {
+  if (!task.done) collapsed.value.delete(priority)
+  return save({ ...task, priority, important: priority === 'important' }, before)
 }
-function moveToGroup(event: DragEvent, priority: Priority) {
+function moveToGroup(event: DragEvent, group: Group) {
   const task = draggedTodo.value
-  if (!task || saving.value || priorityOf(task) === priority) return
+  if (!task || task.done || saving.value || group === 'done') return
   event.preventDefault()
-  if (event.type === 'drop') {
-    endDrag()
-    setPriority(task, priority)
-  } else dropGroup.value = priority
+  const rows = (event.currentTarget as HTMLElement).querySelectorAll<HTMLElement>('[data-task-id]')
+  const before = Array.from(rows).find(row => {
+    const { top, height } = row.getBoundingClientRect()
+    return row.dataset.taskId !== task.id && event.clientY < top + height / 2
+  })?.dataset.taskId
+  if (event.type === 'dragover') {
+    drop.value = { group, before }
+    return
+  }
+  endDrag()
+  if (priorityOf(task) === group) {
+    const index = Array.from(rows).findIndex(row => row.dataset.taskId === task.id)
+    if (rows[index + 1]?.dataset.taskId === before) return
+  }
+  setPriority(task, group, before)
 }
 function leaveGroup(event: DragEvent) {
   if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null))
-    dropGroup.value = undefined
+    drop.value = undefined
 }
 function todoTarget(event: PointerEvent) {
   const hit = document.elementFromPoint(event.clientX, event.clientY)
@@ -79,13 +99,18 @@ function slide(event: PointerEvent) {
   s.date = days.value[Math.max(0, Math.min(6, index))]
 }
 function toggle(task: Item) {
+  if (task.done && !task.time) collapsed.value.delete(priorityOf(task))
   return save({ ...task, done: !task.done })
 }
-async function save(task: Item) {
+async function save(task: Item, before?: string) {
   if (saving.value) return
   saving.value = true
   try {
-    await s.update('plan', task)
+    if (before) {
+      const rows = s.items.plan.filter(t => t.id !== task.id)
+      rows.splice(rows.findIndex(t => t.id === before), 0, { ...task, changed: Date.now() })
+      await s.put('plan', rows)
+    } else await s.update('plan', task)
   } catch (error) {
     s.fail(error)
   } finally {
@@ -117,16 +142,22 @@ async function save(task: Item) {
       <section ref="todoList" class="todos">
         <div class="r heading">
           <h2>待办清单</h2>
-          <button class="r add-todo" @click="s.edit('plan', { time: '' }, 'newTodo')">
+          <button class="r add-todo" @click="collapsed.delete('normal'); s.edit('plan', { time: '' }, 'newTodo')">
             <I name="plus" :size="16" />添加待办
           </button>
         </div>
         <section v-for="group in groups" :key="group.id" class="todo-group" :data-priority="group.id"
-          :aria-label="group.name" :class="{ receiving: dropGroup === group.id }"
+          :aria-label="group.name" :class="{ receiving: drop?.group === group.id, empty: !group.tasks.length,
+            append: drop?.group === group.id && !drop.before }"
           @dragover="moveToGroup($event, group.id)" @drop="moveToGroup($event, group.id)" @dragleave="leaveGroup">
-          <h3 class="r">{{ group.name }}</h3>
-          <div v-for="task in group.tasks" :key="task.id" class="r plan-row"
-            :class="{ finished: task.done, dragging: task.id === draggedId }"
+          <h3>
+            <button class="r" :aria-expanded="!collapsed.has(group.id)" @click="toggleGroup(group.id)">
+              {{ group.name }}<I name="down" :size="15" />
+            </button>
+          </h3>
+          <div v-for="task in collapsed.has(group.id) ? [] : group.tasks" :key="task.id"
+            class="r plan-row" :data-task-id="task.id"
+            :class="{ finished: task.done, dragging: task.id === draggedId, insert: task.id === drop?.before }"
             :draggable="!saving" @dragstart="dragTodo($event, task)" @dragend="endDrag">
             <button class="tick" role="checkbox" :aria-label="task.title" :aria-checked="!!task.done"
               :disabled="saving" @click="toggle(task)">
@@ -135,11 +166,10 @@ async function save(task: Item) {
             <button class="r label sp" @click="s.edit('plan', task)">
               <span class="cut" :title="task.title">{{ task.title }}</span>
             </button>
-            <button v-if="!task.done" class="flag" :aria-pressed="group.id === 'important'"
-              :title="group.id === 'important' ? '取消重要标记' : '标为重要'"
-              :disabled="saving" @click="setPriority(task, group.id === 'important' ? 'normal' : 'important')">
-              <I name="flag" :size="16" />
-            </button>
+            <select v-if="!task.done" class="priority" :value="group.id" :aria-label="task.title + '的优先级'"
+              :disabled="saving" @change="setPriority(task, ($event.target as HTMLSelectElement).value as Priority)">
+              <option v-for="level in priorities" :key="level.id" :value="level.id">{{ level.name }}</option>
+            </select>
           </div>
         </section>
       </section>
@@ -200,7 +230,8 @@ async function save(task: Item) {
 .todo-group.receiving {
   background: color-mix(in srgb, var(--tone) 14%, transparent);
 }
-.todo-group h3 {
+.todo-group h3 button {
+  width: 100%;
   gap: 8px;
   height: 36px;
   padding: 0 12px;
@@ -208,12 +239,29 @@ async function save(task: Item) {
   font-size: 14px;
   font-weight: 600;
 }
-.todo-group h3::before {
+.todo-group h3 button::before {
   content: '';
   width: 8px;
   height: 8px;
   border-radius: 50%;
   background: var(--tone);
+}
+.todo-group h3 svg {
+  margin-left: auto;
+  color: var(--secondary);
+}
+.todo-group [aria-expanded="false"] svg {
+  transform: rotate(-90deg);
+}
+.todo-group.empty:not(.receiving, :hover) h3 {
+  --opacity: 26%;
+  color: var(--secondary);
+}
+.plan-row.insert {
+  box-shadow: 0 -2px var(--tone);
+}
+.append .plan-row:last-child {
+  box-shadow: 0 2px var(--tone);
 }
 .plan-row {
   height: var(--row);
@@ -234,14 +282,14 @@ async function save(task: Item) {
   touch-action: pan-y;
 }
 .days,
-.todo-group h3 {
+.todo-group h3 button {
   background:
-    linear-gradient(165deg, light-dark(#45669b1c, #050b1966), transparent 65%, #ffffff0f),
-    color-mix(in srgb, var(--track) 68%, transparent);
-  backdrop-filter: blur(16px) saturate(135%);
+    linear-gradient(165deg, light-dark(#45669b12, #050b1933), transparent 65%, #ffffff0f),
+    color-mix(in srgb, var(--track) var(--opacity, 42%), transparent);
+  backdrop-filter: blur(6px) saturate(120%);
   box-shadow:
-    inset 1px 1px 2px light-dark(#203b6961, #020617bc),
-    inset 3px 4px 9px -2px light-dark(#28497e45, #030a19a6),
+    inset 1px 1px 2px light-dark(#203b6945, #0206178c),
+    inset 3px 4px 9px -2px light-dark(#28497e38, #030a1970),
     inset -1px -1px 2px light-dark(#ffffffd9, #d6e6ff38),
     0 1px 1px light-dark(#ffffffad, #d6e6ff24);
 }
@@ -299,16 +347,16 @@ async function save(task: Item) {
   text-decoration: line-through;
   font-weight: 400;
 }
-.flag {
-  width: 30px;
+.plan-row .priority {
+  width: 96px;
   height: 32px;
-  text-align: center;
-  color: var(--muted);
+  font-size: 13px;
+  border: none;
+  background: transparent;
+  padding: 0 12px;
+  color: var(--secondary);
 }
-.flag[aria-pressed='true'] {
-  color: var(--tone);
-}
-.plan-row:not(:hover, :focus-within) .flag[aria-pressed='false'] {
+.plan-row:not(:hover, :focus-within) .priority:not(:open) {
   opacity: 0;
 }
 @container (max-width: 640px) {
