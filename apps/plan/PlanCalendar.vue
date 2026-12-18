@@ -3,10 +3,10 @@ import { computed, onUnmounted, ref, watch } from 'vue'
 import { dayKey, weekdays, type Item } from '../../packages/shared/model'
 import I from '../../packages/ui/Icon.vue'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
-import { calendarDays, shift, views, timeLabel, type Settings, type View } from './calendar'
+import { calendarDays, proposeSchedule, shift, views, timeLabel, timeRange, type Settings, type View } from './calendar'
 import DatePicker from './DatePicker.vue'
 import TimeGrid from './TimeGrid.vue'
-import Backlog from './Backlog.vue'
+import '../../packages/ui/dialog.css'
 
 const p = defineProps<{
   items: Item[]; settings: Settings; saving: boolean; update: (changes: Item[]) => Promise<boolean>
@@ -33,11 +33,6 @@ const events = computed(() => {
   for (const list of byDay.values()) list.sort((a, b) => a.time!.localeCompare(b.time!))
   return byDay
 })
-const narrow = window.matchMedia('(max-width: 900px)')
-const showBacklog = ref(!narrow.matches)
-function fit() { showBacklog.value = !narrow.matches }
-narrow.addEventListener('change', fit)
-onUnmounted(() => narrow.removeEventListener('change', fit))
 function openDay(day: string) {
   date.value = day
   view.value = '日'
@@ -50,11 +45,19 @@ function start(event: DragEvent, task: Item, grab = 0) {
   event.dataTransfer.effectAllowed = 'move'
   event.dataTransfer.setData('application/x-awh-plan', task.id)
   dragging.value = { task, grab }
+  window.awh.request('plan-drag', task.id)
 }
 function stop() {
+  if (dragging.value?.task.time) window.awh.request('plan-drag', '')
   dragging.value = undefined
   hoverDay.value = ''
 }
+onUnmounted(window.awh.listen(({ type, payload }) => {
+  if (type !== 'plan-drag') return
+  const task = p.items.find(t => t.id === payload && !t.time && !t.done)
+  if (task) dragging.value = { task, grab: 0 }
+  else stop()
+}))
 watch(() => p.items, stop)
 function dropDay(event: DragEvent, day: string) {
   if (!dragging.value) return
@@ -70,6 +73,27 @@ function dropDay(event: DragEvent, day: string) {
     emit('edit', { ...task, date: day, time: p.settings.start })
   }
 }
+
+const dialog = ref<HTMLDialogElement>()
+const draft = ref<Item[]>([])
+const pending = ref<Item[]>([])
+function plan(ids: string[]) {
+  const included = new Set(ids)
+  pending.value = p.items.filter(t => included.has(t.id) && !t.done && !t.time)
+  draft.value = proposeSchedule(p.items, pending.value, range.value, p.settings, new Date())
+  dialog.value!.showModal()
+}
+watch([() => p.items, () => p.settings], () => dialog.value?.close())
+async function confirm() {
+  const latest = proposeSchedule(p.items, pending.value, range.value, p.settings, new Date())
+  if (latest.some((t, i) => draft.value[i]?.time !== t.time || draft.value[i].date !== t.date)
+    || latest.length !== draft.value.length) {
+    draft.value = latest
+    return
+  }
+  if (await p.update(draft.value)) dialog.value?.close()
+}
+defineExpose({ plan })
 </script>
 
 <template>
@@ -86,9 +110,6 @@ function dropDay(event: DragEvent, day: string) {
         <GlassTrack class="viewtoggle" aria-label="日程视图">
           <button v-for="mode in views" :key="mode" :aria-pressed="view === mode" @click="view = mode">{{ mode }}</button>
         </GlassTrack>
-        <button class="backlog-toggle" title="待安排" :aria-expanded="showBacklog" @click="showBacklog = !showBacklog">
-          <I name="panel" />
-        </button>
       </div>
       <div v-if="view === '月'" class="month-grid">
         <div v-for="label in labels" :key="label" class="weekday">周{{ label }}</div>
@@ -111,9 +132,27 @@ function dropDay(event: DragEvent, day: string) {
         :dragging="dragging" :saving="saving" @start="start" @update="update([$event])"
         @toggle="emit('toggle', $event)" @edit="emit('edit', $event)" />
     </section>
-    <Backlog v-show="showBacklog" :items="items" :days="range" :settings="settings" :saving="saving"
-      :task="dragging?.task" :update="update" @start="start" @toggle="emit('toggle', $event)"
-      @edit="emit('edit', $event)" @close="showBacklog = false" />
+    <dialog ref="dialog" aria-label="智能排程" @close="draft = []">
+      <div class="r heading">
+        <h2>智能排程</h2><div class="sp"></div>
+        <button title="关闭" @click="dialog?.close()"><I name="close" /></button>
+      </div>
+      <p v-if="!pending.length">当前没有待安排的任务。</p>
+      <p v-else-if="!draft.length">所选日期内没有足够的空闲时间，请切换日期或调整工作习惯。</p>
+      <template v-else>
+        <div class="proposals">
+          <div v-for="t in draft" :key="t.id" class="r proposal">
+            <span class="cut sp" :title="t.title">{{ t.title }}</span>
+            <span>{{ t.date.slice(5) }}　{{ timeRange(t, settings.clock12) }}</span>
+          </div>
+        </div>
+        <p v-if="pending.length > draft.length">剩余 {{ pending.length - draft.length }} 项将保留在待安排中。</p>
+      </template>
+      <div class="r actions">
+        <button class="btn" @click="dialog?.close()">{{ draft.length ? '取消' : '知道了' }}</button>
+        <button v-if="draft.length" class="btn primary" :disabled="saving" @click="confirm">确认排程</button>
+      </div>
+    </dialog>
   </div>
 </template>
 
@@ -123,7 +162,6 @@ function dropDay(event: DragEvent, day: string) {
   flex: 1;
   min-height: 0;
   padding: 18px 0 22px;
-  gap: 18px;
   --control-height: 38px;
 }
 .calendar-body {
@@ -158,11 +196,6 @@ function dropDay(event: DragEvent, day: string) {
 }
 .viewtoggle button {
   width: clamp(36px, 4.35vw, 68px);
-  text-align: center;
-}
-.backlog-toggle {
-  display: none;
-  width: 28px;
   text-align: center;
 }
 .month-grid {
@@ -210,10 +243,19 @@ function dropDay(event: DragEvent, day: string) {
   font-size: 12px;
 }
 .more { font-size: 12px; color: var(--blue) }
-@media (max-width: 900px) {
-  .schedule { gap: 10px; position: relative }
-  .backlog-toggle { display: block }
+.heading { height: var(--control-height); gap: 5px; flex: none }
+.heading h2 { font-size: 19px; font-weight: 600 }
+.heading button { width: 28px; text-align: center }
+dialog {
+  width: min(470px, 94vw);
+  padding: 20px 24px;
+  color: inherit;
 }
+dialog p { margin: 16px 0 }
+.proposals { margin-top: 12px; max-height: 50vh; overflow-y: auto }
+.proposal { gap: 14px; min-height: 42px; border-top: 1px solid var(--border) }
+.proposal span + span { color: var(--muted); font-size: 13px }
+.actions { justify-content: end; gap: 10px; margin-top: 18px }
 @container (max-width: 490px) {
   .calendar-tools { flex-wrap: wrap; gap: 4px; font-size: 14px }
   .chevs > button { padding-inline: 4px }

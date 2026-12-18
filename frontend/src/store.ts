@@ -45,8 +45,16 @@ export const useHub = defineStore('hub', () => {
   const active = ref('home'),
     tabs = ref(['plan']),
     modal = ref(''),
-    rightOpen = ref(false),
+    planOpen = ref(false),
+    otherOpen = ref(false),
     mini = ref(false)
+  const rightOpen = computed({
+    get: () => active.value === 'plan' ? planOpen.value : otherOpen.value,
+    set(open: boolean) {
+      if (active.value === 'plan') planOpen.value = open
+      else otherOpen.value = open
+    },
+  })
   const history = ref(['home']),
     pos = ref(0),
     status = ref(''),
@@ -265,7 +273,7 @@ export const useHub = defineStore('hub', () => {
       const previous = localStorage.getItem('awh:last:' + root.value)
       if (previous && (pages.includes(previous) || enabled(previous))) navigate(previous)
     }
-    rightOpen.value = prefs.assistant
+    otherOpen.value = prefs.assistant
     ready.value = true
   }
   function navigate(id: string, remember = true) {

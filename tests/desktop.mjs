@@ -521,6 +521,10 @@ async function checkPlanCalendar(view, theme) {
 async function checkPlanScheduling(view) {
   const mode = name => view.getByRole('group', { name: '日程视图' }).getByRole('button', { name, exact: true })
   const columns = view.locator('.column')
+  const sidebar = page.locator('#right-sidebar')
+  assert.equal(await sidebar.isVisible(), false)
+  assert.equal(await view.locator('aside').count(), 0)
+  const fullWidth = await view.evaluate(() => innerWidth)
   assert.equal(await columns.count(), 7)
   await mode('日').click()
   assert.equal(await columns.count(), 1)
@@ -529,8 +533,10 @@ async function checkPlanScheduling(view) {
   assert.equal(await columns.count(), 1)
   await mode('周').click()
   await view.getByTitle('下周').click()
-  const backlog = view.locator('aside')
-  if (!await backlog.isVisible()) await view.getByTitle('待安排', { exact: true }).click()
+  await toggleRight()
+  await sideTab('待安排').click()
+  await view.waitForFunction(width => innerWidth < width, fullWidth)
+  const backlog = sidebar.getByRole('tabpanel', { name: '待安排' })
   await backlog.getByTitle('添加待办').click()
   const modal = page.locator('.modal')
   const title = '跨天排程验证'
@@ -552,8 +558,21 @@ async function checkPlanScheduling(view) {
     await view.mouse.move(b.x + 28, b.y + minute)
     await view.mouse.up()
   }
-  await drag(todo, first, 600)
+  // Playwright's mouse is scoped to one WebContents. Send each end to its own renderer.
+  async function transfer(from, to, minute, preview, source) {
+    await from.evaluate(el => {
+      el.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: new DataTransfer() }))
+    })
+    const box = await to.boundingBox()
+    const point = { clientX: box.x + 28, clientY: box.y + minute }
+    await to.dispatchEvent('dragover', point)
+    await preview.waitFor()
+    await to.dispatchEvent('drop', point)
+    await source.dispatchEvent('dragend')
+  }
+  await transfer(todo, first, 600, first.locator('.preview'), backlog.locator('.plan-backlog'))
   await first.getByText(title).waitFor()
+  await todo.waitFor({ state: 'detached' })
   assert.equal(await event.locator('.event span').textContent(), '10:00–10:30')
   const edge = await event.locator('.bottom').boundingBox()
   await view.mouse.move(edge.x + 10, edge.y + 2)
@@ -564,10 +583,11 @@ async function checkPlanScheduling(view) {
   await drag(event.locator('.event'), second, 690)
   await second.getByText(title).waitFor()
   await event.getByText('11:00–12:00').waitFor()
-  await event.locator('.event').dragTo(backlog.locator('[data-priority="urgent"] .group'))
+  const urgent = backlog.locator('[data-priority="urgent"]')
+  await transfer(event.locator('.event'), urgent, 10, backlog.locator('.receiving'), view.locator('.schedule'))
   await backlog.locator('[data-priority="urgent"]').getByText(title).waitFor()
   const smart = backlog.getByRole('button', { name: '智能排程' })
-  const draft = backlog.getByRole('dialog')
+  const draft = view.getByRole('dialog', { name: '智能排程' })
   await smart.click()
   await draft.getByText(title).waitFor()
   await draft.getByText('取消').click()
@@ -579,6 +599,8 @@ async function checkPlanScheduling(view) {
   await modal.getByText('确认删除').click()
   await event.waitFor({ state: 'detached' })
   await view.getByText('今天', { exact: true }).click()
+  await toggleRight()
+  await view.waitForFunction(width => innerWidth === width, fullWidth)
 }
 async function checkLiquidDates(view, strip) {
   const selected = strip.locator('button[aria-pressed=true]')
@@ -1615,7 +1637,7 @@ try {
   assert.equal(await toggle.innerText(), '')
   assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
   await toggleRight()
-  await checkGlass(sideTab('今日待办'))
+  await checkGlass(sideTab('待安排'))
   await sideTab('应用信息').click()
   await page.locator('#right-sidebar').getByText('应用配置').waitFor()
   await sideTab('应用信息').press('ArrowRight')

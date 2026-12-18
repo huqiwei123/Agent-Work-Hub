@@ -1,4 +1,4 @@
-import { dayKey, offset, week, type Item, type PlanCategory } from '../../packages/shared/model.ts'
+import { dayKey, offset, priorities, priorityOf, week, type Item, type PlanCategory } from '../../packages/shared/model.ts'
 import { clock, minutes } from '../../packages/shared/planActions.ts'
 import { schedule } from '../../packages/shared/schedule.ts'
 
@@ -9,15 +9,6 @@ export const defaults = {
   sunday: false, workdays: 7, duration: 30, clock12: false,
 }
 export type Settings = typeof defaults
-export const priorities = [
-  { id: 'urgent', name: '紧急' },
-  { id: 'important', name: '重要' },
-  { id: 'normal', name: '一般' },
-] as const
-export type Priority = NonNullable<Item['priority']>
-export function priorityOf(t: Item) {
-  return t.priority ?? (t.important ? 'important' : 'normal')
-}
 export function shift(date: string, view: View, step: number) {
   if (view !== '月') return offset(date, step * (view === '周' ? 7 : 1))
   const first = new Date(date.slice(0, 7) + '-01T12:00:00')

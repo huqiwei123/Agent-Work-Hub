@@ -5,6 +5,7 @@ import I from '../../packages/ui/Icon.vue'
 import { useAgent } from './agent'
 import { isFeed } from '../../packages/shared/feed'
 import FeedSidebar from './FeedSidebar.vue'
+import PlanBacklog from './PlanBacklog.vue'
 import Assistant from './Assistant.vue'
 import { appSource, icon, useHub } from './store'
 
@@ -13,6 +14,7 @@ const agent = useAgent()
 const app = computed(() => s.activeApp)
 const labels = {
   profile: '博主资料',
+  backlog: '待安排',
   tasks: '今日待办',
   info: '应用信息',
   assistant: 'AI 助手',
@@ -20,7 +22,7 @@ const labels = {
 type Tab = keyof typeof labels
 const tabs = computed<Tab[]>(() => {
   if (isFeed(app.value)) return ['profile', 'info', 'assistant']
-  if (s.active === 'plan' && app.value?.builtin) return ['tasks', 'info', 'assistant']
+  if (s.active === 'plan' && app.value?.builtin) return ['backlog', 'tasks', 'info', 'assistant']
   return ['info', 'assistant']
 })
 const selected = reactive<Record<string, Tab>>({})
@@ -79,6 +81,7 @@ function moveTab(event: KeyboardEvent) {
     >
       <template v-if="s.rightOpen && current === tab">
         <FeedSidebar v-if="isFeed(app)" :tab="tab" />
+        <PlanBacklog v-else-if="tab === 'backlog'" />
         <template v-else-if="tab === 'tasks'">
           <button class="item blue" @click="s.edit('plan')"><I name="plus" />新建待办</button>
           <button v-for="task in s.tasks" :key="task.id" class="item" @click="s.edit('plan', task)">
@@ -113,6 +116,13 @@ function moveTab(event: KeyboardEvent) {
 .tools > button[aria-selected='true'] {
   color: var(--blue);
   font-weight: 600;
+}
+.tools:has(> :nth-child(4)) > button {
+  padding-inline: 8px;
+}
+#right-panel-backlog {
+  flex: 1;
+  min-height: 0;
 }
 .conversation {
   flex: 1;

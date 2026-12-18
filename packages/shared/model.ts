@@ -12,6 +12,15 @@ export type Item = {
   body?: string
   changed?: number
 }
+export const priorities = [
+  { id: 'urgent', name: '紧急' },
+  { id: 'important', name: '重要' },
+  { id: 'normal', name: '一般' },
+] as const
+export type Priority = NonNullable<Item['priority']>
+export function priorityOf(t: Item) {
+  return t.priority ?? (t.important ? 'important' : 'normal')
+}
 export const cardImageName = /^[^./\\:*?"<>|\x00-\x1f][^/\\:*?"<>|\x00-\x1f]{0,94}\.(?:webp|png|jpe?g)$/i
 export const planTools = ['plan_find_tasks', 'plan_create_task', 'plan_update_task', 'plan_schedule_today'] as const
 export type PlanTool = (typeof planTools)[number]

@@ -5,11 +5,12 @@ import TaskRow from '../../packages/ui/TaskRow.vue'
 import PlanCalendar from './PlanCalendar.vue'
 import { defaults } from './calendar'
 import { dayKey, type Item } from '../../packages/shared/model'
-import { ref, computed, onUnmounted } from 'vue'
+import { ref, computed, nextTick, onUnmounted } from 'vue'
 const p = defineProps<{ items: Item[]; save: (items: Item[]) => Promise<boolean> }>()
 const settings = ref(defaults)
 const categories = computed(() => settings.value.categories)
 const saving = ref(false)
+const calendar = ref<InstanceType<typeof PlanCalendar>>()
 const date = ref(dayKey()),
   tab = ref(0),
   layout = ref('list'),
@@ -17,6 +18,10 @@ const date = ref(dayKey()),
   collapsed = ref(false)
 onUnmounted(window.awh.listen(({ type, payload }) => {
   if (type === 'plan-settings') settings.value = payload
+  if (type === 'plan-schedule') {
+    tab.value = 0
+    nextTick(() => calendar.value?.plan(payload))
+  }
   if (type === 'show-date') {
     date.value = payload
     tab.value = 0
@@ -93,7 +98,7 @@ function toggle(t: Item) {
       </GlassTrack>
       <button class="btn primary" @click="edit()"><I name="plus" :size="17" />新建任务</button>
     </div>
-    <PlanCalendar v-if="!tab" v-model="date" :items="items" :settings="settings" :saving="saving"
+    <PlanCalendar v-if="!tab" ref="calendar" v-model="date" :items="items" :settings="settings" :saving="saving"
       :update="update" @toggle="toggle" @edit="edit" />
     <div v-else class="lists" :class="{ split: layout === 'columns' }">
       <div v-for="(g, i) in groups" :key="g.label">
