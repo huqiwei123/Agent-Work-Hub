@@ -184,6 +184,12 @@ async function start() {
         return views.open(id)
       case 'place':
         return views.place(id, data)
+      case 'planBackdrop': {
+        const plan = views.entries.get('plan')
+        if (!plan?.info.builtin || !plan.view.getVisible()) return ''
+        const frame = await plan.view.webContents.capturePage()
+        return frame.isEmpty() ? '' : 'data:image/jpeg;base64,' + frame.toJPEG(85).toString('base64')
+      }
       case 'close':
         return views.close(id)
       case 'tell':

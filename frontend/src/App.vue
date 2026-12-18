@@ -21,6 +21,7 @@ const s = useHub()
 const wallpaper = computed(() => backgrounds.find((item) => item.id === s.appearance.background)?.src)
 const agent = useAgent()
 const host = ref<HTMLElement>()
+const planBackdrop = ref('')
 const userMenu = ref<HTMLElement>()
 const menuOpen = ref(false)
 const opener = ref<HTMLButtonElement>()
@@ -109,11 +110,25 @@ watch(
     () => s.rightOpen,
     () => s.page,
   ],
-  async () => {
+  async (_, __, onCleanup) => {
+    let stale = false
+    onCleanup(() => { stale = true })
     observer.disconnect()
     await nextTick()
+    if (stale) return
     document.querySelector('.tab.live')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     if (!host.value || s.modal || s.page) {
+      // Native app views sit above the host dialog. Keep the current frame underneath it.
+      if (host.value && !s.page && s.active === 'plan' && ['edit', 'timelineTask', 'newTodo'].includes(s.modal)) {
+        const frame = await call('planBackdrop').catch(() => '')
+        if (stale) return
+        if (frame) {
+          planBackdrop.value = frame
+          await nextTick()
+          await host.value?.querySelector('img')?.decode().catch(() => {})
+          if (stale) return
+        }
+      } else planBackdrop.value = ''
       await place()
       return
     }
@@ -127,6 +142,7 @@ watch(
         })
       }
       await place()
+      if (!stale) planBackdrop.value = ''
       if (id === s.active && counted !== id && !s.page && !s.modal) {
         counted = id
         s.countVisit(id)
@@ -298,7 +314,9 @@ onMounted(async () => {
         <Market v-else-if="s.active === 'market'" />
         <Assistant v-else-if="s.active === 'bot' && agent.loaded" />
         <FileCenter v-else-if="s.active === 'folder'" />
-        <div v-else-if="s.activeApp" ref="host" class="surface"></div>
+        <div v-else-if="s.activeApp" ref="host" class="surface app-view">
+          <img v-if="s.active === 'plan' && planBackdrop" :src="planBackdrop" alt="" draggable="false" />
+        </div>
         <RightSidebar />
       </div>
     </main>
