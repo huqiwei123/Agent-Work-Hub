@@ -2,8 +2,7 @@
 import { computed, ref } from 'vue'
 import I from '../../packages/ui/Icon.vue'
 import Portrait from '../../packages/ui/FeedPortrait.vue'
-import { feedId } from '../../packages/shared/feed'
-import { appSource, call, icon, useHub } from './store'
+import { call, useHub } from './store'
 
 defineProps<{ tab: string }>()
 const s = useHub()
@@ -57,23 +56,6 @@ async function send() {
       <button class="btn" @click="s.openFeed('add')">添加订阅</button></template
     >
   </section>
-  <section v-else-if="tab === 'info'" class="profilebox">
-    <img :src="icon(feedId)" width="46" alt="" />
-    <h2>X</h2>
-    <p v-if="s.activeApp" class="muted">{{ appSource(s.activeApp) }} · v{{ s.activeApp.version }}</p>
-    <p>{{ s.activeApp?.description }}</p>
-    <template v-if="s.feed.preview">
-      <p>数据源　{{ s.feed.preview.source }}</p>
-      <p>订阅　{{ s.feed.preview.count }} 位博主</p>
-      <p v-if="s.feed.preview.synced">
-        最近同步　{{ new Date(s.feed.preview.synced).toLocaleString() }}
-      </p>
-    </template>
-    <div class="r fields">
-      <button class="btn" @click="s.openFeed('settings')">同步设置</button
-      ><button class="btn" @click="s.configureApp(feedId)">应用配置</button>
-    </div>
-  </section>
   <section v-else class="feedchat">
     <div class="r fields">
       <button class="sm" :disabled="s.feed.working" @click="s.feed.conversation = []">
@@ -113,9 +95,6 @@ async function send() {
 .feedchat {
   padding: 14px;
   overflow-wrap: anywhere;
-}
-.profilebox img {
-  border-radius: 30%;
 }
 .profilebox h2 {
   font-size: 19px;

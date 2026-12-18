@@ -1,27 +1,34 @@
 <script setup lang="ts">
-import { computed, reactive, watch } from 'vue'
+import { computed, onUnmounted, reactive, shallowReactive, watch } from 'vue'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
 import I from '../../packages/ui/Icon.vue'
 import { useAgent } from './agent'
 import { isFeed } from '../../packages/shared/feed'
+import type { Pomodoro } from '../../packages/shared/widgets'
 import FeedSidebar from './FeedSidebar.vue'
+import PomodoroConfig from './PomodoroConfig.vue'
 import Assistant from './Assistant.vue'
-import { appSource, icon, useHub } from './store'
+import { useHub } from './store'
 
 const s = useHub()
 const agent = useAgent()
 const app = computed(() => s.activeApp)
+const timers = shallowReactive<Record<string, Pomodoro>>({})
+onUnmounted(window.desktop.listen(({ type, payload }) => {
+  if (type === 'countdown' && payload.state.pomodoro) timers[payload.hash] = payload.state.pomodoro
+}))
 const labels = {
   profile: '博主资料',
   tasks: '今日待办',
-  info: '应用信息',
+  pomodoro: '配置',
   assistant: 'AI 助手',
 }
 type Tab = keyof typeof labels
 const tabs = computed<Tab[]>(() => {
-  if (isFeed(app.value)) return ['profile', 'info', 'assistant']
-  if (s.active === 'plan' && app.value?.builtin) return ['tasks', 'info', 'assistant']
-  return ['info', 'assistant']
+  if (isFeed(app.value)) return ['profile', 'assistant']
+  if (s.active === 'plan' && app.value?.builtin) return ['tasks', 'assistant']
+  if (app.value && timers[app.value.hash]) return ['pomodoro', 'assistant']
+  return ['assistant']
 })
 const selected = reactive<Record<string, Tab>>({})
 const current = computed(() => tabs.value.includes(selected[s.active]) ? selected[s.active] : tabs.value[0])
@@ -64,6 +71,7 @@ function moveTab(event: KeyboardEvent) {
           @click="selected[s.active] = tab"
         >
           <I v-if="tab === 'assistant'" name="spark" :size="16" />
+          <I v-if="tab === 'pomodoro'" name="settings" :size="16" />
           {{ labels[tab] }}
         </button>
       </GlassTrack>
@@ -88,14 +96,8 @@ function moveTab(event: KeyboardEvent) {
           </button>
           <p v-if="!s.tasks.length" class="empty">今天暂无待办</p>
         </template>
+        <PomodoroConfig v-else-if="tab === 'pomodoro'" :key="app.hash" :id="app.id" :settings="timers[app.hash]" />
         <Assistant v-else-if="tab === 'assistant' && agent.loaded" compact />
-        <div v-else-if="tab === 'info'" class="info">
-          <img :src="icon(app.id)" alt="" width="44" />
-          <h3>{{ app.name }}</h3>
-          <div class="sm">{{ appSource(app) }} · v{{ app.version }}</div>
-          <p v-if="app.description">{{ app.description }}</p>
-          <button class="btn" @click="s.configureApp(app.id)"><I name="settings" :size="16" />应用配置</button>
-        </div>
       </template>
     </div>
   </aside>
@@ -145,15 +147,5 @@ function moveTab(event: KeyboardEvent) {
 .done {
   text-decoration: line-through;
   color: var(--muted);
-}
-.info {
-  padding: 12px;
-  overflow-wrap: anywhere;
-}
-.info h3 {
-  margin: 12px 0 4px;
-}
-.info .btn {
-  margin-top: 20px;
 }
 </style>

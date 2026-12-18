@@ -1438,9 +1438,8 @@ try {
     .find((w) => w.url().startsWith('awh:'))
   await custom.getByText('整理文件').first().waitFor({ timeout: 3000 })
   await toggleRight()
-  assert.equal(await sideTab('今日待办').count(), 0)
-  await checkGlass(sideTab('应用信息'))
-  await page.locator('#right-sidebar').getByRole('heading', { name: '出差准备' }).waitFor()
+  assert.deepEqual(await page.locator('#right-sidebar [role=tab]').allInnerTexts(), ['AI 助手'])
+  await checkGlass(sideTab('AI 助手'))
   await toggleRight()
   await checkAppTheme(custom, false)
   await applyTheme('深色')
@@ -1528,9 +1527,8 @@ try {
   assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
   await toggleRight()
   await checkGlass(sideTab('今日待办'))
-  await sideTab('应用信息').click()
-  await page.locator('#right-sidebar').getByText('应用配置').waitFor()
-  await sideTab('应用信息').press('ArrowRight')
+  assert.deepEqual(await page.locator('#right-sidebar [role=tab]').allInnerTexts(), ['今日待办', 'AI 助手'])
+  await sideTab('今日待办').press('ArrowRight')
   await checkGlass(sideTab('AI 助手'))
   const draftInput = page.locator('#right-sidebar textarea')
   await draftInput.fill('未发送的草稿')
@@ -2026,8 +2024,12 @@ try {
   }))
   writeFileSync(join(timerDir, 'main.js'), `
     const state = { label: '测试', detail: '同步', remaining: 90000, end: 0, status: 'idle' }
+    state.pomodoro = { cycles: 4, short: 5, long: 15 }
     window.awh.listen(({ type, payload }) => {
-      if (type !== 'countdown') return
+      if (type === 'pomodoro') {
+        state.pomodoro = payload
+        state.detail = [payload.cycles, payload.short, payload.long].join('/')
+      } else if (type !== 'countdown') return
       if (payload === 'start') Object.assign(state, { status: 'running', end: Date.now() + state.remaining })
       if (payload === 'pause') Object.assign(state, { status: 'paused', end: 0, remaining: 60000 })
       if (payload === 'reset') Object.assign(state, { status: 'idle', end: 0, remaining: 90000 })
@@ -2057,6 +2059,25 @@ try {
   await control('确认重置')
   await timer.getByText('01:30').waitFor()
   assert.equal(await page.getByLabel('关闭组件时钟').count(), 0)
+  await go('组件时钟')
+  if (await page.locator('header [aria-controls="right-sidebar"]').getAttribute('aria-expanded') === 'false')
+    await toggleRight()
+  await checkGlass(sideTab('配置'))
+  const config = page.getByRole('form', { name: '番茄时钟配置' })
+  const cycles = config.getByLabel('每组循环')
+  assert.equal(await cycles.inputValue(), '4')
+  await cycles.fill('0')
+  assert.ok(await cycles.evaluate(el => !el.validity.valid))
+  await cycles.fill('3')
+  await config.getByLabel('短休息').fill('6')
+  await config.getByLabel('长休息').fill('18')
+  await config.getByRole('button', { name: '保存' }).click()
+  await config.locator('button:disabled').waitFor()
+  await sideTab('AI 助手').click()
+  await sideTab('配置').click()
+  assert.equal(await cycles.inputValue(), '3')
+  await go('组件台')
+  await timer.getByText('3/6/18').waitFor()
   console.log('PASS workspace lifecycle')
 } catch (e) {
   console.log(e)

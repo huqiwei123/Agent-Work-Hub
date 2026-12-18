@@ -3,25 +3,35 @@ export type WidgetId = 'plan:today' | 'plan:month' | 'plan:agenda' | `app:${stri
 export type WidgetBackgrounds = Partial<Record<WidgetId, string>>
 export type Placement = { id: WidgetId; slot: number }
 
+export type Pomodoro = { cycles: number; short: number; long: number }
+
 export type Countdown = {
   label: string
   detail: string
   status: 'idle' | 'running' | 'paused'
   end: number
   remaining: number
+  pomodoro?: Pomodoro
 }
 
 // The sender's identity comes from its isolated view, never from the app payload.
 export function readCountdown(data: unknown): Countdown | undefined {
   if (!data || typeof data !== 'object') return
-  const { label, detail, status, end, remaining } = data as Partial<Countdown>
+  const { label, detail, status, end, remaining, pomodoro } = data as Partial<Countdown>
   if (typeof label !== 'string' || !label.trim() || label.length > 30 ||
       typeof detail !== 'string' || detail.length > 120 ||
       (status !== 'idle' && status !== 'running' && status !== 'paused') ||
       typeof remaining !== 'number' || !Number.isInteger(remaining) || remaining < 0 || remaining > 86400000 ||
       typeof end !== 'number' || !Number.isSafeInteger(end) || end < 0 ||
       end > Date.now() + 86400000 || (status === 'running') !== (end > 0)) return
-  return { label, detail, status, end, remaining }
+  const state: Countdown = { label, detail, status, end, remaining }
+  if (pomodoro) {
+    const { cycles, short, long } = pomodoro
+    if (Number.isSafeInteger(cycles) && cycles > 0 &&
+        [short, long].every(n => Number.isInteger(n) && n > 0 && n <= 1440))
+      state.pomodoro = { cycles, short, long }
+  }
+  return state
 }
 
 export const defaultWidgets: Placement[] = [

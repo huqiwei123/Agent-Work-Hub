@@ -312,6 +312,7 @@ try {
   assert.ok(await reader.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   await reader.getByTitle('博主资料', { exact: true }).first().click()
   await page.locator('#right-panel-profile').getByText('声音实验室').waitFor()
+  assert.deepEqual(await page.locator('#right-sidebar [role=tab]').allInnerTexts(), ['博主资料', 'AI 助手'])
   await checkAvatar(page.locator('#right-panel-profile'), 'orbit_200x200.jpg')
   await page.locator('header [aria-controls="right-sidebar"]').click()
   await reader.locator('.x-rail').waitFor()
