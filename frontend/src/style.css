@@ -470,6 +470,56 @@ header .arr {
 .stripe {
   flex: none;
 }
+.board .action,
+.market :is(.titlebar .btn, .meet .btn, .switch .search, .switch .segments),
+.market .product .chip::before {
+  background: #fffc;
+  backdrop-filter: saturate(130%) blur(14px);
+  box-shadow: 0 2px 8px #25386612, 0 1px 2px #2538660a, inset 0 1px #fffd;
+  color: #28344b;
+}
+.night .board .action,
+.night .market :is(.titlebar .btn, .meet .btn, .switch .search, .switch .segments),
+.night .market .product .chip::before {
+  color: #f0f4ff;
+  background: #252e42b8;
+  box-shadow: 0 3px 12px #0f17292b, inset 0 1px #fff3;
+}
+.board .action:is(:hover, :focus-visible),
+.market :is(.titlebar, .meet) .btn:enabled:is(:hover, :focus-visible) {
+  background: var(--paper);
+  color: color-mix(in srgb, var(--blue) 72%, currentColor);
+}
+.market .titlebar {
+  gap: 10px;
+}
+.market :is(.titlebar .btn, .meet .btn, .switch .search) {
+  height: 36px;
+  border: 0;
+  border-radius: 12px;
+  padding-inline: 14px;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.market .titlebar .btn:last-child {
+  width: 36px;
+  padding: 0;
+}
+.market .switch .segments {
+  border-radius: 15px;
+  padding: 3px;
+}
+.market .segments > button {
+  min-height: 30px;
+}
+.market .switch .search:focus-within {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+.market .search input::placeholder {
+  color: var(--secondary);
+}
 .market img.art {
   position: absolute;
   right: 0;
@@ -489,47 +539,27 @@ header .arr {
   margin-top: auto;
 }
 .market .product .chip {
-  white-space: nowrap;
   --glass-radius: 11px;
-  --glass-rim: color-mix(in srgb, currentColor 18%, transparent);
-  --glass-tint: color-mix(in srgb, var(--blue) 13%, transparent);
-  --glass-glint: #ffffff80;
-  --glass-shade: #1739691a;
-  --glass-shadow: #1428551c;
-  padding: 0 12px;
+  color: light-dark(#28344b, #f0f4ff);
+  background: transparent;
   border-radius: var(--glass-radius);
-  background: color-mix(in srgb, var(--paper) 45%, transparent);
-  font-weight: 600;
-  color: color-mix(in srgb, var(--blue) 80%, #142545);
+  padding: 0 12px;
+  white-space: nowrap;
 }
-.night .market .product .chip {
-  --glass-glint: #e6f4ff21;
-  --glass-edge: #e8f4ff87;
-  --glass-shade: #01071640;
-  --glass-shadow: #02061345;
-  color: color-mix(in srgb, var(--blue) 30%, white);
+.market .product .chip::after {
+  content: none;
 }
 .market .product :is(.sm, p) {
   color: var(--secondary);
 }
-.market .product .chip.uninstall {
-  --glass-tint: #ffffff30;
-  color: var(--secondary);
-}
-.night .market .product .chip.uninstall {
-  --glass-tint: #ffffff09;
-  color: #e0e7f4;
-}
 .market .product .chip:is(:hover, :focus-visible) {
-  --glass-tint: color-mix(in srgb, var(--blue) 23%, transparent);
-  --glass-rim: color-mix(in srgb, currentColor 35%, transparent);
+  color: color-mix(in srgb, var(--blue) 72%, currentColor);
+}
+.market .product .chip:is(:hover, :focus-visible)::before {
+  background: var(--paper);
 }
 .market .product .chip.uninstall:is(:hover, :focus-visible) {
-  --glass-tint: #ff526619;
-  color: #ad2440;
-}
-.night .market .product .chip.uninstall:is(:hover, :focus-visible) {
-  color: #ffb0b9;
+  color: light-dark(#ad2440, #ffb0b9);
 }
 @media (prefers-reduced-motion: no-preference) {
   :root:not(.still) .market .chip {

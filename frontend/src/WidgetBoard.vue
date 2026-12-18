@@ -216,20 +216,7 @@ async function save() {
   padding-inline: 14px;
   gap: 6px;
   border-radius: 12px;
-  background: #fffc;
-  backdrop-filter: saturate(130%) blur(14px);
-  box-shadow: 0 2px 8px #25386612, 0 1px 2px #2538660a, inset 0 1px #fffd;
-  color: #28344b;
   font-weight: 500;
-}
-.night .action {
-  color: #f0f4ff;
-  background: #252e42b8;
-  box-shadow: 0 3px 12px #0f17292b, inset 0 1px #fff3;
-}
-.action:is(:hover, :focus-visible) {
-  background: var(--paper);
-  color: color-mix(in srgb, var(--blue) 72%, currentColor);
 }
 .empty-board {
   margin-top: 18px;
