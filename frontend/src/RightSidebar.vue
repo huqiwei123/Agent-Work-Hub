@@ -15,14 +15,13 @@ const app = computed(() => s.activeApp)
 const labels = {
   profile: '博主资料',
   backlog: '待安排',
-  tasks: '今日待办',
   info: '应用信息',
   assistant: 'AI 助手',
 }
 type Tab = keyof typeof labels
 const tabs = computed<Tab[]>(() => {
   if (isFeed(app.value)) return ['profile', 'info', 'assistant']
-  if (s.active === 'plan' && app.value?.builtin) return ['backlog', 'tasks', 'info', 'assistant']
+  if (s.active === 'plan' && app.value?.builtin) return ['backlog', 'info', 'assistant']
   return ['info', 'assistant']
 })
 const selected = reactive<Record<string, Tab>>({})
@@ -82,15 +81,6 @@ function moveTab(event: KeyboardEvent) {
       <template v-if="s.rightOpen && current === tab">
         <FeedSidebar v-if="isFeed(app)" :tab="tab" />
         <PlanBacklog v-else-if="tab === 'backlog'" />
-        <template v-else-if="tab === 'tasks'">
-          <button class="item blue" @click="s.edit('plan')"><I name="plus" />新建待办</button>
-          <button v-for="task in s.tasks" :key="task.id" class="item" @click="s.edit('plan', task)">
-            <time class="muted">{{ task.time || '全天' }}{{ task.end ? '–' + task.end : '' }}</time>
-            <span class="cut" :class="{ done: task.done }" :title="task.title">{{ task.title }}</span>
-            <I v-if="task.done" name="check" class="blue" :size="16" />
-          </button>
-          <p v-if="!s.tasks.length" class="empty">今天暂无待办</p>
-        </template>
         <Assistant v-else-if="tab === 'assistant' && agent.loaded" compact />
         <div v-else-if="tab === 'info'" class="info">
           <img :src="icon(app.id)" alt="" width="44" />
@@ -117,9 +107,6 @@ function moveTab(event: KeyboardEvent) {
   color: var(--blue);
   font-weight: 600;
 }
-.tools:has(> :nth-child(4)) > button {
-  padding-inline: 8px;
-}
 #right-panel-backlog {
   flex: 1;
   min-height: 0;
@@ -132,29 +119,6 @@ function moveTab(event: KeyboardEvent) {
 }
 .content {
   padding: 12px;
-}
-.item {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  min-height: 44px;
-  border-radius: 10px;
-  padding: 0 12px;
-}
-.item:hover {
-  background: var(--tint);
-}
-.item .cut {
-  flex: 1;
-}
-.item time {
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-}
-.done {
-  text-decoration: line-through;
-  color: var(--muted);
 }
 .info {
   padding: 12px;
