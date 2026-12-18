@@ -412,6 +412,7 @@ export const useHub = defineStore('hub', () => {
           return
         }
         if (action === 'edit') edit(id, data)
+        if (id === 'plan' && (action === 'newTodo' || action === 'timelineTask')) edit(id, data, action)
         if (action === 'assistant') ask('帮我安排今天的工作')
       }
     } catch (e) {

@@ -121,7 +121,11 @@ watch(
     const id = s.active
     try {
       await call('open', id)
-      if (id === 'plan' && s.find(id)?.builtin) await call('tell', id, 'categories', s.planCategories)
+      if (id === 'plan' && s.find(id)?.builtin) {
+        await call('tell', id, 'plan-settings', {
+          ...s.habits, clock12: s.general.clock12, categories: s.planCategories,
+        })
+      }
       await place()
       if (id === s.active && counted !== id && !s.page && !s.modal) {
         counted = id

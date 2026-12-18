@@ -5,6 +5,7 @@ import GlassTrack from '../../packages/ui/GlassTrack.vue'
 import I from '../../packages/ui/Icon.vue'
 
 const date = defineModel<string>({ required: true })
+const props = defineProps<{ sunday?: boolean }>()
 const panel = ref<HTMLElement>()
 const cursor = ref('')
 const today = ref('')
@@ -12,7 +13,7 @@ const months = ref(false)
 const year = computed(() => +cursor.value.slice(0, 4))
 const month = computed(() => +cursor.value.slice(5, 7))
 const days = computed(() => {
-  const start = week(cursor.value.slice(0, 7) + '-01')[0]
+  const start = week(cursor.value.slice(0, 7) + '-01', props.sunday)[0]
   return Array.from({ length: 42 }, (_, i) => offset(start, i))
 })
 
@@ -100,7 +101,7 @@ function move(event: KeyboardEvent) {
         </button>
       </GlassTrack>
       <GlassTrack v-else class="days" aria-label="月历日期" @keydown="move">
-        <span v-for="label in weekdays" :key="label">{{ label }}</span>
+        <span v-for="label in sunday ? '日一二三四五六' : weekdays" :key="label">{{ label }}</span>
         <button
           v-for="day in days"
           :key="day"
