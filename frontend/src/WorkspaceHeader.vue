@@ -120,7 +120,7 @@ const glyphs: Record<string, ReturnType<typeof glyph>> = {
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   margin-bottom: 24px;
-  font-size: 13px;
+  font-size: 14px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   text-align: right;
@@ -147,7 +147,7 @@ const glyphs: Record<string, ReturnType<typeof glyph>> = {
   border-color: transparent;
 }
 .work-status strong {
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 550;
   margin-right: auto;
 }
