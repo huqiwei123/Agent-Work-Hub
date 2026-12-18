@@ -6,6 +6,7 @@ import type { WidgetId } from '../../packages/shared/widgets'
 import { appSource, icon, useHub } from './store'
 import { catalog, sizes } from './widgetCatalog'
 import { cardPhoto } from './cardEffects'
+import PlanCategories from './PlanCategories.vue'
 
 const s = useHub()
 const props = defineProps<{ app?: AppInfo }>()
@@ -80,6 +81,7 @@ async function choose(event: Event, id: WidgetId) {
     <div v-if="isFeed(app)" class="setting">
       <span>同步与阅读</span><button class="btn" @click="s.openFeed('settings')">同步设置</button>
     </div>
+    <PlanCategories v-if="app.builtin && app.id === 'plan'" v-model:busy="busy" />
     <p v-if="s.widgetError" role="alert">{{ s.widgetError }}</p>
     <template v-else>
       <h2 class="block">组件台</h2>

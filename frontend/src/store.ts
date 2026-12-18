@@ -22,7 +22,7 @@ import {
   loadUsage,
   type Page,
 } from './preferences'
-import { dayKey, type AppInfo, type Catalog, type Item, type UninstallOptions } from '../../packages/shared/model'
+import { dayKey, type AppInfo, type Catalog, type Item, type PlanCategory, type UninstallOptions } from '../../packages/shared/model'
 const pages = ['home', 'widgetBoard', 'market', 'bot', 'folder']
 export const call = window.desktop.call
 export const signedOut = localStorage.getItem('awh:signedOut') === '1'
@@ -58,6 +58,7 @@ export const useHub = defineStore('hub', () => {
     share = ref({ ...shareDefaults }),
     habits = ref({ ...habitsDefaults }),
     alerts = ref({ ...alertDefaults })
+  const planCategories = shallowRef<PlanCategory[]>([])
   const user = computed(() => profile.value.name)
   const device = devicePreferences()
   const usage = ref<Activity>({ since: dayKey(), paused: false, apps: [] })
@@ -240,6 +241,9 @@ export const useHub = defineStore('hub', () => {
     agent.value = values(agentDefaults, settings.agent)
     habits.value = values(habitsDefaults, settings.habits)
     alerts.value = values(alertDefaults, settings.alerts)
+    if (Array.isArray(settings.planCategories))
+      planCategories.value = settings.planCategories.filter((c: PlanCategory) =>
+        typeof c?.id === 'string' && typeof c.name === 'string' && c.name.trim())
     await applyCatalog(await call('scan'))
     if (Array.isArray(settings.favorites))
       favoriteIds.value = [...new Set<string>(settings.favorites.filter(enabled))]
@@ -346,8 +350,8 @@ export const useHub = defineStore('hub', () => {
       date: today.value,
       time: row?.id ? '' : '10:00',
       id: crypto.randomUUID(),
-      tag: 0,
       ...row,
+      tag: planCategories.value.some(c => c.id === row?.tag) ? row?.tag : '',
     }
     editId.value = id
     show(mode)
@@ -419,6 +423,7 @@ export const useHub = defineStore('hub', () => {
     openFeed,
     page,
     configAppId,
+    planCategories,
     configureApp,
     profile,
     agent,

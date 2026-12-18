@@ -1,10 +1,8 @@
 <script setup lang="ts">
-import { tags, type Item } from '../shared/model'
+import type { Item } from '../shared/model'
 import I from './Icon.vue'
-import { computed } from 'vue'
-const p = defineProps<{ item: Item; detail?: boolean }>()
+defineProps<{ item: Item; category?: string; detail?: boolean }>()
 defineEmits(['toggle', 'edit'])
-const tag = computed(() => tags[p.item.tag || 0] || tags[0])
 </script>
 <template>
   <div class="trow" :class="{ done: item.done }">
@@ -13,10 +11,18 @@ const tag = computed(() => tags[p.item.tag || 0] || tags[0])
     </button>
     <button class="label cut" :title="item.title" @click="$emit('edit')">{{ item.title }}</button>
     <div class="sp"></div>
-    <div class="tag" :style="{ background: tag[1], color: tag[2] }">{{ tag[0] }}</div>
+    <div v-if="category" class="tag cut">{{ category }}</div>
     <div class="sm" style="margin-left: 5px"><I name="clock" :size="14" />{{ item.time || '全天' }}{{ item.end ? '–' + item.end : '' }}</div>
     <button v-if="detail" class="muted" aria-label="编辑任务" @click="$emit('edit')">
       <I name="more" :size="17" />
     </button>
   </div>
 </template>
+
+<style scoped>
+.tag {
+  max-width: 28%;
+  background: #e9f1ff;
+  color: #386cd7;
+}
+</style>

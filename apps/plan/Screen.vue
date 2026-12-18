@@ -3,9 +3,10 @@ import I from '../../packages/ui/Icon.vue'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
 import TaskRow from '../../packages/ui/TaskRow.vue'
 import DatePicker from './DatePicker.vue'
-import { dayKey, offset, week, weekdays, tags, type Item } from '../../packages/shared/model'
+import { dayKey, offset, week, weekdays, type Item, type PlanCategory } from '../../packages/shared/model'
 import { ref, computed, onUnmounted } from 'vue'
 const p = defineProps<{ items: Item[]; save: (items: Item[]) => Promise<boolean> }>()
+const categories = ref<PlanCategory[]>([])
 const today = ref(dayKey()),
   date = ref(today.value),
   tab = ref(0),
@@ -15,21 +16,29 @@ const today = ref(dayKey()),
 const clock = window.setInterval(() => { today.value = dayKey() }, 30000)
 onUnmounted(() => window.clearInterval(clock))
 onUnmounted(window.awh.listen(({ type, payload }) => {
+  if (type === 'categories') categories.value = payload
   if (type === 'show-date') {
     date.value = payload
     tab.value = 0
   }
 }))
+const categoryIndex = computed(() => new Map<Item['tag'], number>(categories.value.map((c, i) => [c.id, i])))
+function categoryOf(task: Item) {
+  return categoryIndex.value.get(task.tag) ?? categories.value.length
+}
 const rows = computed(() =>
   p.items
     .filter((t) => tab.value !== 0 || t.date === date.value)
     .sort((a, b) =>
-      sort.value ? (a.tag || 0) - (b.tag || 0) : (a.date + a.time).localeCompare(b.date + b.time)
+      sort.value ? categoryOf(a) - categoryOf(b) : (a.date + a.time).localeCompare(b.date + b.time)
     )
 )
 const groups = computed(() =>
   tab.value === 2
-    ? tags.map((t, i) => ({ label: t[0], items: rows.value.filter((x) => x.tag === i) }))
+    ? [...categories.value.map(c => c.name), '未分类'].map((label, i) => ({
+        label,
+        items: rows.value.filter(t => categoryOf(t) === i),
+      }))
     : ['待完成', '已完成'].map((label, i) => ({
         label,
         items: rows.value.filter((t) => !!t.done === !!i),
@@ -118,7 +127,7 @@ function toggle(t: Item) {
         <template v-if="!(i === 1 && collapsed && tab !== 2)"
           ><div v-for="t in g.items" :key="t.id">
             <small v-if="tab">{{ t.date }}</small
-            ><TaskRow :item="t" detail @toggle="toggle(t)" @edit="edit(t)" />
+            ><TaskRow :item="t" :category="categories[categoryOf(t)]?.name" detail @toggle="toggle(t)" @edit="edit(t)" />
           </div>
           <div v-if="!g.items.length" class="muted empty">暂无任务</div></template
         >
