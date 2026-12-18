@@ -25,18 +25,16 @@ const filters = computed(() => [
 watch(filters, list => {
   if (!list.some(c => c.id === filter.value)) filter.value = ''
 })
-const todos = computed(() => s.items.plan.filter(t => {
-  if (t.time) return false
+const pending = computed(() => s.items.plan.filter(t => {
+  if (t.time || t.done) return false
   if (!filter.value) return true
   return filter.value === 'none' ? !s.planCategories.some(c => c.id === t.tag) : t.tag === filter.value
 }))
-const pending = computed(() => todos.value.filter(t => !t.done))
-const groups = computed(() => [
-  ...priorities.map(g => ({ ...g, items: pending.value.filter(t => priorityOf(t) === g.id) })),
-  { id: 'done' as const, name: '已完成', items: todos.value.filter(t => t.done) },
-])
-const folded = ref(new Set<string>(['done']))
-function toggle(id: string) {
+const groups = computed(() => priorities.map(g => ({
+  ...g, items: pending.value.filter(t => priorityOf(t) === g.id),
+})))
+const folded = ref(new Set<Priority>())
+function toggle(id: Priority) {
   if (folded.value.has(id)) folded.value.delete(id)
   else folded.value.add(id)
 }
@@ -68,9 +66,9 @@ function stop() {
   dragged.value = over.value = ''
   call('tell', 'plan', 'plan-drag', '').catch(s.fail)
 }
-function drop(event: DragEvent, target?: Priority | 'done') {
+function drop(event: DragEvent, target?: Priority) {
   const task = s.items.plan.find(t => t.id === dragged.value)
-  if (!task || task.done || target === 'done' || saving.value) return
+  if (!task || task.done || saving.value) return
   const priority = target ?? priorityOf(task)
   if (!task.time && priority === priorityOf(task)) return
   event.preventDefault()
@@ -108,11 +106,11 @@ function drop(event: DragEvent, target?: Priority | 'done') {
           <I :name="folded.has(g.id) ? 'right' : 'down'" :size="15" />
         </button>
         <div v-for="t in folded.has(g.id) ? [] : g.items" :key="t.id" class="r todo"
-          :class="{ done: t.done }" :draggable="!saving && !t.done" @dragstart="start($event, t)">
-          <button class="check" role="checkbox" :aria-checked="!!t.done" :aria-label="t.title"
-            :disabled="saving" @click="update({ ...t, done: !t.done })"><I v-if="t.done" name="check" :size="13" /></button>
+          :draggable="!saving" @dragstart="start($event, t)">
+          <button class="check" role="checkbox" aria-checked="false" :aria-label="t.title"
+            :disabled="saving" @click="update({ ...t, done: true })"></button>
           <button class="cut sp" :title="t.title" @click="s.edit('plan', t)">{{ t.title }}</button>
-          <span v-if="!t.done" class="grip" aria-hidden="true"></span>
+          <span class="grip" aria-hidden="true"></span>
         </div>
       </section>
     </div>
@@ -176,9 +174,6 @@ section { padding: 8px 0; border-radius: 8px; --tone: #9cabc4 }
 }
 .group span { font-weight: 450; color: var(--muted) }
 .group svg { margin-left: auto }
-[data-priority="done"] .group { background: none; box-shadow: none; backdrop-filter: none }
-[data-priority="done"] .group::before { display: none }
-[data-priority="done"] svg { order: -1; margin: 0 }
 .receiving { background: color-mix(in srgb, var(--tone) 18%, transparent) }
 .todo {
   height: clamp(42px, 5vh, 54px);
@@ -187,8 +182,6 @@ section { padding: 8px 0; border-radius: 8px; --tone: #9cabc4 }
   border-bottom: 1px solid var(--border);
 }
 .check {
-  display: grid;
-  place-items: center;
   width: 17px;
   height: 17px;
   border-radius: 50%;
@@ -201,5 +194,4 @@ section { padding: 8px 0; border-radius: 8px; --tone: #9cabc4 }
   opacity: .6;
 }
 .todo[draggable="true"], .todo[draggable="true"] .cut { cursor: grab }
-.done { text-decoration: line-through; color: var(--muted) }
 </style>

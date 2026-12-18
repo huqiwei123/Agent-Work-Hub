@@ -537,6 +537,7 @@ async function checkPlanScheduling(view) {
   await sideTab('待安排').click()
   await view.waitForFunction(width => innerWidth < width, fullWidth)
   const backlog = sidebar.getByRole('tabpanel', { name: '待安排' })
+  assert.equal(await backlog.getByText('已完成', { exact: true }).count(), 0)
   await backlog.getByTitle('添加待办').click()
   const modal = page.locator('.modal')
   const title = '跨天排程验证'
