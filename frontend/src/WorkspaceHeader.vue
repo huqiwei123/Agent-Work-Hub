@@ -107,6 +107,10 @@ const glyphs: Record<string, ReturnType<typeof glyph>> = {
   column-gap: 7%;
   align-content: center;
 }
+.hero h1 {
+  /* Two cells per tile keep the clock's 2.5px pitch on standard-density displays. */
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='5' height='5'%3E%3Cpath d='M0 0h2v2H0zM2.5 0h2v2h-2zM0 2.5h2v2H0zM2.5 2.5h2v2h-2z'/%3E%3C/svg%3E");
+}
 .hero .date {
   grid-row: 2;
 }
