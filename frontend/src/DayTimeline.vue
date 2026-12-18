@@ -26,10 +26,9 @@ const drag = ref<{
 }>()
 const incoming = ref<TimedTask>()
 watch(() => props.todo, () => { incoming.value = undefined })
-const compact = ref(false)
 const now = computed(() => props.minute ? minutes(props.minute) : undefined)
 const scheduled = computed(() => layoutDay(props.tasks))
-const axis = computed(() => timelineScale(scheduled.value, now.value, compact.value))
+const axis = computed(() => timelineScale(scheduled.value, now.value, s.timelineFolded))
 const nowY = computed(() => now.value === undefined ? undefined : axis.value.yAt(now.value))
 const blocks = computed(() => {
   const preview = drag.value?.preview
@@ -64,14 +63,14 @@ function time(value: string) {
 function minuteAt(event: MouseEvent) {
   return axis.value.minuteAt(event.clientY - scale.value!.getBoundingClientRect().top)
 }
-const toggleLabel = computed(() => compact.value ? '展开空闲时段' : '折叠空闲时段')
+const toggleLabel = computed(() => s.timelineFolded ? '展开空闲时段' : '折叠空闲时段')
 async function toggleGaps(event: MouseEvent) {
   const el = viewport.value!
   const y = event.detail ? event.clientY : el.getBoundingClientRect().top + el.clientHeight / 2
   const offset = y - scale.value!.getBoundingClientRect().top
   const anchor = axis.value.minuteAt(offset)
   const scroll = el.scrollTop
-  compact.value = !compact.value
+  s.timelineFolded = !s.timelineFolded
   await nextTick()
   el.scrollTop = scroll + axis.value.yAt(anchor) - offset
 }
@@ -147,7 +146,7 @@ watch([viewport, () => !!props.minute], () => {
   if (!el) return
   const focus = now.value ?? blocks.value[0]?.start ?? minutes(s.habits.start)
   const lead = now.value === undefined ? 30 : el.clientHeight * 0.35
-  el.scrollTop = Math.floor((focus - lead) / 60) * 60
+  el.scrollTop = Math.floor((axis.value.yAt(focus) - lead) / 60) * 60
 }, { flush: 'post' })
 </script>
 

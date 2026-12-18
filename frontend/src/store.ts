@@ -136,6 +136,7 @@ export const useHub = defineStore('hub', () => {
   const today = ref(dayKey()),
     items = ref<Record<string, Item[]>>({ plan: [] })
   const date = ref(today.value),
+    timelineFolded = ref(false),
     selection = ref<AppInfo>(),
     draft = ref<Item>(),
     editId = ref('plan')
@@ -447,6 +448,7 @@ export const useHub = defineStore('hub', () => {
     ready,
     today,
     date,
+    timelineFolded,
     items,
     selection,
     draft,
