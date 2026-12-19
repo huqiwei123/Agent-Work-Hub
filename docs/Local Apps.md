@@ -47,6 +47,49 @@ window.awh.request('countdown', {
 
 `status` 可为 `idle`、`running` 或 `paused`。运行时 `end` 为结束时间戳（毫秒），其他状态填 0 并用 `remaining` 表示剩余毫秒数。工作台按结束时间刷新显示。应用负责到点切换、保存进度并上报新状态，无需逐秒发送消息。关闭标签后，已启用的组件仍可计时。关闭组件且没有打开的标签时，工作台释放视图。
 
+## 接入 AWH 智能体
+
+应用包在 `manifest.json` 声明 `"assistant": true` 才能接入。省略或设为 `false` 时，侧栏隐藏「AI 助手」。只需对话可省略 `assistantTools`。单个脚本上传时没有接入声明。修改本地应用清单或脚本后需要重新确认安装。
+
+只有在该应用的助手侧栏发起请求时，支持工具调用的模型才会收到这个应用的工具定义。切换到「智能体」主页面继续同一对话时，模型不再收到应用工具。用户确认前，应用收不到工具参数。接入不会增加应用权限。
+
+例如，给下方的便签示例在清单中增加以下字段。
+
+```json
+{
+  "assistant": true,
+  "assistantTools": [{
+    "name": "append_note",
+    "description": "在便签末尾追加一行文字",
+    "parameters": {
+      "type": "object",
+      "properties": { "text": { "type": "string", "description": "追加内容" } },
+      "required": ["text"],
+      "additionalProperties": false
+    }
+  }]
+}
+```
+
+在 `main.js` 的 `window.awh.ready()` 之前注册监听器。每次只处理一项操作，使用原请求 ID 回复。工具结果显示在本机，不会自动发送给模型。
+
+```js
+window.awh.listen(async ({ type, payload }) => {
+  if (type !== 'assistant-tool' || payload.tool !== 'append_note') return
+  const { id, args } = payload
+  const text = [input.value, args.text].filter(Boolean).join('\n')
+  try {
+    await window.awh.save({ text })
+    input.value = text
+    window.awh.request('assistant-result', { id, text: '便签已更新' })
+  } catch {
+    window.awh.request('assistant-result', { id, error: '便签保存失败' })
+  }
+})
+```
+
+每个应用最多声明 16 个工具，每个工具最多 16 个参数。工具名和参数名以英文字母开头，只含英文字母、数字和下划线，最多 64 字符。工具名在应用内唯一，不能占用工作规划的保留名称。参数支持 `string`、`number`、`integer` 和 `boolean`。宿主校验参数名、类型和必填项，应用负责校验业务规则。确认后 30 秒仍未收到结果时，宿主提示用户核对执行情况，不自动重试。
+
 ## 工作规划的助手工具
 
 内置工作规划通过 [应用清单](../apps/plan/manifest.json) 的 `assistantTools` 数组声明工具。宿主在 [工具注册表](../backend/assistant.ts) 中定义参数和用途，按来源、安装状态和存储权限筛选可用项。当前仅内置 `plan` 能提供这些工具，本地应用不能通过同名声明获得工作规划权限。

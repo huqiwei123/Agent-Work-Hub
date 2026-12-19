@@ -19,9 +19,11 @@ const labels = {
 }
 type Tab = keyof typeof labels
 const tabs = computed<Tab[]>(() => {
-  if (isFeed(app.value)) return ['profile', 'info', 'assistant']
-  if (s.active === 'plan' && app.value?.builtin) return ['tasks', 'info', 'assistant']
-  return ['info', 'assistant']
+  const result: Tab[] = ['info']
+  if (isFeed(app.value)) result.unshift('profile')
+  else if (s.active === 'plan' && app.value?.builtin) result.unshift('tasks')
+  if (app.value?.assistant) result.push('assistant')
+  return result
 })
 const selected = reactive<Record<string, Tab>>({})
 const current = computed(() => tabs.value.includes(selected[s.active]) ? selected[s.active] : tabs.value[0])

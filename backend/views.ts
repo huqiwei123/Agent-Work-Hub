@@ -3,13 +3,14 @@ import { join } from 'node:path'
 import appTheme from '../packages/ui/app-theme.css?raw'
 import dialogs from '../packages/ui/dialog.css?raw'
 import scrollbars from '../packages/ui/scrollbars.css?raw'
-import type { AppInfo, Bounds } from '../packages/shared/model'
+import type { AppCall, AppInfo, Bounds } from '../packages/shared/model'
 import { isFeed } from '../packages/shared/feed'
 import { readCountdown } from '../packages/shared/widgets'
 type Entry = {
   view: WebContentsView
   info: AppInfo
   ready: boolean
+  tool?: { id: string; finish: (text?: string, error?: string) => void }
   queue: Array<{ type: string; payload: unknown }>
 }
 type Request = (method: string, ...args: any[]) => Promise<any>
@@ -46,6 +47,8 @@ export class AppViews {
         entry.ready = true
         this.tell(entry.info.id, 'name', entry.info.name)
         for (const msg of entry.queue.splice(0)) this.tell(entry.info.id, msg.type, msg.payload)
+      } else if (type === 'assistant-result') {
+        if (entry.tool && entry.tool.id === data?.id) entry.tool.finish(data.text, data.error)
       } else if (type === 'countdown' && entry.info.widget?.type === 'countdown') {
         const state = readCountdown(data)
         if (state) emit('countdown', { id: entry.info.id, hash: entry.info.hash, state })
@@ -60,6 +63,32 @@ export class AppViews {
     if (!entry) throw Error('应用会话已结束')
     return entry
   }
+  active(id: string, hash: string) {
+    const entry = this.entries.get(id)
+    if (!entry || entry.info.hash !== hash || !entry.view.getVisible())
+      throw Error('请在对应应用的助手侧栏中操作。')
+    return entry
+  }
+  async confirmTool(id: string, hash: string, call: AppCall) {
+    const action: AppCall = await this.request('confirmAppTool', id, hash, call)
+    const entry = this.active(id, hash)
+    if (!entry.ready || entry.tool) throw Error('应用尚未就绪或正在执行其他操作。')
+    return new Promise<string>((resolve, reject) => {
+      const key = crypto.randomUUID()
+      const timer = setTimeout(() => entry.tool?.finish(), 30000)
+      entry.tool = {
+        id: key,
+        finish(text, error) {
+          clearTimeout(timer)
+          entry.tool = undefined
+          if (typeof error === 'string' && error) reject(Error(error.slice(0, 500)))
+          else if (typeof text === 'string' && text.trim()) resolve(text.slice(0, 4096))
+          else reject(Error('未收到应用的执行结果，请先在应用中核对。'))
+        },
+      }
+      this.tell(id, 'assistant-tool', { id: key, ...action })
+    })
+  }
   tell(id: string, type: string, payload: any) {
     const entry = this.entries.get(id)
     if (!entry) return
@@ -72,6 +101,7 @@ export class AppViews {
   close(id: string) {
     const entry = this.entries.get(id)
     if (!entry) return
+    entry.tool?.finish()
     this.entries.delete(id)
     const wc = entry.view.webContents
     this.window.contentView.removeChildView(entry.view)

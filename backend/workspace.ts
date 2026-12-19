@@ -19,8 +19,9 @@ import {
   cardImageName, dayKey, initialItems, planTools, type AppInfo, type Item, type Manifest, type UninstallOptions,
 } from '../packages/shared/model.ts'
 import { appHash } from './appHash.ts'
+import { appToolSchema, validateAppCall } from './appTools.ts'
 import { feedId } from '../packages/shared/feed.ts'
-import { applyChange, availableTools, taskFields, type TaskChange } from '../packages/shared/planActions.ts'
+import { applyChange, availableTools, taskFields, toolsForApp, type TaskChange } from '../packages/shared/planActions.ts'
 import { checkBackgrounds, checkWidgets, defaultWidgets } from '../packages/shared/widgets.ts'
 
 const validate = new Ajv().compile<Manifest>({
@@ -34,7 +35,10 @@ const validate = new Ajv().compile<Manifest>({
     description: { type: 'string', maxLength: 180 },
     apiVersion: { const: 1 },
     entry: { const: 'main.js' },
-    assistantTools: { type: 'array', uniqueItems: true, items: { enum: planTools } },
+    assistant: { type: 'boolean' },
+    assistantTools: {
+      type: 'array', maxItems: 16, uniqueItems: true, items: { anyOf: [{ enum: planTools }, appToolSchema] },
+    },
     widget: {
       type: 'object',
       required: ['type', 'size', 'previewSeconds'],
@@ -124,6 +128,17 @@ function readManifest(file: string, directoryName?: string) {
   }
   if (!validate(manifest) || !manifest.name.trim())
     throw Error('应用清单无效，请检查 manifest.json 的字段和 API 版本')
+  const names = new Set<string>(planTools)
+  for (const tool of manifest.assistantTools ?? []) {
+    if (typeof tool === 'string') {
+      if (manifest.id !== 'plan') throw Error('工作规划工具仅限内置工作规划')
+      continue
+    }
+    if (manifest.id === 'plan' || names.has(tool.name) ||
+        tool.parameters.required?.some(key => !Object.hasOwn(tool.parameters.properties, key)))
+      throw Error('应用工具名称或必填参数无效')
+    names.add(tool.name)
+  }
   if (manifest.permissions.includes('feed.read') && manifest.id !== feedId)
     throw Error('订阅读取权限仅限经过校验的 X 应用')
   if (directoryName !== undefined && manifest.id !== directoryName)
@@ -339,6 +354,16 @@ export class Workspace {
   }
   planTools() {
     return availableTools(this.bundles.get('plan')?.info)
+  }
+  assistantTools(id: string, hash?: string) {
+    if (id === 'bot') return []
+    const { info } = this.app(id)
+    if (info.hash !== hash || !info.assistant)
+      throw Error('应用或智能体接入设置已变化，请重新打开助手。')
+    return toolsForApp(info)
+  }
+  confirmAppTool(id: string, hash: string, call: { tool: string; args: unknown }) {
+    return validateAppCall(this.assistantTools(id, hash), call.tool, call.args)
   }
   confirmTask(change: TaskChange) {
     const name = change.original ? 'plan_update_task' : 'plan_create_task'

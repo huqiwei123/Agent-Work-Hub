@@ -15,6 +15,18 @@ export type Item = {
 export const cardImageName = /^[^./\\:*?"<>|\x00-\x1f][^/\\:*?"<>|\x00-\x1f]{0,94}\.(?:webp|png|jpe?g)$/i
 export const planTools = ['plan_find_tasks', 'plan_create_task', 'plan_update_task', 'plan_schedule_today'] as const
 export type PlanTool = (typeof planTools)[number]
+export type AppTool = {
+  name: string
+  description: string
+  parameters: {
+    type: 'object'
+    properties: Record<string, { type: 'string' | 'number' | 'integer' | 'boolean'; description?: string }>
+    required?: string[]
+    additionalProperties: false
+  }
+}
+export type AssistantTool = PlanTool | AppTool
+export type AppCall = { tool: string; args: Record<string, string | number | boolean> }
 export type Manifest = {
   id: string
   name: string
@@ -23,7 +35,8 @@ export type Manifest = {
   apiVersion: 1
   entry: 'main.js'
   permissions: string[]
-  assistantTools?: PlanTool[]
+  assistant?: boolean
+  assistantTools?: AssistantTool[]
   widget?: { type: 'countdown'; size: 'medium'; previewSeconds: number }
   cardBackground?: { light: string; dark?: string }
 }

@@ -187,6 +187,7 @@ async function start() {
       case 'close':
         return views.close(id)
       case 'tell':
+        if (data === 'assistant-tool') throw Error('应用工具需要用户确认。')
         return views.tell(id, data, value)
       case 'feedConfig':
       case 'feedAuthorize':
@@ -220,6 +221,7 @@ async function start() {
       case 'model':
       case 'assistant':
         if (typeof id !== 'string') throw Error('请选择已保存的连接')
+        if (action === 'assistant' && data.active !== 'bot') views.active(data.active, data.appHash)
         return request(action, connections.resolve(id), data, value)
       case 'detect':
       case 'codexPrograms':
@@ -231,8 +233,11 @@ async function start() {
       case 'deleteChat':
       case 'stopChat':
         return request(action, ...args)
+      case 'confirmAppTool':
+        return views.confirmTool(id, data, value)
       case 'confirmSchedule':
       case 'confirmTask': {
+        views.active('plan', id.hash)
         const rows = await request(action, id)
         views.tell('plan', 'refresh', rows)
         views.tell('plan', 'show-date', action === 'confirmTask' ? id.fields.date : id.day)

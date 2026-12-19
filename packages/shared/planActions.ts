@@ -1,4 +1,4 @@
-import { dayKey, type AppInfo, type Item, type PlanTool } from './model.ts'
+import { dayKey, type AppCall, type AppInfo, type AssistantTool, type Item, type PlanTool } from './model.ts'
 
 export type TaskFields = Pick<Item, 'title' | 'date' | 'time' | 'end'>
 export type PlanAction =
@@ -8,14 +8,21 @@ export type PlanAction =
   | { name: 'plan_schedule_today'; args: Record<string, never> }
 
 export type TaskChange = { hash: string; fields: TaskFields; original?: Item }
-export type AssistantReply = { text: string } | { action: PlanAction }
+export type AssistantReply = { text: string } | { action: PlanAction | AppCall }
 
 export function availableTools(app?: AppInfo): PlanTool[] {
-  if (!app?.builtin || app.id !== 'plan' || !app.enabled || !app.permissions.includes('storage.read'))
+  if (!app?.builtin || app.id !== 'plan' || !app.enabled || !app.assistant || !app.permissions.includes('storage.read'))
     return []
   return (app.assistantTools ?? []).filter(
-    (name) => name === 'plan_find_tasks' || app.permissions.includes('storage.write')
+    (name): name is PlanTool => typeof name === 'string' &&
+      (name === 'plan_find_tasks' || app.permissions.includes('storage.write'))
   )
+}
+
+export function toolsForApp(app: AppInfo): AssistantTool[] {
+  if (!app.enabled || !app.assistant || app.id === 'x-feed') return []
+  if (app.builtin && app.id === 'plan') return availableTools(app)
+  return (app.assistantTools ?? []).filter(tool => typeof tool !== 'string')
 }
 
 export function validDate(value: unknown) {

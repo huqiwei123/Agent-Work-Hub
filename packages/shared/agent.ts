@@ -76,6 +76,7 @@ export type Turn = {
   model: string
   input: string
   active: string
+  appHash?: string
   instructions: string
   files: Source[]
   history: HistoryPair[]

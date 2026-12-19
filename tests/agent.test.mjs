@@ -114,13 +114,15 @@ test('streaming handles split events, validated tool calls and cancellation', as
   const ask = (path, extra) =>
     chat({ url: url + path, key: '', model: 'test' }, '测试', '', {
       tools: ['plan_find_tasks'],
-      active: 'bot',
+      active: 'plan',
       delta: (v) => chunks.push(v),
       ...extra,
     })
   assert.deepEqual(await ask('/'), { text: '你好' })
   assert.deepEqual(chunks, ['你', '好'])
   assert.deepEqual(await ask('/tool'), { action: { name: 'plan_find_tasks', args: { keyword: '会议' } } })
+  for (const active of ['bot', 'notes'])
+    await assert.rejects(ask('/tool', { active }), /工具不可用/)
   const controller = new AbortController()
   await assert.rejects(ask('/stop', { signal: controller.signal, delta: () => controller.abort() }), {
     name: 'AbortError',

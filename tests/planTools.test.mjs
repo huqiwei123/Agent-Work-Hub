@@ -41,7 +41,8 @@ test('validate model calls before proposing anything and restrict them to advert
 })
 
 test('only a declared, trusted app with matching storage permissions contributes tools', () => {
-  const app = { builtin: true, enabled: true, id: 'plan', assistantTools: planTools, permissions: ['storage.read'] }
+  const app = { builtin: true, enabled: true, assistant: true, id: 'plan', assistantTools: planTools, permissions: ['storage.read'] }
+  assert.deepEqual(availableTools({ ...app, assistant: false }), [])
   assert.deepEqual(availableTools(app), ['plan_find_tasks'])
   for (const patch of [{ builtin: false }, { enabled: false }, { id: 'other' }, { assistantTools: undefined }, { permissions: ['storage.write'] }])
     assert.deepEqual(availableTools({ ...app, ...patch }), [])

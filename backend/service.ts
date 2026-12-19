@@ -23,10 +23,11 @@ async function reply(c: Connection, text: string, turn?: Turn, testing = false, 
     if (turn && !controller.signal.aborted) port.postMessage({ event: 'delta', data: { id, chunk } })
   }
   try {
+    const tools = turn ? ws.assistantTools(turn.active, turn.appHash) : []
     const prompt = turn ? agent.attach(text, turn.files) : text
     if (c.kind === 'api') {
       const result = await chat({ ...c, url: endpoint(c) }, prompt, instructions, turn ? {
-        active: turn.active, tools: turn.tools ? ws.planTools() : [], history: turn.history,
+        active: turn.active, tools: turn.tools ? tools : [], history: turn.history,
         signal: controller.signal, delta: emit,
       } : undefined)
       if (turn) return { ...result, model: c.model }
@@ -119,8 +120,8 @@ function handle(action: string, args: any[]) {
       return ws.storage(id, false)
     case 'put':
       return ws.storage(id, true, data)
-    case 'planTools':
-      return ws.planTools()
+    case 'confirmAppTool':
+      return ws.confirmAppTool(id, data, extra)
     case 'confirmTask':
       return ws.confirmTask(id)
     case 'confirmSchedule':

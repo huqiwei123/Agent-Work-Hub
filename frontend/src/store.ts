@@ -366,6 +366,7 @@ export const useHub = defineStore('hub', () => {
     await put(id, list)
   }
   function ask(text = '') {
+    if (activeApp.value && !activeApp.value.assistant) return toast('该应用未接入 AWH 智能体。')
     request.value = text.trim()
     token.value++
     if (activeApp.value) {
@@ -399,6 +400,7 @@ export const useHub = defineStore('hub', () => {
             toast(data.name + ' 发布了 ' + data.count + ' 条新推文')
           }
           if (active.value !== id) return
+          if (action === 'feed-ai' && !activeApp.value?.assistant) return toast('该应用未接入 AWH 智能体。')
           if (action === 'feed-connect' || action === 'feed-ai') {
             feed.connection.value = action === 'feed-connect' ? data : undefined
             feed.prompt.value = action === 'feed-ai' ? data : undefined
@@ -412,7 +414,7 @@ export const useHub = defineStore('hub', () => {
           return
         }
         if (action === 'edit') edit(id, data)
-        if (action === 'assistant') ask('帮我安排今天的工作')
+        if (action === 'assistant' && id === 'plan' && active.value === id) ask('帮我安排今天的工作')
       }
     } catch (e) {
       fail(e)

@@ -9,6 +9,26 @@ mkdirSync('test-results', { recursive: true })
 const root = mkdtempSync(resolve('test-results/agent-'))
 const device = join(root, 'device')
 mkdirSync(device)
+const notes = join(device, '.awh', 'apps', 'notes')
+mkdirSync(notes, { recursive: true })
+writeFileSync(join(notes, 'manifest.json'), JSON.stringify({
+  id: 'notes', name: '测试便签', version: '1.0.0', entry: 'main.js', apiVersion: 1, permissions: [],
+  assistant: true,
+  assistantTools: [{
+    name: 'add_note', description: '添加便签',
+    parameters: {
+      type: 'object', properties: { title: { type: 'string' } }, required: ['title'], additionalProperties: false,
+    },
+  }],
+}))
+writeFileSync(join(notes, 'main.js'), `
+  window.awh.listen(({type, payload}) => {
+    if (type !== 'assistant-tool' || payload.tool !== 'add_note') return
+    document.body.textContent = payload.args.title
+    window.awh.request('assistant-result', { id: payload.id, text: '便签保存成功' })
+  })
+  window.awh.ready()
+`)
 const folder = join(root, '工作资料')
 mkdirSync(join(folder, '产品组'), { recursive: true })
 mkdirSync(join(folder, '运营组'))
@@ -23,6 +43,11 @@ const server = createServer(async (req, res) => {
   const body = JSON.parse(text)
   auth.push(req.headers.authorization)
   requests.push(body)
+  if (body.messages.at(-1).content === '记录复盘') {
+    res.setHeader('Content-Type', 'application/json')
+    const tool = { name: 'add_note', arguments: JSON.stringify({ title: '周五复盘' }) }
+    return res.end(JSON.stringify({ choices: [{ message: { tool_calls: [{ type: 'function', function: tool }] } }] }))
+  }
   res.writeHead(200, { 'Content-Type': 'text/event-stream' })
   res.write('data: ' + JSON.stringify({ choices: [{ delta: { content: '**第一段**' } }] }) + '\n\n')
   if (body.messages.at(-1).content === '慢回复') return
@@ -226,6 +251,11 @@ try {
   await ask.fill('应用内草稿')
   await page.getByTitle('在智能体中打开').click()
   assert.equal(await ask.inputValue(), '应用内草稿')
+  await click('发送')
+  await page.locator('.answer strong').waitFor()
+  assert.equal(requests.at(-1).tools, undefined)
+  await go('工作规划')
+  await page.locator('#right-sidebar').getByTitle('新对话').click()
   await picker.click()
   await pick('本地助手')
   await ask.fill('明天下午三点开一小时发布评审会')
@@ -233,6 +263,9 @@ try {
   await page.getByText('确认添加').waitFor()
   await page.getByText('发布评审会', { exact: true }).waitFor()
   await shot('proposal')
+  await page.getByTitle('在智能体中打开').click()
+  assert.equal(await page.getByText('确认添加').count(), 0)
+  await page.getByText('请在「工作规划」的助手侧栏中确认。').waitFor()
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(990, 690))
   await page.locator('.agent .history').waitFor({ state: 'hidden' })
   await shot('small')
@@ -244,6 +277,26 @@ try {
   await page.getByText('确认添加').waitFor()
   await click('取消')
   await page.getByText('已取消，工作规划未更改。').waitFor()
+  await go('应用市场')
+  const card = page.locator('[data-app="notes"]')
+  await card.getByText('安装', { exact: true }).click()
+  await page.locator('.modal .primary').click()
+  await card.getByText('配置', { exact: true }).waitFor()
+  await go('测试便签')
+  const panel = page.locator('header [aria-controls=right-sidebar]')
+  if (await panel.getAttribute('aria-expanded') === 'false') await panel.click()
+  await page.getByRole('tab', { name: 'AI 助手' }).click()
+  await ask.fill('记录复盘')
+  await click('发送')
+  await page.getByText('确认执行').waitFor()
+  assert.deepEqual(requests.at(-1).tools.map(t => t.function.name), ['add_note'])
+  assert.equal(await page.getByText('便签保存成功').count(), 0)
+  await click('确认执行')
+  await page.getByText('便签保存成功').waitFor()
+  await ask.fill('下一步')
+  await click('发送')
+  await page.locator('.answer strong').waitFor()
+  assert.doesNotMatch(JSON.stringify(requests.at(-1)), /便签保存成功|周五复盘/)
   console.log('PASS agent workspace')
 } catch (e) {
   if (page && !page.isClosed()) await page.screenshot({ path: 'test-results/agent-error.png' })
