@@ -1,34 +1,50 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import I from '../../packages/ui/Icon.vue'
+import CardIcon from './CardIcon.vue'
+import FavoriteDrag from './FavoriteDrag.vue'
+import { resetCard, tiltCard } from './cardEffects'
 import WorkspaceHeader from './WorkspaceHeader.vue'
 import HomePlan from './HomePlan.vue'
 import { useHub } from './store'
 
 const s = useHub()
-const prompt = ref('')
 const minute = ref('')
-
-function submit() {
-  s.ask(prompt.value)
-  prompt.value = ''
-}
 </script>
 <template>
   <div class="surface home">
     <WorkspaceHeader @minute="minute = $event">
-      <form class="ask" @submit.prevent="submit">
-        <I class="blue" name="spark" :size="24" />
-        <input
-          v-model="prompt"
-          placeholder="让 AI 帮你查找任务、整理待办或安排今天的工作…"
-          aria-label="向助手提问"
-        />
-        <button type="button" title="查找任务" @click="s.show('search')">
-          <I name="search" :size="20" />
+      <FavoriteDrag
+        v-slot="{ start, preview, dragging }"
+        home
+        class="home-favorites scroll"
+        role="group"
+        aria-label="常用应用"
+      >
+        <div v-if="!s.favorites.length" class="r hint">
+          <span class="tile glass-marker"><I name="grid" :size="27" /></span>
+          从左侧拖入常用应用
+        </div>
+        <button
+          v-for="app in preview"
+          :key="app.id"
+          class="card-slot"
+          :class="{ dragging: app.id === dragging }"
+          :data-app="app.id"
+          :title="app.name"
+          @pointerdown="start($event, app)"
+          @click="s.navigate(app.id)"
+          @pointermove="tiltCard"
+          @pointerleave="resetCard"
+          @pointercancel="resetCard"
+        >
+          <span class="tile glass-marker tilt-card">
+            <span class="card-sheen" aria-hidden="true"></span>
+            <CardIcon :app="app.id" :size="48" />
+          </span>
+          <span class="cut">{{ app.name }}</span>
         </button>
-        <button class="send" title="发送"><I name="arrow" :size="21" /></button>
-      </form>
+      </FavoriteDrag>
     </WorkspaceHeader>
     <HomePlan v-if="s.enabled('plan')" :minute="minute" />
   </div>
@@ -36,6 +52,70 @@ function submit() {
 
 <style scoped>
 .home {
+  container-type: inline-size;
   overflow-y: auto;
+}
+.home-favorites {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 10px;
+  height: 100px;
+  overflow-y: hidden;
+  padding-inline: 4px;
+  border-radius: 18px;
+}
+.shell:has(.sidebar-apps.adding) .home-favorites {
+  outline: 2px dashed var(--blue);
+  outline-offset: -2px;
+  background: color-mix(in srgb, var(--blue) 12%, transparent);
+}
+.hint {
+  margin-left: 10px;
+  gap: 18px;
+  color: light-dark(#475670, #dce6f7);
+}
+.hint .tile {
+  color: light-dark(var(--blue), #dce6ff);
+  transform: perspective(240px) rotateY(18deg) rotateZ(-7deg);
+}
+.card-slot {
+  flex: 0 0 80px;
+  min-width: 0;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding-block: 2px;
+  user-select: none;
+  border-radius: 16px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.card-slot.dragging {
+  opacity: .4;
+}
+.cut {
+  max-width: 80px;
+}
+.tile {
+  --glass-radius: 17px;
+  --perspective: 240px;
+  --pitch: 16deg;
+  --yaw: -16deg;
+  display: grid;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+  border-radius: var(--glass-radius);
+  background: linear-gradient(150deg, #ffffff59, #ffffff08);
+  box-shadow: 0 3px 0 light-dark(#869fcb70, #101b3299), 0 9px 12px -5px #0c244d59;
+}
+.tile .app-icon {
+  filter: drop-shadow(0 2px 1px var(--icon-shadow)) drop-shadow(0 4px 4px var(--icon-shadow));
+}
+.tile :deep(img) {
+  height: 48px;
+  object-fit: contain;
 }
 </style>

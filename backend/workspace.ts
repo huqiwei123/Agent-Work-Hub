@@ -19,8 +19,11 @@ import {
   cardImageName, dayKey, initialItems, planTools, type AppInfo, type Item, type Manifest, type UninstallOptions,
 } from '../packages/shared/model.ts'
 import { appHash } from './appHash.ts'
+import { appToolSchema, validateAppCall } from './appTools.ts'
+import { creativeApps, isCreativeApp, mediaKey, mediaPrefix, usesImages, type BoardReference } from '../packages/shared/creative.ts'
+import type { Boards } from '../apps/whiteboard/scene.ts'
 import { feedId } from '../packages/shared/feed.ts'
-import { applyChange, availableTools, taskFields, type TaskChange } from '../packages/shared/planActions.ts'
+import { applyChange, availableTools, taskFields, toolsForApp, type TaskChange } from '../packages/shared/planActions.ts'
 import { checkBackgrounds, checkWidgets, defaultWidgets } from '../packages/shared/widgets.ts'
 
 const validate = new Ajv().compile<Manifest>({
@@ -34,7 +37,10 @@ const validate = new Ajv().compile<Manifest>({
     description: { type: 'string', maxLength: 180 },
     apiVersion: { const: 1 },
     entry: { const: 'main.js' },
-    assistantTools: { type: 'array', uniqueItems: true, items: { enum: planTools } },
+    assistant: { type: 'boolean' },
+    assistantTools: {
+      type: 'array', maxItems: 16, uniqueItems: true, items: { anyOf: [{ enum: planTools }, appToolSchema] },
+    },
     widget: {
       type: 'object',
       required: ['type', 'size', 'previewSeconds'],
@@ -54,7 +60,7 @@ const validate = new Ajv().compile<Manifest>({
     permissions: {
       type: 'array',
       uniqueItems: true,
-      items: { enum: ['storage.read', 'storage.write', 'feed.read'] },
+      items: { enum: ['storage.read', 'storage.write', 'feed.read', 'source.read'] },
     },
   },
 })
@@ -114,7 +120,7 @@ function save(path: string, value: unknown) {
   renameSync(temp, path)
 }
 const reservedIds = new Set(['home', 'market', 'settings', 'bot', 'folder', 'constructor', 'prototype'])
-function readManifest(file: string, directoryName?: string) {
+function readManifest(file: string, directoryName?: string, builtin = false) {
   let manifest: unknown
   try {
     manifest = json(file, null)
@@ -124,8 +130,21 @@ function readManifest(file: string, directoryName?: string) {
   }
   if (!validate(manifest) || !manifest.name.trim())
     throw Error('应用清单无效，请检查 manifest.json 的字段和 API 版本')
+  const names = new Set<string>(planTools)
+  for (const tool of manifest.assistantTools ?? []) {
+    if (typeof tool === 'string') {
+      if (manifest.id !== 'plan') throw Error('工作规划工具仅限内置工作规划')
+      continue
+    }
+    if (manifest.id === 'plan' || names.has(tool.name) ||
+        tool.parameters.required?.some(key => !Object.hasOwn(tool.parameters.properties, key)))
+      throw Error('应用工具名称或必填参数无效')
+    names.add(tool.name)
+  }
   if (manifest.permissions.includes('feed.read') && manifest.id !== feedId)
     throw Error('订阅读取权限仅限经过校验的 X 应用')
+  if (manifest.permissions.includes('source.read') && !(builtin && ['reader', 'ideas'].includes(manifest.id)))
+    throw Error('网页读取权限仅限内置信息订阅和灵感收集')
   if (directoryName !== undefined && manifest.id !== directoryName)
     throw Error('应用目录名与 manifest.json 中的 ID 不一致')
   if (reservedIds.has(manifest.id)) throw Error('应用 ID 与工作台冲突')
@@ -296,7 +315,7 @@ export class Workspace {
         try {
           const location = join(base, dir.name)
           checked(location, true)
-          const manifest = readManifest(join(location, 'manifest.json'), dir.name)
+          const manifest = readManifest(join(location, 'manifest.json'), dir.name, builtin)
           const { id } = manifest
           if (next.has(id)) throw Error('应用 ID 冲突')
           const js = bytes(join(location, 'main.js'))
@@ -322,6 +341,10 @@ export class Workspace {
     }
     this.bundles = next
     const apps = Array.from(next.values(), (b) => b.info)
+    // Keep 工作规划 first in the sidebar and app settings as built-ins are added.
+    const order = ['plan', 'routine', 'notebook', ...creativeApps, 'browser', 'vault']
+    const rank = (app: AppInfo) => app.builtin && order.includes(app.id) ? order.indexOf(app.id) : order.length
+    apps.sort((a, b) => rank(a) - rank(b))
     if (enabled === null) {
       save(
         this.stateFile,
@@ -339,6 +362,16 @@ export class Workspace {
   }
   planTools() {
     return availableTools(this.bundles.get('plan')?.info)
+  }
+  assistantTools(id: string, hash?: string) {
+    if (id === 'bot') return []
+    const { info } = this.app(id)
+    if (info.hash !== hash || !info.assistant)
+      throw Error('应用或智能体接入设置已变化，请重新打开助手。')
+    return toolsForApp(info)
+  }
+  confirmAppTool(id: string, hash: string, call: { tool: string; args: unknown }) {
+    return validateAppCall(this.assistantTools(id, hash), call.tool, call.args)
   }
   confirmTask(change: TaskChange) {
     const name = change.original ? 'plan_update_task' : 'plan_create_task'
@@ -429,7 +462,8 @@ export class Workspace {
     const seed = this.seedPlan && info.builtin && id === 'plan'
     const reset = legacyChecklist(bundle) && existsSync(join(this.config, 'reset-' + id + '.json'))
     const initial = seed ? initialItems(id) : info.builtin || reset ? [] : null
-    const result = this.accessState(dataBucket(info), write, write ? value : initial)
+    const limit = isCreativeApp(info) ? 32 * 1024 * 1024 : 2000000
+    const result = this.accessState(dataBucket(info), write, write ? value : initial, limit, usesImages(info))
     if (seed) this.seedPlan = false
     return result
   }
@@ -437,19 +471,88 @@ export class Workspace {
     if (!/^my-[a-f0-9]{8}$/.test(id)) throw Error('清单标识无效')
     this.accessState('local-' + id, false, rows)
   }
-  // Reads initialize a missing row but never overwrite a saved one.
-  private accessState(bucket: string, write: boolean, data: unknown) {
+  // Read-only previews must not initialize an unopened app or reclaim images still available to undo.
+  widgetData(id: string) {
+    const { info } = this.app(id)
+    if (!info.permissions.includes('storage.read')) throw Error('该应用没有所需的存储权限')
+    const bucket = dataBucket(info)
+    if (!existsSync(join(this.data, bucket, 'data.db'))) return []
+    const db = this.database(bucket, true)
+    try {
+      const row = db.prepare('SELECT content FROM state WHERE id=1').get()
+      return row ? JSON.parse(String(row.content)) : []
+    } finally {
+      db.close()
+    }
+  }
+  notebookBoards(ids: string[] | null): BoardReference[] {
+    const notebook = this.app('notebook').info
+    if (!notebook.builtin || !notebook.permissions.includes('storage.read') || !this.app('whiteboard').info.builtin)
+      throw Error('无权读取白板')
+    if (ids !== null && (!Array.isArray(ids) || !ids.every(id => typeof id === 'string' && mediaKey.test(id))))
+      throw Error('白板标识无效')
+    const data = this.widgetData('whiteboard')
+    if (Array.isArray(data) && !data.length) return []
+    if (data?.version !== 1 || !Array.isArray(data.boards)) throw Error('无法识别白板数据')
+    const boards = (data as Boards).boards
+    if (ids === null) return boards.sort((a, b) => b.updated - a.updated)
+      .map(({ id, name, elements }) => ({ id, name, count: elements.length }))
+    const selected = new Set(ids)
+    return boards.filter(b => selected.has(b.id)).map(({ id, name, elements }) =>
+      ({ id, name, count: elements.length, elements }))
+  }
+  private database(bucket: string, readOnly = false) {
     checked(this.data, true)
     const folder = directory(this.data, bucket)
     const path = join(folder, 'data.db')
     if (existsSync(path)) checked(path)
-    const db = new DatabaseSync(path)
+    return new DatabaseSync(path, { readOnly })
+  }
+  addImage(id: string, bytes: Uint8Array) {
+    const { info } = this.app(id)
+    if (!usesImages(info) || !info.permissions.includes('storage.write')) throw Error('不允许保存图片')
+    if (!(bytes instanceof Uint8Array) || bytes.length > 6 * 1024 * 1024 ||
+        Buffer.from(bytes.subarray(0, 4)).toString() !== 'RIFF' ||
+        Buffer.from(bytes.subarray(8, 12)).toString() !== 'WEBP') throw Error('图片无效或超过 6 MB')
+    const db = this.database(dataBucket(info))
+    try {
+      const key = crypto.randomUUID()
+      db.prepare('INSERT INTO images VALUES (?, ?)').run(key, bytes)
+      return mediaPrefix + key
+    } finally {
+      db.close()
+    }
+  }
+  getImage(id: string, key: string) {
+    const { info } = this.app(id)
+    if (!usesImages(info) || !info.permissions.includes('storage.read') || !mediaKey.test(key))
+      throw Error('不允许读取图片')
+    const db = this.database(dataBucket(info))
+    try {
+      return db.prepare('SELECT bytes FROM images WHERE id = ?').get(key)?.bytes
+    } finally {
+      db.close()
+    }
+  }
+  // Reads initialize a missing row but never overwrite a saved one.
+  private accessState(bucket: string, write: boolean, data: unknown, limit = 2000000, images = false) {
+    const db = this.database(bucket)
     try {
       db.exec('CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY, content TEXT NOT NULL)')
-      const item = db.prepare('SELECT content FROM state WHERE id=1').get()
-      if (!write && item) return JSON.parse(String(item.content))
+      if (!write) {
+        const item = db.prepare('SELECT content FROM state WHERE id=1').get()
+        if (images) {
+          db.exec('CREATE TABLE IF NOT EXISTS images (id TEXT PRIMARY KEY, bytes BLOB NOT NULL)')
+          // Retain assets for undo while editing, reclaim orphans on the next open.
+          const used = new Set(Array.from(String(item?.content).matchAll(/awh:\/\/app\/media\/([a-f0-9-]{36})/g), m => m[1]))
+          const remove = db.prepare('DELETE FROM images WHERE id = ?')
+          for (const row of db.prepare('SELECT id FROM images').all())
+            if (!used.has(String(row.id))) remove.run(row.id)
+        }
+        if (item) return JSON.parse(String(item.content))
+      }
       const content = JSON.stringify(data)
-      if (!content || content.length > 2000000) throw Error('应用数据为空或超过容量限制')
+      if (!content || content.length > limit) throw Error('应用数据为空或超过容量限制')
       db.prepare('INSERT OR REPLACE INTO state VALUES (1, ?)').run(content)
       return data
     } finally {

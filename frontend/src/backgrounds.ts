@@ -8,5 +8,6 @@ export const backgrounds = [
   { id: 'wave', name: '科技光波', src: './backgrounds/wave.webp' },
   { id: 'paper', name: '简约纸艺', src: './backgrounds/paper.webp' },
   { id: 'mosaic', name: '马赛克海浪', src: './backgrounds/mosaic.webp' },
+  { id: 'tahoe-dark', name: 'Tahoe 深色', src: './backgrounds/tahoe-dark.webp' },
   { id: 'none', name: '无背景', src: '' },
 ]

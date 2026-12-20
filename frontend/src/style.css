@@ -27,15 +27,29 @@ main {
   overflow-x: hidden;
   padding-bottom: 36px;
 }
+.app-view {
+  position: relative;
+}
+.app-view > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
 .brand,
 header {
   -webkit-app-region: drag;
   user-select: none;
 }
-button,
-input,
-textarea,
-.tabs {
+/* Offscreen buttons in scroll containers can block title bar dragging. */
+.brand button,
+header > button,
+header .arr button,
+header .tabs,
+:is(header, .prefbar) .controls button,
+dialog,
+[popover] {
   -webkit-app-region: no-drag;
 }
 .brand button {
@@ -200,7 +214,6 @@ header .arr {
   display: flex;
 }
 .search input,
-.ask input,
 .compose textarea {
   flex: 1;
   padding: 0;
@@ -210,8 +223,7 @@ header .arr {
   outline: none;
   background: transparent !important;
 }
-.search input:not([type='checkbox']),
-.ask input:not([type='checkbox']) {
+.search input:not([type='checkbox']) {
   padding: 0;
 }
 .compose:focus-within,
@@ -219,75 +231,6 @@ header .arr {
   border-color: #92b2ff;
   box-shadow: 0 0 0 3px #3d6dee10;
 }
-.hero .ask {
-  --ask-edge: #859fca7a;
-  --ask-light: #fff;
-  --ask-surface: #f6faff73;
-  --ask-gloss: #ffffffd9;
-  --ask-reflection: #ffffff85;
-  --ask-base: #99b9e83d;
-  --ask-shadow: #1d376838;
-  --ask-focus: var(--blue);
-  --ask-depth: 0 14px 26px -10px;
-  position: relative;
-  border-radius: 20px;
-  background:
-    linear-gradient(180deg, var(--ask-gloss), transparent 42%, transparent 68%, var(--ask-base)),
-    linear-gradient(116deg, transparent 18%, var(--ask-reflection) 31%, transparent 45%),
-    linear-gradient(116deg, transparent 67%, var(--ask-reflection) 78%, transparent 85%),
-    var(--ask-surface);
-  backdrop-filter: blur(16px) saturate(165%);
-  border-color: var(--ask-edge);
-  box-shadow:
-    inset 0 2px 3px var(--ask-gloss),
-    inset 0 -2px 4px var(--ask-reflection),
-    inset 0 -6px 12px -8px var(--ask-base),
-    0 4px 7px -3px var(--ask-shadow),
-    var(--ask-depth) var(--ask-shadow),
-    0 0 0 3px var(--ask-ring, transparent);
-}
-.hero .ask::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  padding: 1px;
-  border-radius: inherit;
-  pointer-events: none;
-  background: linear-gradient(155deg, var(--ask-light) 6%, transparent 27%,
-    var(--ask-reflection) 48%, transparent 66%, var(--ask-light) 91%);
-  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-  mask-composite: exclude;
-}
-.hero .ask input::placeholder {
-  color: var(--secondary);
-}
-.hero .ask:is(:hover, :focus-within) {
-  --ask-depth: 0 18px 32px -10px;
-  border-color: color-mix(in srgb, var(--ask-focus) 32%, var(--ask-edge));
-}
-.hero .ask:focus-within {
-  --ask-ring: color-mix(in srgb, var(--ask-focus) 14%, transparent);
-  border-color: color-mix(in srgb, var(--ask-focus) 75%, var(--ask-edge));
-}
-.hero .send {
-  background: linear-gradient(165deg, #84abff, #4375ff 40%, #2455da 90%);
-  box-shadow:
-    inset 0 1px 1px #ffffffa6,
-    inset 0 -2px 3px #142f9c45,
-    0 4px 9px -2px #1744ba66;
-}
-@media (prefers-reduced-motion: no-preference) {
-  :root:not(.still) .hero .ask {
-    transition: translate 180ms ease, box-shadow 180ms ease, border-color 180ms ease;
-  }
-  :root:not(.still) .hero .ask:is(:hover, :focus-within) {
-    translate: 0 -2px;
-  }
-}
-.ask input {
-  color: #243149;
-}
-.ask input::placeholder,
 .compose textarea::placeholder,
 .search input::placeholder {
   color: #778396;
@@ -301,6 +244,12 @@ header .arr {
   height: 100%;
   object-fit: cover;
   object-position: 72% 16%;
+}
+[data-background='tahoe-dark'] > .wallpaper {
+  object-position: center;
+}
+.night .shell[data-background='tahoe-dark']::before {
+  content: none;
 }
 .shell > .wallpaper,
 .has-wallpaper::before {
@@ -514,8 +463,8 @@ header .arr {
   min-height: 30px;
 }
 .market .switch .search:focus-within {
-  outline: 2px solid var(--blue);
-  outline-offset: 2px;
+  outline: 1px solid color-mix(in srgb, var(--blue) 45%, transparent);
+  outline-offset: -1px;
 }
 .market .search input::placeholder {
   color: var(--secondary);

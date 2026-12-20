@@ -6,6 +6,7 @@ export default defineConfig({
   main: {
     build: {
       externalizeDeps: false,
+      license: { fileName: 'THIRD-PARTY-NOTICES.md' },
       rollupOptions: {
         input: { index: resolve('backend/main.ts'), service: resolve('backend/service.ts') },
       },
@@ -14,7 +15,7 @@ export default defineConfig({
   preload: {
     build: {
       rollupOptions: {
-        input: { index: resolve('backend/preload.ts'), sdk: resolve('backend/sdk.ts') },
+        input: { index: resolve('backend/preload.ts'), sdk: resolve('backend/sdk.ts'), login: resolve('backend/login.ts') },
         output: { format: 'cjs', entryFileNames: '[name].cjs' },
       },
     },

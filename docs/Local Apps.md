@@ -47,6 +47,53 @@ window.awh.request('countdown', {
 
 `status` 可为 `idle`、`running` 或 `paused`。运行时 `end` 为结束时间戳（毫秒），其他状态填 0 并用 `remaining` 表示剩余毫秒数。工作台按结束时间刷新显示。应用负责到点切换、保存进度并上报新状态，无需逐秒发送消息。关闭标签后，已启用的组件仍可计时。关闭组件且没有打开的标签时，工作台释放视图。
 
+番茄时钟在应用启动和状态变化时，随上述消息发送 `pomodoro: { cycles: 4, short: 5, long: 15 }`，右侧栏即显示「配置」。`cycles` 为每组专注轮数，取正整数。`short` 和 `long` 为短休息和长休息分钟数，取 1 至 1440 的整数。每组最后一轮结束后长休息，其余轮次结束后短休息。
+
+用户点击「保存」时，应用通过 `window.awh.listen` 收到 `type` 为 `pomodoro` 的消息，`payload` 包含以上三个字段。应用负责保存配置并上报更新后的倒计时状态。已开始或暂停的阶段沿用原时长，下一次休息使用新设置。
+
+## 接入 AWH 智能体
+
+应用包在 `manifest.json` 声明 `"assistant": true` 才能接入。省略或设为 `false` 时，侧栏隐藏「AI 助手」。只需对话可省略 `assistantTools`。单个脚本上传时没有接入声明。修改本地应用清单或脚本后需要重新确认安装。
+
+只有在该应用的助手侧栏发起请求时，支持工具调用的模型才会收到这个应用的工具定义。切换到「智能体」主页面继续同一对话时，模型不再收到应用工具。用户确认前，应用收不到工具参数。接入不会增加应用权限。
+
+例如，给下方的便签示例在清单中增加以下字段。
+
+```json
+{
+  "assistant": true,
+  "assistantTools": [{
+    "name": "append_note",
+    "description": "在便签末尾追加一行文字",
+    "parameters": {
+      "type": "object",
+      "properties": { "text": { "type": "string", "description": "追加内容" } },
+      "required": ["text"],
+      "additionalProperties": false
+    }
+  }]
+}
+```
+
+在 `main.js` 的 `window.awh.ready()` 之前注册监听器。每次只处理一项操作，使用原请求 ID 回复。工具结果显示在本机，不会自动发送给模型。
+
+```js
+window.awh.listen(async ({ type, payload }) => {
+  if (type !== 'assistant-tool' || payload.tool !== 'append_note') return
+  const { id, args } = payload
+  const text = [input.value, args.text].filter(Boolean).join('\n')
+  try {
+    await window.awh.save({ text })
+    input.value = text
+    window.awh.request('assistant-result', { id, text: '便签已更新' })
+  } catch {
+    window.awh.request('assistant-result', { id, error: '便签保存失败' })
+  }
+})
+```
+
+每个应用最多声明 16 个工具，每个工具最多 16 个参数。工具名和参数名以英文字母开头，只含英文字母、数字和下划线，最多 64 字符。工具名在应用内唯一，不能占用工作规划的保留名称。参数支持 `string`、`number`、`integer` 和 `boolean`。宿主校验参数名、类型和必填项，应用负责校验业务规则。确认后 30 秒仍未收到结果时，宿主提示用户核对执行情况，不自动重试。
+
 ## 工作规划的助手工具
 
 内置工作规划通过 [应用清单](../apps/plan/manifest.json) 的 `assistantTools` 数组声明工具。宿主在 [工具注册表](../backend/assistant.ts) 中定义参数和用途，按来源、安装状态和存储权限筛选可用项。当前仅内置 `plan` 能提供这些工具，本地应用不能通过同名声明获得工作规划权限。
@@ -113,7 +160,7 @@ input.oninput = () => { button.textContent = '保存' }
 window.awh.ready()
 ```
 
-市场会自动发现应用。点击“安装”并核对来源和权限，确认后从“我的应用”打开。点击“配置”可查看当前应用的信息和可添加到组件台的组件。扫描不执行脚本。重复 ID、缺失文件或不支持的清单会显示在市场错误列表中。
+市场会自动发现应用。点击“安装”并核对来源和权限，确认后从“我的应用”打开。点击“配置”可查看应用来源、版本和 ID。已授权的本地应用权限可在“设置 → 应用权限”中查看。可在“组件台 → 添加组件”中按应用筛选组件。扫描不执行脚本。重复 ID、缺失文件或不支持的清单会显示在市场错误列表中。
 
 ## 权限和数据
 
@@ -122,5 +169,6 @@ window.awh.ready()
 - 应用按工作空间隔离。随软件分发的应用数据在 `.awh/data/<id>/data.db`，本地应用在 `.awh/data/local-<id>/data.db`。为兼容旧版，X 沿用 `.awh/data/x-feed/data.db`。备份前退出 AWH 并复制整个工作空间。
 - “卸载”默认保留程序和数据。本地应用无论是否已安装，都可以直接点击“移除”。确认移除或在卸载时取消“保留应用文件”，都会删除整个 `.awh/apps/<id>/` 目录及其市场条目，已安装的应用同时卸载。保存在其他目录的原稿不受影响。
 - “移除”和“卸载”默认保留应用数据。放回同 ID 的应用并重新安装即可使用原数据。取消“保留应用数据”会删除该应用在当前工作空间的数据目录。
+- `source.read` 是灵感收集和信息订阅的专用权限。宿主只接受指定内置应用的声明。本地应用也不能调用内置应用专用的 `awh.builtin` 操作。
 - `feed.read` 仅供单独上传且确认安装的 X 使用。宿主对照安装目录中的 `x-feed.sha256` 校验清单、脚本和样式，其他应用不能凭相同 ID 取得该权限。数据源凭据由宿主管理。
 - 当前版本仅加载本地前端脚本。宿主禁用应用的 Node.js 集成，限制网络和导航。只加载可信应用。更换脚本、样式或清单后需要重新授权。

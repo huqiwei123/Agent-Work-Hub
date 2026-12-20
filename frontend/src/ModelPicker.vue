@@ -83,7 +83,7 @@ function move(event: KeyboardEvent) {
     :disabled="!!chat.running"
     :popovertarget="id"
   >
-    <span class="cut">{{ a.modelLabel(chat) }}</span
+    <span class="cut">{{ !started && !chat.connection && !a.canSchedule ? '选择模型' : a.modelLabel(chat) }}</span
     ><I name="down" :size="13" />
   </button>
   <div
@@ -115,7 +115,7 @@ function move(event: KeyboardEvent) {
           </span>
           <I v-if="preview?.id === row.id" name="right" :size="15" />
         </button>
-        <button type="button" class="option r" @click="choose('', '')">
+        <button v-if="a.canSchedule" type="button" class="option r" @click="choose('', '')">
           <I name="bot" :size="17" />本地助手<I
             v-if="!chat.connection"
             name="check"

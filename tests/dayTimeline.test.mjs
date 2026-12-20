@@ -1,6 +1,38 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { adjustTask, isOverdue, layoutDay, newSlot } from '../frontend/src/dayTimeline.ts'
+import { adjustTask, displayTime, isOverdue, layoutDay, newSlot, timelineScale, workStatus } from '../frontend/src/dayTimeline.ts'
+
+test('home status picks current and next unfinished appointments for today only', () => {
+  const date = '2026-12-18'
+  const current = { date, time: '10:00', end: '11:00' }
+  const next = { date, time: '11:15' }
+  const rows = [
+    { date, time: '15:00' }, next, { date }, { date, time: '10:01', done: true },
+    { date: '2026-12-19', time: '10:03' }, current,
+  ]
+  assert.deepEqual(workStatus(rows, date, '10:00'), { current, next, hasSchedule: true })
+  assert.deepEqual(workStatus(rows, date, '11:00'), { current: undefined, next, hasSchedule: true })
+  assert.equal(workStatus(rows, date, '11:15').current, next)
+  assert.equal(workStatus(rows, date, '11:16').current, undefined)
+  assert.equal(workStatus(rows, '2026-12-20', '10:30').hasSchedule, false)
+  assert.equal(displayTime('14:00', true), '下午2:00')
+  assert.equal(displayTime('24:00', true), '上午12:00')
+})
+
+test('folded timeline preserves short, completed and overlapping tasks and the current hour', () => {
+  const blocks = layoutDay([
+    { time: '08:55' }, { time: '09:10', end: '10:00' }, { time: '13:00', done: true },
+  ])
+  const axis = timelineScale(blocks, 11 * 60, true)
+  assert.deepEqual(axis.rows.filter(r => r.folded).map(r => [r.start / 60, r.end / 60]),
+    [[0, 8], [10, 11], [12, 13], [14, 24]])
+  for (const b of blocks) assert.equal(axis.yAt(b.start + b.height) - axis.yAt(b.start), b.height)
+  for (let minute = 0; minute <= 1469; minute++) {
+    assert.ok(Math.abs(axis.minuteAt(axis.yAt(minute)) - minute) < 0.001)
+  }
+  assert.equal(timelineScale([], undefined, true).rows.length, 1)
+  assert.equal(timelineScale([], undefined, false).yAt(1439), 1439)
+})
 
 test('only unfinished tasks past their time are overdue on the timeline', () => {
   const today = '2026-12-17'

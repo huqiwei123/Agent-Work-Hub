@@ -149,6 +149,7 @@ MyWorkspace/
 │   ├── layout.json         # 标签页和布局
 │   └── enabled-apps.json   # 希望恢复的应用清单
 ├── apps/<id>/              # 用户放入的应用代码与资源
+├── files/                  # 文件中心的上传副本和 index.db
 └── data/<id>/
     ├── data.db             # 应用业务数据
     └── settings.json       # 应用偏好

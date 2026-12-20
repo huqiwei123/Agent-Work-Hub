@@ -91,7 +91,7 @@ async function start() {
     if (!win.isDestroyed()) win.webContents.send('event', { type, payload })
   }
   const feed = new FeedAccess(device, root)
-  const views = new AppViews(win, request, emit)
+  const views = new AppViews(win, request, emit, root)
   ipcMain.handle('feed', (event, method, data) => {
     const entry = views.owner(event.sender)
     if (event.senderFrame !== event.sender.mainFrame || !isFeed(entry.info)) throw Error('无订阅权限')
@@ -184,9 +184,16 @@ async function start() {
         return views.open(id)
       case 'place':
         return views.place(id, data)
+      case 'planBackdrop': {
+        const plan = views.entries.get('plan')
+        if (!plan?.info.builtin || !plan.view.getVisible()) return ''
+        const frame = await plan.view.webContents.capturePage()
+        return frame.isEmpty() ? '' : 'data:image/jpeg;base64,' + frame.toJPEG(85).toString('base64')
+      }
       case 'close':
         return views.close(id)
       case 'tell':
+        if (data === 'assistant-tool') throw Error('应用工具需要用户确认。')
         return views.tell(id, data, value)
       case 'feedConfig':
       case 'feedAuthorize':
@@ -203,36 +210,54 @@ async function start() {
         return connections.save(id)
       case 'deleteConnection':
         return connections.remove(id)
-      case 'pickProgram':
-      case 'bindFiles': {
-        const folder = action === 'bindFiles'
+      case 'pickProgram': {
         const { canceled, filePaths } = await dialog.showOpenDialog(win, {
-          title: folder ? '选择文件中心目录' : '选择 CLI 程序',
-          properties: [folder ? 'openDirectory' : 'openFile'],
+          title: '选择 CLI 程序',
+          properties: ['openFile'],
         })
-        if (canceled) return
-        return folder ? request('bind', filePaths[0]) : filePaths[0]
+        if (!canceled) return filePaths[0]
+        return
       }
-      case 'unbindFiles':
-        return request('bind', '')
+      case 'uploadFiles': {
+        const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+          title: '上传到文件中心', buttonLabel: '上传', properties: ['openFile', 'multiSelections'],
+        })
+        if (!canceled) return request('uploadFiles', filePaths)
+        return
+      }
+      case 'saveFileAs': {
+        const { name } = await request('fileInfo', id)
+        const result = await dialog.showSaveDialog(win, { title: '另存为', defaultPath: name })
+        if (!result.canceled && result.filePath) {
+          await request('saveFileAs', id, result.filePath)
+          return true
+        }
+        return false
+      }
       case 'testConnection':
         return request('testConnection', connections.resolve(id))
       case 'model':
       case 'assistant':
         if (typeof id !== 'string') throw Error('请选择已保存的连接')
+        if (action === 'assistant' && data.active !== 'bot') views.active(data.active, data.appHash)
         return request(action, connections.resolve(id), data, value)
       case 'detect':
       case 'codexPrograms':
       case 'cliModels':
       case 'files':
       case 'previewFile':
+      case 'renameFile':
+      case 'deleteFile':
       case 'history':
       case 'saveChat':
       case 'deleteChat':
       case 'stopChat':
         return request(action, ...args)
+      case 'confirmAppTool':
+        return views.confirmTool(id, data, value)
       case 'confirmSchedule':
       case 'confirmTask': {
+        views.active('plan', id.hash)
         const rows = await request(action, id)
         views.tell('plan', 'refresh', rows)
         views.tell('plan', 'show-date', action === 'confirmTask' ? id.fields.date : id.day)
@@ -270,6 +295,13 @@ async function start() {
         }
         restored = true
         return
+      case 'widgetCheck': {
+        const rows = await request('widgetCheck', id, data, value)
+        views.tell(id, 'refresh', rows)
+        emit('changed', id)
+        return
+      }
+      case 'widgetSummary':
       case 'settings':
       case 'widgets':
       case 'get':

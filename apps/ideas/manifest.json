@@ -1,0 +1,10 @@
+{
+  "id": "ideas",
+  "name": "灵感收集",
+  "description": "收藏链接、图片和片段。",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "main.js",
+  "cardBackground": { "light": "cover.webp", "dark": "night.webp" },
+  "permissions": ["storage.read", "storage.write", "source.read"]
+}

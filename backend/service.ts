@@ -1,17 +1,22 @@
 import { watch } from 'chokidar'
 import { dayKey } from '../packages/shared/model'
 import { AgentData } from './agentData'
+import { FileCenter } from './fileCenter'
 import { cliChat, cliModels, codexPrograms, detect } from './agentCli'
 import { chat } from './assistant'
+import { readCliProposal } from './appTools'
+import { createHabitTool } from '../packages/shared/routineDraft'
 import { createHash } from 'node:crypto'
 import { endpoint, forTurn, type Connection, type Turn } from '../packages/shared/agent'
 import { Workspace } from './workspace'
+import { checkFromWidget, widgetSummary } from './widgetSummary'
 import { join } from 'node:path'
 import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
 const port = process.parentPort
 let ws: Workspace
 let timer: NodeJS.Timeout
 let agent: AgentData
+let library: FileCenter
 let cliFolder: string
 const runs = new Map<string, AbortController>()
 
@@ -23,10 +28,14 @@ async function reply(c: Connection, text: string, turn?: Turn, testing = false, 
     if (turn && !controller.signal.aborted) port.postMessage({ event: 'delta', data: { id, chunk } })
   }
   try {
-    const prompt = turn ? agent.attach(text, turn.files) : text
+    const tools = turn ? ws.assistantTools(turn.active, turn.appHash) : []
+    const { text: prompt, images } = turn
+      ? await library.attach(text, turn.files, c.kind === 'api')
+      : { text, images: [] }
+    controller.signal.throwIfAborted()
     if (c.kind === 'api') {
       const result = await chat({ ...c, url: endpoint(c) }, prompt, instructions, turn ? {
-        active: turn.active, tools: turn.tools ? ws.planTools() : [], history: turn.history,
+        active: turn.active, tools: turn.tools ? tools : [], history: turn.history, images,
         signal: controller.signal, delta: emit,
       } : undefined)
       if (turn) return { ...result, model: c.model }
@@ -34,16 +43,25 @@ async function reply(c: Connection, text: string, turn?: Turn, testing = false, 
       throw Error('此请求不支持工具调用')
     }
     const key = 'thread:' + turn?.thread
-    const signature = createHash('sha256').update(JSON.stringify([c.id, turn?.instructions])).digest('hex')
+    const proposal = turn?.tools && turn.active === 'routine' && ws.app(turn.active).info.builtin
+      ? tools.find(t => typeof t !== 'string' && t.name === createHabitTool) : undefined
+    const habit = typeof proposal === 'object' ? proposal : undefined
+    const signature = createHash('sha256').update(JSON.stringify([c.id, turn?.instructions, ...(habit ? [habit] : [])])).digest('hex')
     const saved = turn && JSON.parse(agent.get(key) || 'null')
     const session = saved?.signature === signature ? saved.id : undefined
-    const input = turn ? [turn.instructions, '本地日期：' + dayKey() + '。仅提供文字回复，不能执行任务。', prompt].join('\n') : [instructions, prompt].filter(Boolean).join('\n')
+    const mode = habit
+      ? '当前是习惯打卡侧栏。你不能执行操作或声称已创建。普通问题用文字回答。创建习惯时只返回一个 JSON 对象，不加代码块，唯一键为 ' +
+        habit.name + '，值为以下规范的参数对象，交给用户预览确认。\n' + JSON.stringify(habit)
+      : '仅提供文字回复，不能执行任务。'
+    const input = turn ? [turn.instructions, '本地日期：' + dayKey() + '。' + mode, prompt].join('\n') : [instructions, prompt].filter(Boolean).join('\n')
     const result = await cliChat(c, input, cliFolder, session,
-      AbortSignal.any([controller.signal, AbortSignal.timeout(120000)]), emit)
+      AbortSignal.any([controller.signal, AbortSignal.timeout(120000)]), habit ? () => {} : emit)
     controller.signal.throwIfAborted()
     if (testing) return { model: result.model }
     if (!turn) return result.text
     agent.set(key, JSON.stringify({ signature, id: result.session }))
+    const action = habit && readCliProposal(result.text, habit)
+    if (action) return { action, model: result.model }
     return { text: result.text, model: result.model }
   } finally {
     runs.delete(id)
@@ -62,6 +80,7 @@ function handle(action: string, args: any[]) {
     case 'init': {
       ws = new Workspace(id, data, extra)
       agent = new AgentData(ws.historyPath(), extra, id)
+      library = new FileCenter(id, extra)
       cliFolder = join(extra, 'agent-runtime')
       watch(ws.appsDir, {
         ignoreInitial: true,
@@ -76,12 +95,20 @@ function handle(action: string, args: any[]) {
         .on('error', (e) => port.postMessage({ event: 'error', data: String(e) }))
       return ws.scan()
     }
-    case 'bind':
-      return agent.bind(id)
     case 'files':
-      return agent.files()
+      return library.list()
+    case 'fileInfo':
+      return library.info(id)
+    case 'uploadFiles':
+      return library.upload(id)
+    case 'renameFile':
+      return library.rename(id, data)
+    case 'deleteFile':
+      return library.delete(id)
+    case 'saveFileAs':
+      return library.saveAs(id, data)
     case 'previewFile':
-      return agent.preview(id)
+      return library.preview(id)
     case 'history':
       return agent.history()
     case 'saveChat':
@@ -115,12 +142,22 @@ function handle(action: string, args: any[]) {
       return ws.removeApp(id, data, extra, args[3])
     case 'bundle':
       return ws.app(id)
+    case 'widgetSummary':
+      return widgetSummary(ws, id, data)
+    case 'widgetCheck':
+      return checkFromWidget(ws, id, data, extra)
+    case 'notebookBoards':
+      return ws.notebookBoards(id)
     case 'get':
       return ws.storage(id, false)
+    case 'addImage':
+      return ws.addImage(id, data)
+    case 'getImage':
+      return ws.getImage(id, data)
     case 'put':
       return ws.storage(id, true, data)
-    case 'planTools':
-      return ws.planTools()
+    case 'confirmAppTool':
+      return ws.confirmAppTool(id, data, extra)
     case 'confirmTask':
       return ws.confirmTask(id)
     case 'confirmSchedule':

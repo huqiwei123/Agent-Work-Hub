@@ -343,12 +343,57 @@ test('storage requires separate grant and is isolated across workspaces', () => 
   fresh.scan()
   assert.notDeepEqual(fresh.storage('plan', false), [42])
 })
+test('app tools require opt-in, the matching bundle and the declared arguments', () => {
+  const { w, builtin } = setup()
+  const tool = {
+    name: 'add_note', description: '新增便签',
+    parameters: {
+      type: 'object', additionalProperties: false,
+      properties: { title: { type: 'string' }, priority: { type: 'integer' } }, required: ['title'],
+    },
+  }
+  const file = join(add(w.appsDir, 'notes'), 'manifest.json')
+  const manifest = JSON.parse(readFileSync(file, 'utf8'))
+  const set = assistantTools => writeFileSync(file, JSON.stringify({ ...manifest, assistant: true, assistantTools }))
+  for (const invalid of [
+    ['plan_create_task'], [{ ...tool, name: 'plan_create_task' }], [tool, { ...tool, description: '重复' }],
+    [{ ...tool, parameters: { ...tool.parameters, required: ['unknown'] } }],
+    [{ ...tool, parameters: { ...tool.parameters, additionalProperties: true } }],
+  ]) {
+    set(invalid)
+    assert.equal(w.scan().issues.length, 1)
+  }
+  set([tool])
+  const [app] = w.scan().apps
+  assert.throws(() => w.assistantTools('notes', app.hash), /停用/)
+  w.enable(app.id, app.hash, true)
+  const another = join(add(builtin, 'another'), 'manifest.json')
+  writeFileSync(another, JSON.stringify({ ...JSON.parse(readFileSync(another, 'utf8')), assistant: true }))
+  const other = w.scan().apps.find(a => a.id === 'another')
+  assert.deepEqual(w.assistantTools('bot'), [])
+  assert.deepEqual(w.assistantTools('another', other.hash), [])
+  assert.deepEqual(w.assistantTools('notes', app.hash), [tool])
+  const call = { tool: tool.name, args: { title: '复盘', priority: 2 } }
+  assert.deepEqual(w.confirmAppTool('notes', app.hash, call), call)
+  assert.throws(() => w.confirmAppTool('another', other.hash, call))
+  assert.throws(() => w.confirmAppTool('notes', 'stale', call))
+  for (const args of [{}, { title: 1 }, { title: '复盘', priority: 2.5 }, { title: '复盘', id: 'plan' }])
+    assert.throws(() => w.confirmAppTool('notes', app.hash, { ...call, args }))
+  for (const assistant of [false, undefined]) {
+    writeFileSync(file, JSON.stringify({ ...manifest, assistant, assistantTools: [tool] }))
+    const updated = w.scan().apps.find(a => a.id === 'notes')
+    w.enable(updated.id, updated.hash, true)
+    assert.throws(() => w.confirmAppTool('notes', updated.hash, call), /接入/)
+    assert.throws(() => w.confirmAppTool('notes', app.hash, call), /接入/)
+  }
+})
 test('confirmed agent changes merge into current storage and respect revocation and app identity', () => {
   const { w, builtin } = setup()
   const dir = add(builtin, 'plan')
   const file = join(dir, 'manifest.json')
   const manifest = JSON.parse(readFileSync(file, 'utf8'))
   manifest.assistantTools = ['plan_create_task', 'plan_update_task', 'plan_schedule_today']
+  manifest.assistant = true
   writeFileSync(file, JSON.stringify(manifest))
   const [app] = w.scan().apps
   const fields = { title: '会议', date: dayKey(), time: '17:00', end: '18:00' }

@@ -1,0 +1,58 @@
+.dev .desk-nav { width: clamp(194px, 19vw, 244px) }
+.dev .finder { margin-bottom: 17px }
+.dev .privacy { padding: 7px 10px; justify-content: center }
+.dev .privacy svg { width: 14px }
+.tool-home, .tool-work { padding: 2px var(--gutter) 32px }
+.sensing {
+  padding: 20px 22px; position: relative; isolation: isolate; border-radius: 17px; overflow: hidden;
+  background: linear-gradient(115deg, light-dark(#ddf4ed,#18332f), light-dark(#e2f2f7,#1d3341));
+  border: 1px solid color-mix(in srgb, var(--blue) 10%, var(--border));
+}
+.sensing::after {
+  content: ''; position: absolute; inset: 0; z-index: -1; opacity: .24; mask-image: linear-gradient(90deg, transparent 55%, black);
+  background: radial-gradient(var(--blue) .65px, transparent 1px) 0 0 / 12px 12px;
+}
+.sensing .line:first-child { color: var(--blue); min-height: 26px }
+.sensing textarea { background: color-mix(in srgb, var(--paper) 86%, transparent); border-color: var(--hair); padding: 13px 15px; font: 13px/1.7 var(--mono) }
+.suggest {
+  display: inline-flex; align-items: center; padding: 6px 9px; background: color-mix(in srgb, var(--paper) 70%, transparent);
+  border-radius: 8px; gap: 7px; font-size: 12px; color: var(--ink);
+}
+.suggest svg { width: 15px; height: 15px; color: var(--blue) }
+.tool-section, .recent { margin-bottom: 25px }
+.tool-section h3, .recent h3 { margin: 25px 0 12px }
+.tool-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 254px), 1fr)); gap: 13px }
+.tool-card { min-width: 0; position: relative; display: flex; align-items: stretch; transition: border-color .18s, box-shadow .18s }
+.tool-card:hover { border-color: color-mix(in srgb, var(--tone) 50%, var(--border)); box-shadow: 0 5px 18px #1529460f }
+.tool-card .pin { position: absolute; right: 7px; top: 7px; opacity: 0; color: var(--muted) }
+.tool-card:hover .pin, .tool-card:focus-within .pin, .tool-card .pin[aria-pressed=true] { opacity: 1 }
+.tool-card .pin[aria-pressed=true] { background: transparent; color: var(--blue) }
+.tool-pick { flex: 1; display: flex; align-items: center; gap: 13px; padding: 19px 25px 19px 16px; border-radius: inherit; text-align: left; min-height: 94px }
+.tool-pick small { display: block; margin-top: 4px; color: var(--muted) }
+.tool-icon { width: 40px; height: 40px; flex: none; display: grid; place-items: center; background: color-mix(in srgb, var(--tone) 14%, transparent); color: color-mix(in srgb, var(--tone) 83%, var(--ink)); border-radius: 12px }
+.tool-icon svg { width: 22px; height: 22px }
+.work-options:empty { display: none }
+.work-options select { font-size: 13px; height: 36px }
+.work-options .toggle-set { overflow-x: auto }
+.panes { display: grid; grid-template-columns: 1fr 1fr; flex: 1; gap: 14px; min-height: 240px }
+.panes.single { grid-template-columns: 1fr }
+.code-pane { display: flex; min-width: 0; min-height: 0; flex-direction: column; overflow: hidden }
+.pane-title { flex: none; min-height: 55px; padding: 10px 15px; border-bottom: 1px solid var(--border); font-size: 13px; color: var(--muted); flex-wrap: wrap }
+.pane-title b { color: var(--ink) }
+.pane-title .action { min-height: 30px; font-size: 12px; padding: 0 10px }
+.example { color: var(--blue); gap: 4px; font-size: 12px }
+.code-pane textarea {
+  resize: none; padding: 16px 19px; color: var(--ink); border: 0; background: transparent; border-radius: 0;
+  flex: 1; font: 13px/1.8 var(--mono); tab-size: 2; overflow-wrap: anywhere;
+}
+.code-pane textarea:focus-visible { box-shadow: inset 0 0 0 2px var(--tint) }
+.tool-error { padding: 20px; line-height: 1.65; font-family: var(--mono); overflow-wrap: anywhere; overflow: auto }
+.studio { padding: clamp(17px, 2.6vw, 32px); width: 100%; max-width: 900px; margin-inline: auto }
+.studio code { font-family: var(--mono); font-size: 14px; overflow-wrap: anywhere }
+.result-row { padding: 4px 0 12px; border-bottom: 1px solid var(--border) }
+.result-row .key { font-size: 13px; color: var(--muted); min-width: 92px }
+@media (max-width: 700px) {
+  .panes:not(.single) { grid-template-columns: 1fr; min-height: 540px; grid-template-rows: 1fr 1fr }
+  .tool-grid { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)) }
+  .tool-pick { padding: 15px 23px 15px 12px }
+}

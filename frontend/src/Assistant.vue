@@ -7,6 +7,8 @@ import { useAgent } from './agent'
 import { dayKey, offset } from '../../packages/shared/model'
 import { type Source, contextLimit, sourceName } from '../../packages/shared/agent'
 import TaskProposal from './TaskProposal.vue'
+import RoutineProposal from './RoutineProposal.vue'
+import { createHabitTool } from '../../packages/shared/routineDraft'
 import ConfirmDialog from './ConfirmDialog.vue'
 import FileCenter from './FileCenter.vue'
 import ModelPicker from './ModelPicker.vue'
@@ -15,6 +17,17 @@ const props = defineProps<{ compact?: boolean }>()
 const s = useHub(),
   a = useAgent()
 const chat = computed(() => a.selected)
+const routine = computed(() => props.compact && s.activeApp?.builtin && s.activeApp.id === 'routine')
+function habitExample() {
+  chat.value.text = '帮我创建一个练吉他的习惯，每周一、三、五晚上练 20 分钟，20:30 提醒我'
+  input.value?.focus()
+}
+const hasMenu = computed(() => !props.compact || a.tools.length > 0)
+const appName = computed(() => s.find(chat.value.app)?.name || chat.value.app || '工作规划')
+function toolDescription(name: string) {
+  const tool = a.tools.find(t => typeof t !== 'string' && t.name === name)
+  return typeof tool === 'object' ? tool.description : name
+}
 const area = ref<HTMLElement>(),
   input = ref<HTMLTextAreaElement>()
 const narrow = window.matchMedia('(max-width: 1120px)')
@@ -101,7 +114,7 @@ function changeText() {
     chat.value.text = chat.value.text.slice(0, -1)
     pick()
   }
-  tools.value = chat.value.text === '/'
+  tools.value = hasMenu.value && chat.value.text === '/'
 }
 function submit() {
   if (tooLong.value || picking.value) return
@@ -113,7 +126,7 @@ function submit() {
   }
   if (chat.value.text.startsWith('/')) {
     const command = chat.value.text.slice(1).trim()
-    if (command === '创建清单' || command === '本地排程') {
+    if ((!props.compact && command === '创建清单') || (a.canSchedule && command === '本地排程')) {
       chat.value.text = ''
       return command === '创建清单' ? s.show('create') : a.send(chat.value, true)
     }
@@ -261,15 +274,18 @@ function retry(index: number) {
         />
         <div v-else-if="welcome" class="greeting">
           <I name="spark" class="blue" :size="compact ? 28 : 48" />
-          <h2>今天想做点什么？</h2>
+          <h2>{{ routine && chat.tools ? '想养成什么习惯？' : '今天想做点什么？' }}</h2>
           <div class="r shortcuts">
             <button v-if="!compact" class="btn" @click="pick()">
               <I class="blue" name="folder" :size="16" />引用文件
             </button>
-            <button v-if="s.enabled('plan')" class="btn" @click="a.send(chat, true)">
-              <I name="calendar" :size="16" />{{ compact ? '帮我安排今天的工作' : '安排今天' }}
+            <button v-if="a.canSchedule" class="btn" @click="a.send(chat, true)">
+              <I name="calendar" :size="16" />帮我安排今天的工作
             </button>
-            <button class="btn" @click="s.show('create')"><I name="tasks" :size="16" />创建清单</button>
+            <button v-if="routine && chat.tools && !chat.text" class="btn" @click="habitExample">
+              <I name="spark" class="blue" :size="16" />每周练三次吉他
+            </button>
+            <button v-if="!compact" class="btn" @click="s.show('create')"><I name="tasks" :size="16" />创建清单</button>
           </div>
         </div>
         <div
@@ -293,15 +309,29 @@ function retry(index: number) {
               <time class="muted">{{ new Date(msg.time).toTimeString().slice(0, 5) }}</time>
             </div>
             <details v-if="msg.tool" class="response-tools">
-              <summary>工作规划 · {{ msg.change || msg.draft?.length ? '等待确认' : '操作详情' }}</summary>
+              <summary>{{ appName }} · {{ msg.appHash ? '等待确认' : '操作详情' }}</summary>
               <code>{{ msg.tool }}</code>
               <div v-if="msg.status === 'error'">处理失败</div>
               <div v-else-if="msg.tool === 'plan_find_tasks'">已在本机查询，结果未发送给模型。</div>
               <div v-else-if="msg.date">已写入 {{ msg.date }}</div>
-              <div v-else>尚未写入工作规划</div>
+              <div v-else-if="msg.change || msg.draft?.length">尚未写入工作规划</div>
             </details>
+            <p v-if="msg.appHash && !compact" class="muted">请在「{{ appName }}」的助手侧栏中确认。</p>
+            <RoutineProposal
+              v-else-if="routine && msg.appCall?.tool === createHabitTool"
+              v-model:args="msg.appCall.args"
+              :busy="!!chat.running"
+              @confirm="a.confirm(chat, msg)"
+              @cancel="a.cancel(chat, msg, '已取消，未创建习惯。')"
+            />
+            <div v-else-if="msg.appCall" class="chatcard app-call">
+              <b>{{ appName }} · {{ toolDescription(msg.appCall.tool) }}</b>
+              <div v-for="(value, key) in msg.appCall.args" :key="key">{{ key }}　{{ value }}</div>
+              <button class="btn primary" :disabled="!!chat.running" @click="a.confirm(chat, msg)">确认执行</button>
+              <button class="btn" :disabled="!!chat.running" @click="a.cancel(chat, msg, '已取消，未执行操作。')">取消</button>
+            </div>
             <TaskProposal
-              v-if="msg.change"
+              v-else-if="msg.change"
               :change="msg.change"
               :busy="!!chat.running"
               :error="msg.error"
@@ -313,7 +343,7 @@ function retry(index: number) {
               {{ msg.answer || (msg.status === 'pending' ? '正在处理…' : '') }}
             </div>
             <span v-if="msg.status === 'stopped'" class="muted">已停止</span>
-            <div v-if="msg.draft?.length" class="chatcard">
+            <div v-if="compact && msg.draft?.length" class="chatcard">
               <b>今日日程草稿 · {{ msg.draft.length }} 项</b>
               <div class="evt" v-for="e in msg.draft" :key="e.id">
                 <span class="stripe"></span>
@@ -377,14 +407,14 @@ function retry(index: number) {
                 <I name="close" :size="14" />
               </button>
             </span>
-            <small>{{ fileSize }} 字符</small>
+            <small v-if="fileSize">{{ fileSize }} 字符</small>
           </div>
           <textarea
             ref="input"
             rows="2"
             v-model="chat.text"
             aria-label="输入消息"
-            placeholder="输入消息，使用 @ 引用文件，/ 选择操作"
+            :placeholder="routine && chat.tools ? '描述想养成的习惯，例如每天睡前阅读' : hasMenu ? '输入消息，使用 @ 引用文件，/ 选择操作' : '输入消息，使用 @ 引用文件'"
             @input="changeText"
             @keydown.enter.exact.prevent="!$event.isComposing && submit()"
           />
@@ -397,7 +427,7 @@ function retry(index: number) {
             >
               <I name="plus" />
             </button>
-            <button class="r" type="button" @click="tools = !tools">
+            <button v-if="hasMenu" class="r" type="button" @click="tools = !tools">
               <I name="filter" :size="16" />工具<I name="down" :size="13" />
             </button>
             <ModelPicker :compact="compact" />
@@ -420,15 +450,17 @@ function retry(index: number) {
               <I name="arrow" />
             </button>
           </div>
-          <div v-if="tools" class="r choices tools">
-            <label><input type="checkbox" v-model="chat.tools" />工作规划工具</label>
+          <div v-if="hasMenu && tools" class="r choices tools">
+            <label v-if="a.tools.length"><input type="checkbox" v-model="chat.tools" />{{ appName }}工具</label>
             <button
+              v-if="a.canSchedule"
               type="button"
               @click="runTool(true)"
             >
               本地排程
             </button>
             <button
+              v-if="!compact"
               type="button"
               @click="runTool(false)"
             >
@@ -664,6 +696,13 @@ h2 {
 .chatcard {
   margin-top: 0;
   max-width: 540px;
+}
+.app-call {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.app-call > div {
+  margin: 8px 0;
 }
 .compose {
   border-color: var(--border);

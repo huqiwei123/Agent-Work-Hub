@@ -2,7 +2,7 @@
 import { computed, ref, watch, nextTick, onUnmounted } from 'vue'
 import I from '../../packages/ui/Icon.vue'
 import DateTimeField from '../../packages/ui/DateTimeField.vue'
-import { appSource, useHub, call, icon } from './store'
+import { useHub, call } from './store'
 import { shareDefaults, type Page } from './preferences'
 import { backgrounds } from './backgrounds'
 import WindowControls from './WindowControls.vue'
@@ -14,7 +14,7 @@ import ModelSettings from './ModelSettings.vue'
 import { newConnection, type Connection } from '../../packages/shared/agent'
 
 const s = useHub()
-const pages: Record<Exclude<Page, 'appConfig'>, [string, string]> = {
+const pages: Record<Page, [string, string]> = {
   profile: ['基本资料', 'profile'],
   activity: ['使用活动', 'stats'],
   agent: ['智能体偏好', 'spark'],
@@ -31,15 +31,13 @@ const pages: Record<Exclude<Page, 'appConfig'>, [string, string]> = {
 const colors = ['#305bec', '#7951cb', '#b63677', '#b54a14', '#00806e', '#475569']
 const sharing = { name: '称呼', occupation: '职业', bio: '个人简介' }
 const page = computed(() => s.page!)
-const section = computed(() => page.value === 'appConfig' ? 'apps' : page.value)
-const current = computed(() => pages[section.value])
+const current = computed(() => pages[page.value])
 const returnLabel = computed(() => {
   if (s.active === 'bot') return '返回智能体'
   if (s.active === 'widgetBoard') return '返回组件台'
   if (s.active === 'market' && !s.modal) return '返回应用市场'
   return '返回工作台'
 })
-const app = computed(() => s.loaded.find((item) => item.id === s.configAppId))
 const form = ref<HTMLFormElement>(),
   confirm = ref<HTMLDialogElement>(),
   area = ref<HTMLElement>()
@@ -194,7 +192,7 @@ async function save(exit = false) {
         <small v-if="key === 'profile' || key === 'general'">{{
           key === 'profile' ? '个人资料' : '设置'
         }}</small>
-        <button :aria-current="section === key ? 'page' : undefined" @click="leave(key)">
+        <button :aria-current="page === key ? 'page' : undefined" @click="leave(key)">
           <I :name="ic" :size="19" />{{ title }}
         </button>
       </template>
@@ -202,12 +200,9 @@ async function save(exit = false) {
     <div class="prefcontent">
       <div class="prefbar" @dblclick.self="call('max')"><WindowControls /></div>
       <div ref="area" class="scroll">
-        <section>
+        <section :class="{ 'apps-page': page === 'apps' }">
           <div class="between pageheading">
-            <h1 tabindex="-1">{{ page === 'appConfig' && app ? app.name : current[0] }}</h1>
-            <button v-if="page === 'appConfig'" class="blue" @click="leave('apps')">
-              全部应用 <I name="right" :size="14" />
-            </button>
+            <h1 tabindex="-1">{{ current[0] }}</h1>
             <div v-if="page === 'profile'" class="flex">
               <template v-if="editingProfile">
                 <button class="plain" type="button" :disabled="busy" @click="finishProfile">
@@ -342,7 +337,7 @@ async function save(exit = false) {
                     :aria-pressed="d.appearance.background === item.id"
                     @click="d.appearance.background = item.id"
                   >
-                    <span class="sample">
+                    <span class="sample" :data-background="item.id">
                       <img v-if="item.src" class="wallpaper" :src="item.src" alt="" />
                       <I v-if="d.appearance.background === item.id" name="check" :size="19" />
                     </span>
@@ -462,17 +457,7 @@ async function save(exit = false) {
             :compact="page === 'profile'"
             @details="leave('activity')"
           />
-          <template v-else-if="page === 'apps'">
-            <button v-for="item in s.loaded" :key="item.id" class="setting app-entry" @click="s.configureApp(item.id)">
-              <img class="app-icon" width="36" :src="icon(item.id)" alt="" />
-              <span class="sp">{{ item.name }}<small>{{ appSource(item) }} · v{{ item.version }}</small></span>
-              <I name="right" :size="16" />
-            </button>
-            <p v-if="!s.loaded.length">暂无已安装的应用。</p>
-          </template>
-          <fieldset v-else-if="page === 'appConfig'" :disabled="busy">
-            <AppSettings v-model:busy="busy" :app="app" />
-          </fieldset>
+          <AppSettings v-else-if="page === 'apps'" v-model:busy="busy" />
           <SettingsActions v-else-if="!editable" :key="page" />
         </section>
       </div>

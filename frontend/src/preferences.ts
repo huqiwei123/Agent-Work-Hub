@@ -14,7 +14,6 @@ export type Page =
   | 'model'
   | 'workspace'
   | 'apps'
-  | 'appConfig'
   | 'permissions'
   | 'data'
 export const profileDefaults = { name: '', avatar: '', occupation: '', bio: '' }

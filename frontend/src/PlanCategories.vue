@@ -41,15 +41,49 @@ async function remove(category: PlanCategory) {
 </script>
 
 <template>
-  <h2 class="block">任务分类</h2>
-  <form class="setting" @submit.prevent="add">
+  <h2 id="plan-categories" class="block">任务分类</h2>
+  <form class="flex" @submit.prevent="add">
     <input v-model="name" class="sp" aria-label="分类名称" placeholder="分类名称" maxlength="30" />
     <button class="btn" :disabled="!name.trim() || !!error">新增分类</button>
   </form>
   <p v-if="error" role="alert">{{ error }}</p>
-  <div v-for="c in s.planCategories" :key="c.id" class="setting">
-    <span>{{ c.name }}</span>
-    <button class="btn danger" :aria-label="'删除分类“' + c.name + '”'" @click="remove(c)">删除</button>
-  </div>
+  <ul v-if="s.planCategories.length" aria-labelledby="plan-categories">
+    <li v-for="c in s.planCategories" :key="c.id" class="between">
+      <span>{{ c.name }}</span>
+      <button class="btn danger" :aria-label="'删除分类“' + c.name + '”'" @click="remove(c)">删除</button>
+    </li>
+  </ul>
   <ConfirmDialog ref="confirm" />
 </template>
+
+<style scoped>
+form {
+  margin-top: 14px;
+  font-size: 15px;
+}
+@media (forced-colors: none) {
+  input:focus-visible {
+    outline: 1px solid color-mix(in srgb, var(--blue) 55%, var(--secondary));
+    outline-offset: -1px;
+  }
+}
+ul {
+  margin: 14px 0 0;
+  padding: 0 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--border) 28%, var(--paper));
+}
+li {
+  padding: 10px 0;
+  overflow-wrap: anywhere;
+}
+li + li {
+  border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+}
+li .btn {
+  height: 32px;
+  padding: 0 11px;
+  font-size: 13px;
+}
+</style>
