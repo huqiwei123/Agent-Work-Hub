@@ -514,8 +514,8 @@ header .arr {
   min-height: 30px;
 }
 .market .switch .search:focus-within {
-  outline: 2px solid var(--blue);
-  outline-offset: 2px;
+  outline: 1px solid color-mix(in srgb, var(--blue) 45%, transparent);
+  outline-offset: -1px;
 }
 .market .search input::placeholder {
   color: var(--secondary);
