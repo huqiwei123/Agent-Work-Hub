@@ -1,0 +1,10 @@
+{
+  "id": "vault",
+  "name": "密码箱",
+  "description": "用独立主密码保护账号和登录密码。",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "main.js",
+  "cardBackground": { "light": "cover.jpg", "dark": "night.jpg" },
+  "permissions": ["storage.read", "storage.write"]
+}

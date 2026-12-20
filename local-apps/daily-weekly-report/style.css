@@ -1,0 +1,201 @@
+:root {
+  --paper: light-dark(#fff, #202836);
+  --base: light-dark(#ffffff, #1b202b);
+  --desk: light-dark(#f3f6fc, #141a25);
+  --ink: light-dark(#1d2331, #edf1fc);
+  --body: light-dark(#364359, #d6dfee);
+  --dim: light-dark(#68768d, #a9b6cf);
+  --line: light-dark(#e4e9f2, #353f51);
+  --border: light-dark(#d5ddea, #455069);
+  --blue: light-dark(#295fe0, #93b3ff);
+  --soft: light-dark(#e8efff, #263a61);
+  --gold: light-dark(#e8a12b, #ffbf56);
+  --space: clamp(18px, 2.65vw, 36px);
+  color: var(--ink);
+  font: 14px/1.55 -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+* { box-sizing: border-box }
+body, h1, h2, h3, p, ul { margin: 0 }
+#app { height: 100vh; display: flex; flex-direction: column; background: var(--base) }
+button, .line, .toolbar, .brand, h3, footer, .totals { display: flex; align-items: center; gap: 8px }
+button { justify-content: center; gap: 6px; border-radius: 9px; font-size: 13px; font-weight: 500 }
+svg { flex: none }
+h1 { font-size: 22px; font-weight: 650; line-height: 1.35 }
+h2 { font-size: 16px; font-weight: 650 }
+small, .empty { color: var(--dim); font-size: 12px; font-weight: 400 }
+.empty { text-align: center; font-size: 13px; padding: 54px 0 }
+.grow { flex: 1; min-width: 0 }
+header {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  padding: 15px var(--space);
+  align-items: center;
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
+}
+.brand { font-size: 18px; font-weight: 660 }
+.tabs, .arrows {
+  background: var(--desk);
+  border-radius: 14px;
+  padding: 4px;
+  box-shadow: inset 0 1px 2px #1024500f;
+  --glass-radius: 10px;
+}
+.tabs > button { height: 32px; padding: 0 clamp(12px, 1.65vw, 22px); color: var(--dim) }
+.tabs > button:hover, .status, .count, .edition b { color: var(--blue) }
+.arrows { padding: 2px; border-radius: 11px }
+.status { justify-self: end }
+.failure { padding: 8px; color: light-dark(#a12b28, #ffc6ba); background: light-dark(#fff3ea, #452320) }
+main { display: grid; grid-template-columns: 1.1fr 1fr; flex: 1; min-height: 0 }
+main.no-archive { grid-template-columns: 1fr }
+section { min-width: 0; overflow-y: auto; padding: 25px var(--space) 32px }
+.toolbar { min-height: 34px; justify-content: space-between; flex-wrap: wrap; margin-bottom: 18px }
+.plain, .action, .solid { min-height: 35px; padding: 0 13px; white-space: nowrap }
+.plain { padding: 0 7px }
+.action { background: var(--paper); border: 1px solid var(--border); box-shadow: 0 1px 2px #16285408 }
+.solid { background: light-dark(#3166ed, #305bec); color: white; padding: 0 16px; box-shadow: inset 0 1px #ffffff24, 0 2px 3px #2c63ed30 }
+.solid:enabled:hover { background: #2454d6; color: white }
+.solid:disabled { opacity: .76; color: white }
+.action:hover, .plain:hover, .star:hover, .edition:hover, .result:hover, .months button:hover { background: var(--desk) }
+.composer {
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  padding: 15px;
+  background: var(--paper);
+  box-shadow: 0 3px 12px #1733730e, 0 1px 2px #16305e08;
+  margin-bottom: 25px;
+}
+.composer:focus-within { border-color: var(--blue); box-shadow: 0 0 0 3px var(--soft) }
+textarea {
+  width: 100%;
+  line-height: 1.75;
+  border: 0;
+  background: transparent;
+  resize: none;
+  field-sizing: content;
+  padding: 0;
+  border-radius: 3px;
+}
+textarea:not([hidden]) { display: block }
+.composer textarea { padding: 0 2px; margin-bottom: 10px; min-height: 50px; max-height: 190px; font-size: 15px; outline: none }
+::placeholder { color: var(--dim) }
+.choices { flex-wrap: wrap; gap: 7px }
+input:not([type='checkbox']), select {
+  font-size: 13px;
+  color: var(--body);
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: var(--desk);
+}
+.choices > input, .choices select { width: 116px }
+select { max-width: 175px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+select option { white-space: normal }
+.wheel-field { width: 144px; flex: none }
+.wheel-field > label { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden }
+.wheel-field .wheel-entry input { padding-right: 29px }
+.summary { margin-bottom: 9px }
+.count { font-size: 12px; font-weight: 550; padding: 1px 7px; border-radius: 7px; background: var(--soft) }
+.day { display: grid; position: relative; grid-template-columns: 62px 1fr }
+.stamp { display: grid; align-content: start; text-align: center; gap: 2px; padding: 13px 15px 0 0; color: var(--body); font-size: 13px; font-weight: 600 }
+.stamp::after { content: ''; position: absolute; left: 58px; top: 20px; width: 7px; height: 7px; border-radius: 50%; background: var(--border); box-shadow: 0 0 0 4px var(--base) }
+.day:first-child .stamp::after { background: var(--blue) }
+.day:not(:last-child)::before { content: ''; position: absolute; left: 61px; height: 100%; top: 21px; width: 1px; background: var(--line) }
+.works { min-width: 0; padding-left: 19px }
+.item { align-items: start; padding: 13px 0 }
+.day:not(:last-child) .item, .item:not(:last-child) { border-bottom: 1px solid var(--line) }
+.work { flex-direction: column; align-items: start; font-size: 14px; text-align: left; overflow-wrap: anywhere; white-space: pre-wrap }
+.project { --tone: var(--blue); padding: 1px 7px; color: var(--tone); background: color-mix(in srgb, var(--tone) 10%, transparent); border-radius: 5px; font-size: 12px; max-width: 100% }
+.project[data-tone='1'] { --tone: light-dark(#674bc6, #bca8ff) }
+.project[data-tone='2'] { --tone: light-dark(#a54363, #ffb5cc) }
+.star { color: var(--dim); width: 32px; height: 32px; margin: -5px -5px 0 0 }
+.gold { color: var(--gold); fill: currentColor }
+.preview { background: var(--desk); border-left: 1px solid var(--line) }
+article { border-radius: 14px; border: 1px solid var(--line); background: var(--paper); overflow: hidden; box-shadow: 0 1px 2px #1432630f, 0 5px 18px #162b610e }
+.cover {
+  position: relative;
+  isolation: isolate;
+  background: linear-gradient(108deg, var(--paper), light-dark(#e4efff, #253d62));
+  padding: 24px var(--space);
+  border-bottom: 1px solid var(--line);
+  min-height: 112px;
+  display: grid;
+  align-content: center;
+  gap: 6px;
+}
+.land { position: absolute; height: 100%; width: 82%; bottom: 0; right: 0; z-index: -1; color: light-dark(#4677ca, #80abff) }
+.cover h2 { font: 750 25px/1.35 'Songti SC', STSong, SimSun, serif; letter-spacing: .07em }
+.cover small { color: var(--body); letter-spacing: .035em }
+.part { margin: 0 var(--space); padding: 19px 0; font-size: 14px; line-height: 1.75; color: var(--body); overflow-wrap: anywhere }
+.part + .part { border-top: 1px dashed var(--border) }
+h3 { color: var(--ink); font-size: 15px; font-weight: 650; margin-bottom: 9px }
+em { font: italic 17px/1 Georgia, serif; color: var(--blue) }
+h3 label { margin-left: auto; color: var(--dim); cursor: pointer }
+h3 label:hover { color: var(--blue) }
+ul { padding-left: 18px }
+li::marker { color: var(--blue) }
+li + li { margin-top: 6px }
+.part p, li { white-space: pre-wrap }
+.part textarea { min-height: 26px }
+footer { border-top: 1px solid var(--line); padding: 17px var(--space) }
+footer button { flex: 1 }
+.edition { display: grid; gap: 6px; text-align: left; justify-content: stretch; padding: 15px; margin-bottom: 5px; width: 100%; border-radius: 13px; border: 1px solid transparent; color: var(--body) }
+.edition .line { justify-content: space-between; flex-wrap: wrap }
+.edition[aria-pressed=true], .months button[aria-pressed=true] { background: var(--soft); border-color: color-mix(in srgb, var(--blue) 22%, transparent) }
+.excerpt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.annual { padding-top: 0; flex: 1 }
+.annual .cover { margin: 0 calc(-1 * var(--space)) 22px; min-height: 150px; gap: 12px }
+.annual .cover h1 { font-size: 27px }
+.annual .land { width: min(66%, 495px) }
+.totals { gap: 20px; color: var(--body); font-size: 13px; flex-wrap: wrap }
+.totals b { font-size: 16px }
+.annual .toolbar { margin-bottom: 10px }
+.months { display: grid; grid-template-columns: repeat(12, 1fr); gap: 5px; border-bottom: 1px solid var(--line); padding-bottom: 20px; margin-bottom: 20px }
+.months button { height: 132px; flex-direction: column; justify-content: end; padding: 7px 0; color: var(--dim); font-size: 12px }
+.months b { font-weight: 550; color: var(--body) }
+.months span { width: 43%; max-width: 36px; border-radius: 5px 5px 2px 2px; background: color-mix(in srgb, var(--blue) 68%, var(--soft)) }
+.months button[aria-pressed=true] span { background: var(--blue) }
+.result { padding: 14px 7px; width: 100%; display: grid; grid-template-columns: 68px 92px 1fr 20px; gap: 12px; justify-items: start; border-radius: 0; border-bottom: 1px solid var(--line); text-align: left; overflow-wrap: anywhere; font-size: 14px }
+.result .line { white-space: pre-wrap }
+dialog { padding: 25px; color: var(--ink); max-width: 92% }
+dialog p { margin: 12px 0 22px; color: var(--body) }
+dialog .line { justify-content: end }
+.plain.remove { color: light-dark(#a32c32, #ff9995) }
+.solid.remove { background: #b03236 }
+@media (max-width: 1000px) {
+  :root { --space: 18px }
+  .choices .grow { display: none }
+  .choices .solid { margin-left: auto }
+  .choices > input, .choices select { width: 101px }
+  .choices .solid { padding: 0 10px }
+  .tabs > button { padding: 0 11px }
+  h1 { font-size: 19px }
+  .part, .work { font-size: 13px }
+  .land { opacity: .8 }
+}
+@media (max-width: 759px) {
+  main { display: block; overflow-y: auto }
+  main section { overflow: visible; padding-block: 18px }
+  .preview { border-left: 0; border-top: 1px solid var(--line) }
+  .tabs > button { padding: 0 9px }
+  .annual .land { opacity: .55 }
+}
+@media (max-width: 620px) {
+  header { grid-template-columns: 1fr auto; gap: 10px }
+  header .tabs { grid-area: 2 / 1 / 3 / 3 }
+  header .tabs > button { flex: 1 }
+  .months { grid-template-columns: repeat(6, 1fr) }
+  .result { grid-template-columns: 54px 1fr 16px; gap: 5px }
+  .result .line { grid-column: 1/3; grid-row: 2 }
+  .result > svg { grid-column: 3; grid-row: 1/3 }
+  .annual .land { opacity: .35 }
+  .totals { gap: 9px }
+}
+@media (max-width: 400px) {
+  header .tabs svg { display: none }
+  .choices { gap: 4px }
+  .land { opacity: .55 }
+  footer button { padding: 0 7px }
+}

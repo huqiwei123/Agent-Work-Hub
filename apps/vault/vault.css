@@ -1,0 +1,38 @@
+:root[data-desk=vault] { --accent: #4751c9; --bright: #abaeff }
+.gate {
+  display: grid; place-items: center; height: 100%; padding: 32px;
+  background: radial-gradient(ellipse at 50% 26%, var(--tint), transparent 61%), var(--ground);
+}
+.gate form { width: min(338px, 100%); gap: 17px }
+.gate h1 { text-align: center; font-size: 24px; margin: 2px 0 8px }
+.gate input, .gate .action { height: 42px; border-radius: 12px; font-size: 14px }
+.gate p { font-size: 13px; line-height: 1.7 }
+.pending { border-radius: 12px; padding: 12px; color: var(--blue); background: var(--tint); font-size: 13px }
+.vault-icon {
+  display: grid; place-items: center; width: 34px; height: 34px; color: white; border-radius: 11px;
+  background: linear-gradient(145deg, #9c97ff, #4751c9 58%, #312885);
+  box-shadow: inset 0 2px 4px #fff6, 0 4px 12px #4737af25;
+}
+.vault-icon .lucide { width: 65%; height: 65%; stroke-width: 1.55 }
+.gate .vault-icon { width: 70px; height: 70px; border-radius: 22px; align-self: center; box-shadow: inset 0 3px 6px #fffa, 0 11px 24px #4737af33 }
+.vault { height: 100%; display: flex; flex-direction: column }
+.vault header { padding: 17px 22px; border-bottom: 1px solid var(--border); background: var(--paper); gap: 12px }
+.columns { display: grid; grid-template-columns: clamp(215px, 31%, 330px) minmax(0, 1fr); min-height: 0 }
+.columns aside { min-height: 0; background: var(--chrome); border-right: 1px solid var(--border); padding: 18px 14px }
+.find-box { flex: none; width: 100% }
+.toggle-set button { flex: 1 }
+.rail-link { padding: 10px; border-radius: 11px }
+.rail-link .cut { display: block; margin: 0; font-size: 13px }
+.rail-link b.cut { font-size: 14px }
+.rail-link .favorite { width: 14px }
+.site { flex: none; display: grid; place-items: center; width: 36px; height: 36px; color: var(--blue);
+  font-weight: 650; font-size: 17px; background: var(--paper); border: 1px solid var(--border); border-radius: 11px }
+.details { width: min(100%, 690px); padding: clamp(18px, 4vw, 46px); margin: auto; gap: 20px }
+.details .site { width: 49px; height: 49px; background: var(--tint); border: 0; border-radius: 16px; font-size: 21px }
+.details h2 { margin-left: 4px; font-size: 21px }
+.tile > div { padding: 17px 20px; font-size: 15px }
+.tile > div + div { border-top: 1px solid var(--border) }
+.tile p { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text }
+.tile small { display: block; margin-bottom: 3px }
+.details small, .tile .icon-btn { color: var(--muted) }
+.favorite { color: #efad26; fill: currentColor }

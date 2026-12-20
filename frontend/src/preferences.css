@@ -68,6 +68,14 @@
   max-width: 930px;
   padding: 9px 54px 46px;
 }
+.prefs .apps-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  max-width: none;
+  padding-inline: 24px;
+  padding-bottom: 24px;
+}
 .prefs .between,
 .prefs .flex,
 .prefs .setting {
@@ -183,19 +191,9 @@
   overflow-wrap: anywhere;
   min-width: 0;
 }
-.prefs .app-entry {
-  width: 100%;
-  text-align: left;
-}
-.prefs .app-entry:hover {
-  color: var(--blue);
-}
 .prefs .pageheading h1 {
   overflow-wrap: anywhere;
   min-width: 0;
-}
-.prefs .pageheading > button {
-  flex: none;
 }
 .prefs .setting small {
   display: block;
@@ -459,7 +457,6 @@
     .workspace,
     .controls,
     header,
-    .ask input,
     .hero .date,
     .cap,
     .arr,
@@ -538,22 +535,8 @@
 .night .market .meet p {
   color: #dce5ff;
 }
-.night :is(.search input, .ask input, .compose textarea)::placeholder {
+.night :is(.search input, .compose textarea)::placeholder {
   color: var(--secondary);
-}
-.night .hero .ask {
-  --ask-edge: #acbad847;
-  --ask-light: #f5faff85;
-  --ask-surface: #20293da8;
-  --ask-gloss: #e2edff36;
-  --ask-reflection: #ebf5ff19;
-  --ask-base: #94b9fc21;
-  --ask-shadow: #010411a3;
-  --ask-focus: color-mix(in srgb, var(--blue), white 45%);
-  color: inherit;
-}
-.night .hero .ask input::placeholder {
-  color: #d3dceb;
 }
 .night .tab.live {
   color: white;

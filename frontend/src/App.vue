@@ -17,10 +17,13 @@ import UserAvatar from './UserAvatar.vue'
 import { backgrounds } from './backgrounds'
 import { useHub, call, icon } from './store'
 import { dayKey } from '../../packages/shared/model'
+import { clock, complete, scheduled } from '../../packages/shared/routine'
 const s = useHub()
 const wallpaper = computed(() => backgrounds.find((item) => item.id === s.appearance.background)?.src)
 const agent = useAgent()
 const host = ref<HTMLElement>()
+const rightSidebar = ref<InstanceType<typeof RightSidebar>>()
+const planBackdrop = ref('')
 const userMenu = ref<HTMLElement>()
 const menuOpen = ref(false)
 const opener = ref<HTMLButtonElement>()
@@ -109,11 +112,25 @@ watch(
     () => s.rightOpen,
     () => s.page,
   ],
-  async () => {
+  async (_, __, onCleanup) => {
+    let stale = false
+    onCleanup(() => { stale = true })
     observer.disconnect()
     await nextTick()
+    if (stale) return
     document.querySelector('.tab.live')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     if (!host.value || s.modal || s.page) {
+      // Native app views sit above the host dialog. Keep the current frame underneath it.
+      if (host.value && !s.page && s.active === 'plan' && ['edit', 'timelineTask', 'newTodo'].includes(s.modal)) {
+        const frame = await call('planBackdrop').catch(() => '')
+        if (stale) return
+        if (frame) {
+          planBackdrop.value = frame
+          await nextTick()
+          await host.value?.querySelector('img')?.decode().catch(() => {})
+          if (stale) return
+        }
+      } else planBackdrop.value = ''
       await place()
       return
     }
@@ -121,8 +138,13 @@ watch(
     const id = s.active
     try {
       await call('open', id)
-      if (id === 'plan' && s.find(id)?.builtin) await call('tell', id, 'categories', s.planCategories)
+      if (id === 'plan' && s.find(id)?.builtin) {
+        await call('tell', id, 'plan-settings', {
+          ...s.habits, clock12: s.general.clock12, categories: s.planCategories,
+        })
+      }
       await place()
+      if (!stale) planBackdrop.value = ''
       if (id === s.active && counted !== id && !s.page && !s.modal) {
         counted = id
         s.countVisit(id)
@@ -160,6 +182,17 @@ onMounted(async () => {
       reminded.clear()
     }
     const time = new Date()
+    const pending = s.routines.filter(h => {
+      const key = 'routine:' + h.id + '@' + h.reminder
+      if (h.reminder !== clock(time) || reminded.has(key) || !scheduled(h, now) || complete(h, now)) return false
+      reminded.add(key)
+      return true
+    })
+    if (pending.length) {
+      const text = '习惯打卡 · ' + pending.map(h => h.title).join('、')
+      if (s.active === 'routine' && !s.page) void call('tell', 'routine', 'routine-reminder', text)
+      else s.toast(text)
+    }
     if (!s.alerts.enabled || (s.alerts.quiet && (time.getHours() >= 22 || time.getHours() < 8)))
       return
     const due = s.tasks.filter((t) => {
@@ -183,7 +216,12 @@ onMounted(async () => {
 </script>
 <template>
   <Preferences v-if="s.page" ref="preferences" />
-  <div v-show="!s.page" class="shell" :class="{ compact: s.mini, 'has-wallpaper': wallpaper }">
+  <div
+    v-show="!s.page"
+    class="shell"
+    :class="{ compact: s.mini, 'has-wallpaper': wallpaper }"
+    :data-background="s.appearance.background"
+  >
     <img v-if="wallpaper" class="wallpaper" :src="wallpaper" alt="" draggable="false" />
     <aside class="sidebar">
       <div class="brand">
@@ -275,7 +313,7 @@ onMounted(async () => {
           <I name="bell" :size="19" />
         </button>
         <button
-          v-if="s.activeApp"
+          v-if="s.activeApp && rightSidebar?.hasTabs"
           class="right-toggle"
           aria-controls="right-sidebar"
           :aria-expanded="s.rightOpen"
@@ -294,8 +332,10 @@ onMounted(async () => {
         <Market v-else-if="s.active === 'market'" />
         <Assistant v-else-if="s.active === 'bot' && agent.loaded" />
         <FileCenter v-else-if="s.active === 'folder'" />
-        <div v-else-if="s.activeApp" ref="host" class="surface"></div>
-        <RightSidebar />
+        <div v-else-if="s.activeApp" ref="host" class="surface app-view">
+          <img v-if="s.active === 'plan' && planBackdrop" :src="planBackdrop" alt="" draggable="false" />
+        </div>
+        <RightSidebar ref="rightSidebar" />
       </div>
     </main>
     <Modal v-if="s.modal" :key="s.modal" />

@@ -8,6 +8,7 @@ ipcRenderer.on('awh-theme', (_, theme, reduce) => {
   }
 })
 const bridge: SDK = {
+  builtin: (action, data) => ipcRenderer.invoke('builtin', action, data),
   feed: (action, data) => ipcRenderer.invoke('feed', action, data),
   read: () => ipcRenderer.invoke('storage', 'read'),
   save: (data) => ipcRenderer.invoke('storage', 'write', data),

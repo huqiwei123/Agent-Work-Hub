@@ -9,7 +9,7 @@ import { icon, useHub } from './store'
 
 const s = useHub()
 const library = computed(() => {
-  const added = new Set(s.selectionLayout.map((item) => item.id))
+  const added = new Set(s.widgets.map((item) => item.id))
   return catalog(s.apps).filter((widget) => !added.has(widget.id))
 })
 const selectedApp = ref('')
@@ -40,7 +40,7 @@ async function add() {
   if (saving.value || !selected.value.length) return
   saving.value = true
   try {
-    await s.saveWidgets(selected.value.reduce(addWidget, s.selectionLayout))
+    await s.saveWidgets(selected.value.reduce(addWidget, s.widgets))
     if (s.modal === 'widgets') s.modal = ''
   } catch (error) {
     s.fail(error)
@@ -198,7 +198,8 @@ async function add() {
   justify-self: center;
 }
 .option:has(.large):not(:only-child) {
-  grid-area: 1 / 2 / span 2;
+  grid-column: 2;
+  grid-row: span 2;
 }
 .option:has(input:focus-visible) {
   outline: 2px solid var(--blue);

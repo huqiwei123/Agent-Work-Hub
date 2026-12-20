@@ -1,16 +1,15 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { isFeed } from '../../packages/shared/feed'
-import { offset } from '../../packages/shared/model'
 import { backgrounds } from './backgrounds'
 import { useHub } from './store'
 import { cardPhoto } from './cardEffects'
-import CardIcon from './CardIcon.vue'
+import AppWidget from './AppWidget.vue'
 import type { Widget } from './widgetCatalog'
 import FeedWidget from './FeedWidget.vue'
 import PlanWidget from './PlanWidget.vue'
+import RoutineWidget from './RoutineWidget.vue'
 import CountdownWidget from './CountdownWidget.vue'
-import I from '../../packages/ui/Icon.vue'
 
 const props = defineProps<{ widget: Widget; preview?: boolean }>()
 const s = useHub()
@@ -18,10 +17,6 @@ const photo = computed(
   () => s.widgetBackgrounds[props.widget.id] ?? cardPhoto(s.find(props.widget.app), s.dark)
 )
 const background = computed(() => backgrounds.find((b) => b.id === s.appearance.background)?.src)
-const visits = computed(() => {
-  const usage = s.usage.apps.find((a) => a.id === props.widget.app)
-  return Array.from({ length: 7 }, (_, i) => usage?.days[offset(s.today, i - 6)] ?? 0)
-})
 </script>
 
 <template>
@@ -30,6 +25,7 @@ const visits = computed(() => {
     <img v-else-if="background" class="scenery" :src="background" alt="" draggable="false" />
     <span class="card-sheen" aria-hidden="true"></span>
     <PlanWidget v-if="widget.id.startsWith('plan:')" :size="widget.size" />
+    <RoutineWidget v-else-if="widget.id.startsWith('routine:')" :size="widget.size" :preview="preview" />
     <FeedWidget v-else-if="widget.id === 'app:x-feed' && isFeed(s.find(widget.app))" :preview="preview" />
     <CountdownWidget
       v-else-if="widget.countdown"
@@ -37,23 +33,7 @@ const visits = computed(() => {
       :widget="widget"
       :preview="preview"
     />
-    <button v-else class="shortcut" @click="s.navigate(widget.app)">
-      <span class="r"
-        ><CardIcon :app="widget.app" :size="26" /> <strong class="sp cut">{{ widget.title }}</strong
-        ><I name="right" :size="17"
-      /></span>
-      <template v-if="!s.usageError && !s.usage.paused">
-        <span>近 7 天打开 {{ visits.reduce((sum, n) => sum + n, 0) }} 次</span>
-        <span class="bars" aria-hidden="true">
-          <i
-            v-for="(n, index) in visits"
-            :key="index"
-            :style="{ height: (n / Math.max(1, ...visits)) * 100 + '%' }"
-          ></i>
-        </span>
-      </template>
-      <span v-else>打开应用</span>
-    </button>
+    <AppWidget v-else :key="s.find(widget.app)?.hash" :widget="widget" :preview="preview" />
   </div>
 </template>
 
@@ -92,6 +72,13 @@ const visits = computed(() => {
   object-fit: cover;
   pointer-events: none;
 }
+.frost:has(.progress-tile) .widget-photo {
+  object-position: 91% center;
+}
+.frost:has(.tracker) .widget-photo {
+  object-position: right center;
+  opacity: .48;
+}
 .frost:has(.widget-photo) {
   --glass-tint: linear-gradient(125deg, #f8fbffec, #f8fbffbb 48%, #f8fbff8c 80%, #f8fbffb3);
   --secondary: #394963;
@@ -118,31 +105,5 @@ const visits = computed(() => {
   box-shadow:
     0 6px 19px #0002,
     0 2px 4px #0002;
-}
-.shortcut {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  width: 100%;
-  height: 100%;
-  padding: 5cqw;
-  color: var(--secondary);
-}
-.shortcut .r {
-  gap: 10px;
-  font-size: 17px;
-  color: var(--ink);
-}
-.bars {
-  display: flex;
-  align-items: end;
-  gap: 3%;
-  flex: 1;
-}
-.bars i {
-  background: var(--ink);
-  flex: 1;
-  min-height: 3px;
-  border-radius: 8px;
 }
 </style>

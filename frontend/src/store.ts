@@ -5,12 +5,8 @@ import { defineStore } from 'pinia'
 import { validAvatar } from './avatars'
 import { ref, computed, shallowRef, watch } from 'vue'
 import { recordActivity, type Activity } from '../../packages/shared/activity'
-import {
-  addWidget,
-  type Placement,
-  type WidgetBackgrounds,
-  type WidgetId,
-} from '../../packages/shared/widgets'
+import type { Placement, WidgetBackgrounds } from '../../packages/shared/widgets'
+import type { Habit } from '../../packages/shared/routine'
 import {
   profileDefaults,
   agentDefaults,
@@ -45,8 +41,16 @@ export const useHub = defineStore('hub', () => {
   const active = ref('home'),
     tabs = ref(['plan']),
     modal = ref(''),
-    rightOpen = ref(false),
+    planOpen = ref(false),
+    otherOpen = ref(false),
     mini = ref(false)
+  const rightOpen = computed({
+    get: () => active.value === 'plan' ? planOpen.value : otherOpen.value,
+    set(open: boolean) {
+      if (active.value === 'plan') planOpen.value = open
+      else otherOpen.value = open
+    },
+  })
   const history = ref(['home']),
     pos = ref(0),
     status = ref(''),
@@ -85,43 +89,8 @@ export const useHub = defineStore('hub', () => {
   const widgets = ref<Placement[]>([])
   const widgetBackgrounds = ref<WidgetBackgrounds>({})
   const widgetError = ref('')
-  // Keep the latest widget selection available while a workspace write is in flight.
-  type WidgetUpdate = { layout: Placement[]; images?: WidgetBackgrounds }
-  const pendingWidgets = shallowRef<WidgetUpdate>()
-  const selectionLayout = computed(() => pendingWidgets.value?.layout ?? widgets.value)
-  const selectionImages = computed(() => pendingWidgets.value?.images ?? widgetBackgrounds.value)
-  function toggleWidget(id: WidgetId) {
-    const current = selectionLayout.value
-    const next = current.some((item) => item.id === id)
-      ? current.filter((item) => item.id !== id)
-      : addWidget(current, id)
-    return applyWidgets(next, pendingWidgets.value?.images)
-  }
-  function setWidgetImage(id: WidgetId, image?: string) {
-    const images = { ...selectionImages.value }
-    if (image) images[id] = image
-    else delete images[id]
-    return applyWidgets(selectionLayout.value, images)
-  }
-  async function applyWidgets(layout: Placement[], images?: WidgetBackgrounds) {
-    const writing = !!pendingWidgets.value
-    pendingWidgets.value = { layout, images }
-    if (writing) return
-    while (pendingWidgets.value) {
-      const next: WidgetUpdate = pendingWidgets.value
-      try {
-        await saveWidgets(next.layout, next.images)
-      } catch (e) {
-        if (next === pendingWidgets.value) fail(e)
-      }
-      // A newer selection includes all preceding changes. Only the last write clears it.
-      if (next === pendingWidgets.value) pendingWidgets.value = undefined
-    }
-  }
-  async function saveWidgets(layout: Placement[], backgrounds?: WidgetBackgrounds) {
-    const images = backgrounds && { ...backgrounds }
-    widgets.value = await call('widgets', layout.map(({ id, slot }) => ({ id, slot })), images)
-    if (images) widgetBackgrounds.value = images
+  async function saveWidgets(layout: Placement[]) {
+    widgets.value = await call('widgets', layout.map((item) => ({ ...item })))
     widgetError.value = ''
   }
   async function loadWidgets() {
@@ -135,8 +104,10 @@ export const useHub = defineStore('hub', () => {
     }
   }
   const today = ref(dayKey()),
+    routines = shallowRef<Habit[]>([]),
     items = ref<Record<string, Item[]>>({ plan: [] })
   const date = ref(today.value),
+    timelineFolded = ref(false),
     selection = ref<AppInfo>(),
     draft = ref<Item>(),
     editId = ref('plan')
@@ -179,9 +150,9 @@ export const useHub = defineStore('hub', () => {
   const favorites = computed(() =>
     favoriteIds.value.map(find).filter((app): app is AppInfo => !!app?.enabled)
   )
-  async function setFavorite(id: string, on: boolean) {
-    if (favoriteIds.value.includes(id) === on || (on && !enabled(id))) return
-    const next = on ? [...favoriteIds.value, id] : favoriteIds.value.filter((item) => item !== id)
+  async function saveFavorites(apps: AppInfo[]) {
+    const next = apps.map(app => app.id)
+    if (next.length === favoriteIds.value.length && next.every((id, i) => id === favoriteIds.value[i])) return
     await saveSettings({ favorites: next })
     favoriteIds.value = next
   }
@@ -212,6 +183,10 @@ export const useHub = defineStore('hub', () => {
     modal.value = name
   }
   async function refresh(id: string) {
+    if (id === 'routine') {
+      routines.value = enabled(id) && find(id)?.builtin ? await call('get', id) : []
+      return
+    }
     if (!Object.hasOwn(items.value, id)) return
     items.value[id] = enabled(id) && find(id)?.builtin ? await call('get', id) : []
   }
@@ -222,7 +197,7 @@ export const useHub = defineStore('hub', () => {
     root.value = c.root
     tabs.value = tabs.value.filter(enabled)
     if (!pages.includes(active.value) && !enabled(active.value)) navigate('market')
-    await Promise.all(Object.keys(items.value).map(refresh))
+    await Promise.all([...Object.keys(items.value), 'routine'].map(refresh))
     const reader = find(feedId)
     if (!isFeed(reader)) {
       feed.reset()
@@ -265,7 +240,7 @@ export const useHub = defineStore('hub', () => {
       const previous = localStorage.getItem('awh:last:' + root.value)
       if (previous && (pages.includes(previous) || enabled(previous))) navigate(previous)
     }
-    rightOpen.value = prefs.assistant
+    otherOpen.value = prefs.assistant
     ready.value = true
   }
   function navigate(id: string, remember = true) {
@@ -313,6 +288,13 @@ export const useHub = defineStore('hub', () => {
     await call('open', feedId)
     await feed.tell(type, payload)
   }
+  async function openRoutine(tab: string, id?: string, date = today.value, start = false) {
+    if (!find('routine')?.builtin) return
+    page.value = undefined
+    navigate('routine')
+    await call('open', 'routine')
+    await call('tell', 'routine', 'routine-open', { tab, id, date, start })
+  }
   function manage(app: AppInfo, action: 'app' | 'removeApp' = 'app') {
     if (app.builtin) return
     selection.value = app
@@ -323,13 +305,13 @@ export const useHub = defineStore('hub', () => {
     await applyCatalog(catalog)
     if (catalog.failed.length) toast('未能完整删除' + catalog.failed.join('和') + '，请检查应用目录')
     else toast(removeData ? '已从市场移除并删除应用数据' : '已从市场移除，应用数据已保留')
-    await setFavorite(app.id, false).catch(fail)
+    await saveFavorites(favorites.value).catch(fail)
   }
   function configureApp(id: string) {
     if (!enabled(id)) return
     status.value = ''
     configAppId.value = id
-    page.value = 'appConfig'
+    page.value = 'apps'
   }
   async function toggleApp(a: AppInfo, options: UninstallOptions) {
     const catalog = await call('toggle', a.id, a.hash, !a.enabled, { ...options })
@@ -338,7 +320,7 @@ export const useHub = defineStore('hub', () => {
     else if (catalog.failed.length) toast('已卸载，未能完整删除' + catalog.failed.join('和'))
     else if (options.removeFiles) toast(options.removeData ? '已卸载并删除应用文件和数据' : '已删除应用文件，数据已保留')
     else toast(options.removeData ? '已卸载并删除应用数据' : '已卸载，应用文件和数据已保留')
-    if (a.enabled) await setFavorite(a.id, false).catch(fail)
+    if (a.enabled) await saveFavorites(favorites.value).catch(fail)
   }
   function edit(id: string, row?: Partial<Item>, mode: 'edit' | 'timelineTask' | 'newTodo' = 'edit') {
     if (!enabled(id)) {
@@ -366,6 +348,7 @@ export const useHub = defineStore('hub', () => {
     await put(id, list)
   }
   function ask(text = '') {
+    if (activeApp.value && !activeApp.value.assistant) return toast('该应用未接入 AWH 智能体。')
     request.value = text.trim()
     token.value++
     if (activeApp.value) {
@@ -392,6 +375,14 @@ export const useHub = defineStore('hub', () => {
       if (type === 'shortcut') keyboard(payload)
       if (type === 'action') {
         const { id, type: action, data } = payload
+        if (id === 'browser' && action === 'open-vault' && active.value === id && find('vault')?.builtin)
+          navigate('vault')
+        if (id === 'notebook' && action === 'open-whiteboard' && active.value === id && activeApp.value?.builtin &&
+            find('whiteboard')?.builtin && typeof data === 'string') {
+          navigate('whiteboard')
+          await call('open', 'whiteboard')
+          if (active.value === 'whiteboard') await call('tell', 'whiteboard', 'widget-open', { action: 'board', id: data })
+        }
         if (id === feedId && isFeed(find(id))) {
           if (action === 'feed-preview') feed.preview.value = data
           if (action === 'feed-alert') {
@@ -399,6 +390,7 @@ export const useHub = defineStore('hub', () => {
             toast(data.name + ' 发布了 ' + data.count + ' 条新推文')
           }
           if (active.value !== id) return
+          if (action === 'feed-ai' && !activeApp.value?.assistant) return toast('该应用未接入 AWH 智能体。')
           if (action === 'feed-connect' || action === 'feed-ai') {
             feed.connection.value = action === 'feed-connect' ? data : undefined
             feed.prompt.value = action === 'feed-ai' ? data : undefined
@@ -412,7 +404,9 @@ export const useHub = defineStore('hub', () => {
           return
         }
         if (action === 'edit') edit(id, data)
-        if (action === 'assistant') ask('帮我安排今天的工作')
+        if (id === 'plan' && (action === 'newTodo' || action === 'timelineTask')) edit(id, data, action)
+        if (action === 'assistant' && id === 'plan' && active.value === id) ask('帮我安排今天的工作')
+        if (action === 'assistant' && id === 'routine' && active.value === id) ask()
       }
     } catch (e) {
       fail(e)
@@ -421,6 +415,8 @@ export const useHub = defineStore('hub', () => {
   return {
     feed,
     openFeed,
+    routines,
+    openRoutine,
     page,
     configAppId,
     planCategories,
@@ -452,6 +448,7 @@ export const useHub = defineStore('hub', () => {
     ready,
     today,
     date,
+    timelineFolded,
     items,
     selection,
     draft,
@@ -463,14 +460,10 @@ export const useHub = defineStore('hub', () => {
     token,
     loaded,
     favorites,
-    setFavorite,
+    saveFavorites,
     activeApp,
     tasks,
     widgets,
-    selectionLayout,
-    selectionImages,
-    toggleWidget,
-    setWidgetImage,
     widgetBackgrounds,
     widgetError,
     saveWidgets,
@@ -491,7 +484,6 @@ export const useHub = defineStore('hub', () => {
     edit,
     put,
     update,
-    ask,
     keyboard,
   }
 })

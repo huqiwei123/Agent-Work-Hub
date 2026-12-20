@@ -39,12 +39,19 @@ export function endpoint(c: Connection) {
   url.pathname = base.endsWith('/chat/completions') ? base : base + '/chat/completions'
   return url.href
 }
+export type LibraryFile = { id: string; name: string; size: number; created: number }
 export type Source = {
+  // Older messages only have a display path. Never resolve those by name.
+  id?: string
+  image?: boolean
   path: string
   version: string
   start: number
   end: number
   pinned: boolean
+}
+export function sourceSize(file: Source) {
+  return file.image ? '图片' : (file.end - file.start) + ' 字符'
 }
 // Disambiguate selected names without sending their parent directories.
 export function sourceName(file: Source, files: Source[]) {
@@ -76,6 +83,7 @@ export type Turn = {
   model: string
   input: string
   active: string
+  appHash?: string
   instructions: string
   files: Source[]
   history: HistoryPair[]

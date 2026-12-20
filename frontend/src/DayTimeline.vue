@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import type { Item } from '../../packages/shared/model'
 import { clock, minutes } from '../../packages/shared/planActions'
 import I from '../../packages/ui/Icon.vue'
 import { resetCard, tiltCard } from './cardEffects'
-import { adjustTask, isOverdue, layoutDay, newSlot, type DragMode, type TimedTask } from './dayTimeline'
+import { adjustTask, displayTime, isOverdue, layoutDay, newSlot, timelineScale, type DragMode, type TimedTask } from './dayTimeline'
 import { useHub } from './store'
 
 const props = defineProps<{
@@ -26,19 +26,26 @@ const drag = ref<{
 }>()
 const incoming = ref<TimedTask>()
 watch(() => props.todo, () => { incoming.value = undefined })
+const now = computed(() => props.minute ? minutes(props.minute) : undefined)
+const scheduled = computed(() => layoutDay(props.tasks))
+const axis = computed(() => timelineScale(scheduled.value, now.value, s.timelineFolded))
+const nowY = computed(() => now.value === undefined ? undefined : axis.value.yAt(now.value))
 const blocks = computed(() => {
-  if (incoming.value) return layoutDay([...props.tasks, incoming.value])
   const preview = drag.value?.preview
-  return layoutDay(preview ? props.tasks.map(t => t.id === preview.id ? preview : t) : props.tasks)
+  const rows = incoming.value ? layoutDay([...props.tasks, incoming.value])
+    : preview ? layoutDay(props.tasks.map(t => t.id === preview.id ? preview : t)) : scheduled.value
+  return rows.map(block => {
+    const top = axis.value.yAt(block.start)
+    const height = Math.max(30, axis.value.yAt(block.start + block.height) - top)
+    return { ...block, top, height }
+  })
 })
 const edgeTime = computed(() => {
   if (incoming.value) return incoming.value.time
   const d = drag.value
   return d?.preview?.[d.mode === 'end' ? 'end' : 'time']
 })
-const edgeMinute = computed(() => edgeTime.value ? minutes(edgeTime.value) : undefined)
-const now = computed(() => props.minute ? minutes(props.minute) : undefined)
-const hours = Array.from({ length: 24 }, (_, i) => i * 60)
+const edgeY = computed(() => edgeTime.value ? axis.value.yAt(minutes(edgeTime.value)) : undefined)
 const colors = ['#477af2', '#12a78c', '#9265e6', '#e58937', '#db5e97']
 const next = computed(() => {
   if (!props.minute) return
@@ -50,13 +57,22 @@ const countdown = computed(() => {
   return remaining <= 0 ? '进行中' : remaining < 60 ? remaining + ' 分钟后' : '接下来'
 })
 function time(value: string) {
-  if (!s.general.clock12) return value
-  const [hour, minute] = value.split(':')
-  return (+hour < 12 ? '上午' : '下午') + (+hour % 12 || 12) + ':' + minute
+  return displayTime(value, s.general.clock12)
 }
 
 function minuteAt(event: MouseEvent) {
-  return event.clientY - scale.value!.getBoundingClientRect().top
+  return axis.value.minuteAt(event.clientY - scale.value!.getBoundingClientRect().top)
+}
+const toggleLabel = computed(() => s.timelineFolded ? '展开空闲时段' : '折叠空闲时段')
+async function toggleGaps(event: MouseEvent) {
+  const el = viewport.value!
+  const y = event.detail ? event.clientY : el.getBoundingClientRect().top + el.clientHeight / 2
+  const offset = y - scale.value!.getBoundingClientRect().top
+  const anchor = axis.value.minuteAt(offset)
+  const scroll = el.scrollTop
+  s.timelineFolded = !s.timelineFolded
+  await nextTick()
+  el.scrollTop = scroll + axis.value.yAt(anchor) - offset
 }
 function slotAt(event: MouseEvent) {
   return { date: props.date, ...newSlot(minuteAt(event), s.habits.duration) }
@@ -130,7 +146,7 @@ watch([viewport, () => !!props.minute], () => {
   if (!el) return
   const focus = now.value ?? blocks.value[0]?.start ?? minutes(s.habits.start)
   const lead = now.value === undefined ? 30 : el.clientHeight * 0.35
-  el.scrollTop = Math.floor((focus - lead) / 60) * 60
+  el.scrollTop = Math.floor((axis.value.yAt(focus) - lead) / 60) * 60
 }, { flush: 'post' })
 </script>
 
@@ -147,16 +163,25 @@ watch([viewport, () => !!props.minute], () => {
       <span v-if="drag.outside.target">松开移至{{ drag.outside.target }}</span>
     </div>
     <div ref="scale" class="scale" :style="{ minWidth: Math.max(1, ...blocks.map(b => b.columns)) * 130 + 'px' }">
-      <div v-for="hour in hours" :key="hour" class="hour" aria-hidden="true"
-        @dblclick="s.edit('plan', slotAt($event), 'timelineTask')">
-        <time v-if="(now === undefined || Math.abs(hour - now) > 18) &&
-          (edgeMinute === undefined || Math.abs(hour - edgeMinute) > 18)">{{ time(clock(hour)) }}</time>
-      </div>
+      <button class="axis" :aria-label="toggleLabel" :title="'双击' + toggleLabel"
+        @dblclick="toggleGaps" @click="$event.detail === 0 && toggleGaps($event)" />
+      <template v-for="row in axis.rows" :key="row.start">
+        <button v-if="row.folded" class="r gap" :style="{ height: row.height + 'px' }"
+          :title="'双击' + toggleLabel" @dblclick="toggleGaps" @click="$event.detail === 0 && toggleGaps($event)">
+          {{ time(clock(row.start)) }} – {{ time(clock(row.end)) }}
+        </button>
+        <div v-else class="hour" aria-hidden="true"
+          @dblclick="s.edit('plan', slotAt($event), 'timelineTask')">
+          <time v-if="(nowY === undefined || Math.abs(row.top - nowY) > 18) &&
+            (edgeY === undefined || Math.abs(row.top - edgeY) > 18)"
+            :title="'双击' + toggleLabel" @dblclick.stop="toggleGaps">{{ time(clock(row.start)) }}</time>
+        </div>
+      </template>
       <div v-for="(block, i) in blocks" :key="block.task.id" class="plan-row" :inert="block.task === incoming"
         @pointermove="!drag && !todo && tiltCard($event)" @pointerleave="resetCard" @pointercancel="resetCard"
         :class="{ 'card-slot': !drag && !todo, compact: block.height < 54, finished: block.task.done, upcoming: block === next }"
         :style="{
-          top: block.start + 'px', height: block.height - 3 + 'px',
+          top: block.top + 'px', height: block.height - 3 + 'px',
           left: block.lane / block.columns * 100 + '%', width: 'calc(' + 100 / block.columns + '% - 5px)',
           '--tone': block.task.done ? 'var(--muted)' : colors[i % colors.length],
         }">
@@ -180,11 +205,11 @@ watch([viewport, () => !!props.minute], () => {
           :class="[edge, { active: drag?.task.id === block.task.id && drag.mode === edge }]"
           @pointerdown.prevent="startDrag($event, block.task, edge)" />
       </div>
-      <div v-if="now !== undefined" class="now" :style="{ top: now + 'px' }">
-        <time v-if="edgeMinute === undefined || Math.abs(now - edgeMinute) > 22"
+      <div v-if="nowY !== undefined" class="now" :style="{ top: nowY + 'px' }">
+        <time v-if="edgeY === undefined || Math.abs(nowY - edgeY) > 22"
           :datetime="minute">{{ time(minute) }}</time>
       </div>
-      <time v-if="edgeTime" class="edge-time" :style="{ top: edgeMinute + 'px' }">{{ time(edgeTime) }}</time>
+      <time v-if="edgeTime" class="edge-time" :style="{ top: edgeY + 'px' }">{{ time(edgeTime) }}</time>
     </div>
   </div>
 </template>
@@ -202,6 +227,31 @@ watch([viewport, () => !!props.minute], () => {
 .scale {
   position: relative;
   user-select: none;
+}
+.axis {
+  position: absolute;
+  right: 100%;
+  width: var(--gutter);
+  top: -14px;
+  height: calc(100% + 14px);
+}
+.axis, .hour time, .gap {
+  cursor: ns-resize;
+}
+.gap {
+  width: 100%;
+  justify-content: center;
+  gap: 12px;
+  color: var(--secondary);
+  font-size: 12px;
+}
+.gap::before, .gap::after {
+  content: '';
+  flex: 1;
+  border-top: 1px dashed var(--border);
+}
+.hour time:hover, .gap:hover {
+  color: var(--blue);
 }
 .hour {
   height: 60px;

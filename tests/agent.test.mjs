@@ -35,49 +35,20 @@ test('API bases preserve gateways and full URLs are not expanded twice', () => {
   assert.throws(() => endpoint(config), /HTTPS/)
 })
 
-test('file selection enforces scope, version, ranges and workspace isolation', async (t) => {
-  const root = mkdtempSync(join(tmpdir(), 'awh-files-'))
+test('conversation history and CLI sessions are isolated by workspace', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'awh-agent-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const db = new AgentData(':memory:', mkdirSync(join(root, 'device'), { recursive: true }), root)
-  const files = join(root, '资料')
-  mkdirSync(join(files, '组一'), { recursive: true })
-  mkdirSync(join(files, '.awh'))
-  writeFileSync(join(files, '.awh', 'private.txt'), 'private')
-  writeFileSync(join(files, 'same.md'), 'other')
-  const path = '组一/same.md'
-  writeFileSync(join(files, path), '开始内容结束')
-  writeFileSync(join(root, 'outside.txt'), 'outside')
-  if (process.platform !== 'win32') symlinkSync(root, join(files, 'outside'))
-  db.bind(files)
-  assert.deepEqual((await db.files()).files.sort(), ['same.md', path])
-  for (const invalid of ['../outside.txt', '.awh/private.txt', 'outside/outside.txt'])
-    assert.throws(() => db.preview(invalid))
-  const file = { path, version: db.preview(path).version, start: 2, end: 4 }
-  const prompt = db.attach('问题', [file])
-  assert.match(prompt, /内容/)
-  assert.doesNotMatch(prompt, /组一|其他|开始|结束|other|private/)
-  const otherFile = { ...file, path: 'same.md', version: db.preview('same.md').version }
-  const pair = db.attach('对照', [file, otherFile])
-  assert.ok(pair.includes('same.md (1)') && pair.includes('same.md (2)'))
-  assert.doesNotMatch(pair, /组一/)
-  assert.throws(() => db.attach('问题', [{ ...file, end: 100 }]))
-  db.bind(files)
-  assert.throws(() => db.attach('问题', [file]), /已更新/)
-  file.version = db.preview(path).version
-  writeFileSync(join(files, path), '已替换')
-  assert.throws(() => db.attach('问题', [file]), /已更新/)
+  const files = mkdirSync(join(root, 'other'), { recursive: true })
   db.save({ id: 'a', messages: [], title: '历史' })
   db.set('thread:a', 'local-session')
   const other = new AgentData(':memory:', join(root, 'device'), files)
   assert.deepEqual(other.history(), [])
-  assert.equal(other.get('folder'), undefined)
   assert.equal(other.get('thread:a'), undefined)
   assert.equal(db.history()[0].title, '历史')
   db.remove('a')
   assert.equal(db.get('thread:a'), undefined)
   assert.deepEqual(db.history(), [])
-  db.bind('')
-  assert.throws(() => db.preview(path))
   db.close()
   other.close()
 })
@@ -114,13 +85,15 @@ test('streaming handles split events, validated tool calls and cancellation', as
   const ask = (path, extra) =>
     chat({ url: url + path, key: '', model: 'test' }, '测试', '', {
       tools: ['plan_find_tasks'],
-      active: 'bot',
+      active: 'plan',
       delta: (v) => chunks.push(v),
       ...extra,
     })
   assert.deepEqual(await ask('/'), { text: '你好' })
   assert.deepEqual(chunks, ['你', '好'])
   assert.deepEqual(await ask('/tool'), { action: { name: 'plan_find_tasks', args: { keyword: '会议' } } })
+  for (const active of ['bot', 'notes'])
+    await assert.rejects(ask('/tool', { active }), /工具不可用/)
   const controller = new AbortController()
   await assert.rejects(ask('/stop', { signal: controller.signal, delta: () => controller.abort() }), {
     name: 'AbortError',

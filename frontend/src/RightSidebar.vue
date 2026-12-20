@@ -1,28 +1,39 @@
 <script setup lang="ts">
-import { computed, reactive, watch } from 'vue'
+import { computed, onUnmounted, reactive, shallowReactive, watch } from 'vue'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
 import I from '../../packages/ui/Icon.vue'
 import { useAgent } from './agent'
 import { isFeed } from '../../packages/shared/feed'
+import type { Pomodoro } from '../../packages/shared/widgets'
 import FeedSidebar from './FeedSidebar.vue'
+import PlanBacklog from './PlanBacklog.vue'
+import PomodoroConfig from './PomodoroConfig.vue'
 import Assistant from './Assistant.vue'
-import { appSource, icon, useHub } from './store'
+import { useHub } from './store'
 
 const s = useHub()
 const agent = useAgent()
 const app = computed(() => s.activeApp)
+const timers = shallowReactive<Record<string, Pomodoro>>({})
+onUnmounted(window.desktop.listen(({ type, payload }) => {
+  if (type === 'countdown' && payload.state.pomodoro) timers[payload.hash] = payload.state.pomodoro
+}))
 const labels = {
   profile: '博主资料',
-  tasks: '今日待办',
-  info: '应用信息',
+  backlog: '待安排',
+  pomodoro: '配置',
   assistant: 'AI 助手',
 }
 type Tab = keyof typeof labels
 const tabs = computed<Tab[]>(() => {
-  if (isFeed(app.value)) return ['profile', 'info', 'assistant']
-  if (s.active === 'plan' && app.value?.builtin) return ['tasks', 'info', 'assistant']
-  return ['info', 'assistant']
+  const result: Tab[] = []
+  if (isFeed(app.value)) result.push('profile')
+  else if (s.active === 'plan' && app.value?.builtin) result.push('backlog')
+  else if (app.value && timers[app.value.hash]) result.push('pomodoro')
+  if (app.value?.assistant) result.push('assistant')
+  return result
 })
+defineExpose({ hasTabs: computed(() => tabs.value.length > 0) })
 const selected = reactive<Record<string, Tab>>({})
 const current = computed(() => tabs.value.includes(selected[s.active]) ? selected[s.active] : tabs.value[0])
 watch(() => s.token, () => { if (app.value) selected[s.active] = 'assistant' })
@@ -50,7 +61,7 @@ function moveTab(event: KeyboardEvent) {
 </script>
 
 <template>
-  <aside v-if="app" v-show="s.rightOpen" id="right-sidebar" class="drawer" aria-label="右侧栏">
+  <aside v-if="app && tabs.length" v-show="s.rightOpen" id="right-sidebar" class="drawer" aria-label="右侧栏">
     <div class="drawerhead r">
       <GlassTrack v-if="s.rightOpen" class="tools segments" role="tablist" aria-label="侧栏功能" @keydown="moveTab">
         <button
@@ -64,6 +75,7 @@ function moveTab(event: KeyboardEvent) {
           @click="selected[s.active] = tab"
         >
           <I v-if="tab === 'assistant'" name="spark" :size="16" />
+          <I v-if="tab === 'pomodoro'" name="settings" :size="16" />
           {{ labels[tab] }}
         </button>
       </GlassTrack>
@@ -79,23 +91,9 @@ function moveTab(event: KeyboardEvent) {
     >
       <template v-if="s.rightOpen && current === tab">
         <FeedSidebar v-if="isFeed(app)" :tab="tab" />
-        <template v-else-if="tab === 'tasks'">
-          <button class="item blue" @click="s.edit('plan')"><I name="plus" />新建待办</button>
-          <button v-for="task in s.tasks" :key="task.id" class="item" @click="s.edit('plan', task)">
-            <time class="muted">{{ task.time || '全天' }}{{ task.end ? '–' + task.end : '' }}</time>
-            <span class="cut" :class="{ done: task.done }" :title="task.title">{{ task.title }}</span>
-            <I v-if="task.done" name="check" class="blue" :size="16" />
-          </button>
-          <p v-if="!s.tasks.length" class="empty">今天暂无待办</p>
-        </template>
+        <PlanBacklog v-else-if="tab === 'backlog'" />
+        <PomodoroConfig v-else-if="tab === 'pomodoro'" :key="app.hash" :id="app.id" :settings="timers[app.hash]" />
         <Assistant v-else-if="tab === 'assistant' && agent.loaded" compact />
-        <div v-else-if="tab === 'info'" class="info">
-          <img :src="icon(app.id)" alt="" width="44" />
-          <h3>{{ app.name }}</h3>
-          <div class="sm">{{ appSource(app) }} · v{{ app.version }}</div>
-          <p v-if="app.description">{{ app.description }}</p>
-          <button class="btn" @click="s.configureApp(app.id)"><I name="settings" :size="16" />应用配置</button>
-        </div>
       </template>
     </div>
   </aside>
@@ -114,6 +112,10 @@ function moveTab(event: KeyboardEvent) {
   color: var(--blue);
   font-weight: 600;
 }
+#right-panel-backlog {
+  flex: 1;
+  min-height: 0;
+}
 .conversation {
   flex: 1;
   min-height: 0;
@@ -122,38 +124,5 @@ function moveTab(event: KeyboardEvent) {
 }
 .content {
   padding: 12px;
-}
-.item {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  min-height: 44px;
-  border-radius: 10px;
-  padding: 0 12px;
-}
-.item:hover {
-  background: var(--tint);
-}
-.item .cut {
-  flex: 1;
-}
-.item time {
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-}
-.done {
-  text-decoration: line-through;
-  color: var(--muted);
-}
-.info {
-  padding: 12px;
-  overflow-wrap: anywhere;
-}
-.info h3 {
-  margin: 12px 0 4px;
-}
-.info .btn {
-  margin-top: 20px;
 }
 </style>

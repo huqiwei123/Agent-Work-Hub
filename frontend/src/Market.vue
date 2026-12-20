@@ -112,6 +112,7 @@ async function upload() {
             </div>
             <p class="cut">{{ a.description || a.id }}</p>
             <div class="product-actions" role="group" :aria-label="a.name">
+              <button v-if="a.enabled" class="chip glass-marker" @click="s.navigate(a.id)">打开</button>
               <button v-if="a.enabled" class="chip glass-marker configure" @click="s.configureApp(a.id)">
                 配置
               </button>

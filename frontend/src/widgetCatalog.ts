@@ -21,6 +21,12 @@ export function catalog(apps: AppInfo[]) {
         { id: 'plan:month', title: '月历概览', app: app.id, size: 'medium' },
         { id: 'plan:agenda', title: '每周日程', app: app.id, size: 'large' }
       )
+    } else if (app.builtin && app.id === 'routine') {
+      entries.push(
+        { id: 'routine:progress', title: '习惯进度', app: app.id, size: 'small' },
+        { id: 'routine:today', title: '今日打卡', app: app.id, size: 'medium' },
+        { id: 'routine:week', title: '每周习惯', app: app.id, size: 'large' }
+      )
     } else if (isFeed(app)) {
       entries.push({ id: 'app:x-feed', title: '最新动态', app: app.id, size: 'medium' })
     } else {

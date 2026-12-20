@@ -1,0 +1,10 @@
+{
+  "id": "reader",
+  "name": "信息订阅",
+  "description": "聚合 RSS，离线阅读。",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "main.js",
+  "cardBackground": { "light": "cover.webp", "dark": "night.webp" },
+  "permissions": ["storage.read", "storage.write", "source.read"]
+}

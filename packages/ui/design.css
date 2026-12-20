@@ -284,22 +284,6 @@ p {
   gap: 13px;
   font-size: 14.5px;
 }
-.ask {
-  display: flex;
-  align-items: center;
-  gap: 13px;
-  background: #fffffff7;
-  box-shadow:
-    0 4px 16px #3453870b,
-    0 1px 4px #2851aa09,
-    0 12px 37px #8fb4ff10;
-  border: 1px solid #dce4f4;
-  border-radius: 16px;
-  padding: 0 15px 0 21px;
-  color: #8390a4;
-  font-size: 15px;
-  height: 68px;
-}
 .send {
   background: linear-gradient(155deg, #5985ff, #275cea);
   color: white;
@@ -447,9 +431,6 @@ p {
   }
   .date {
     margin: 8px 0 22px;
-  }
-  .ask {
-    height: 62px;
   }
   .trow {
     height: 54px;
@@ -858,7 +839,6 @@ p {
   color: #637085;
 }
 .search,
-.ask,
 .compose .muted {
   color: #68758a;
 }

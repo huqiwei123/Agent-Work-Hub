@@ -8,7 +8,7 @@ import { relative, resolve, sep } from 'node:path'
 import { appHash } from '../backend/appHash.ts'
 import { cardImageName, type Manifest } from '../packages/shared/model.ts'
 
-async function bundle(src: string, outDir: string, dev: boolean) {
+async function bundle(src: string, outDir: string, dev: boolean, builtin = false) {
   await build({
     configFile: false,
     plugins: [vue()],
@@ -19,6 +19,7 @@ async function bundle(src: string, outDir: string, dev: boolean) {
       outDir,
       emptyOutDir: true,
       minify: !dev,
+      license: builtin && !dev ? { fileName: 'THIRD-PARTY-NOTICES.md' } : false,
       lib: {
         entry: resolve(src, 'main.ts'),
         formats: ['es'],
@@ -41,7 +42,7 @@ async function buildDirectory(source: string, output: string, dev: boolean) {
   for (const dir of apps) {
     const src = resolve(source, dir.name)
     const outDir = resolve(output, dir.name)
-    await bundle(src, outDir, dev)
+    await bundle(src, outDir, dev, source === 'apps')
     const manifest: Manifest = JSON.parse(await readFile(resolve(src, 'manifest.json'), 'utf8'))
     for (const file of new Set(Object.values(manifest.cardBackground ?? {}))) {
       if (!cardImageName.test(file)) throw Error('无效的应用卡片背景文件名')

@@ -8,7 +8,8 @@ const liquid = ref<InstanceType<typeof LiquidSlide>>()
 const resize = new ResizeObserver(place)
 
 function place() {
-  const root = track.value!
+  const root = track.value
+  if (!root) return // A focused action can emit focusout during unmount.
   const current = props.actions
     ? root.querySelector('button:enabled:hover') || root.querySelector('button:focus-visible')
     : root.querySelector('[aria-pressed="true"], [aria-current="page"], [aria-selected="true"]')

@@ -3,14 +3,16 @@ import { defineStore } from 'pinia'
 import { call, useHub } from './store'
 import { shareDefaults } from './preferences'
 import { schedule } from '../../packages/shared/schedule'
-import { dayKey, type Item } from '../../packages/shared/model'
+import { dayKey, type AppCall, type AppInfo, type Item } from '../../packages/shared/model'
 import { localPlan } from '../../packages/shared/localPlan'
+import { createHabitTool, habitArgs, habitFromArgs } from '../../packages/shared/routineDraft'
 import {
   availableTools,
   findTasks,
   proposeChange,
   taskFields,
   taskLabel,
+  toolsForApp,
   type AssistantReply,
   type PlanAction,
   type TaskChange,
@@ -25,6 +27,8 @@ import type {
 } from '../../packages/shared/agent'
 
 type Message = SavedMessage & {
+  appCall?: AppCall
+  appHash?: string
   draft?: Item[]
   snapshot?: string
   change?: TaskChange
@@ -85,7 +89,17 @@ export const useAgent = defineStore('agent', () => {
   const page = ref(session('', ''))
   const side = reactive<Record<string, Session>>({})
   const selected = computed(() => (s.activeApp ? (side[s.active] ?? page.value) : page.value))
+  const sidebar = computed(() => {
+    const app = s.activeApp
+    if (app?.assistant && s.rightOpen && !s.page && !s.modal && selected.value.app === app.id) return app
+  })
   const connection = computed(() => s.connections.find((c) => c.id === selected.value.connection))
+  const tools = computed(() => {
+    const app = sidebar.value
+    if (!app || (app.id !== 'plan' && !(app.builtin && app.id === 'routine') && connection.value?.kind !== 'api')) return []
+    return toolsForApp(app)
+  })
+  const canSchedule = computed(() => tools.value.includes('plan_schedule_today') && selected.value.tools)
   function modelLabel(chat: Session) {
     if (!chat.connection) return '本地助手'
     const c = s.connections.find((c) => c.id === chat.connection)
@@ -121,7 +135,7 @@ export const useAgent = defineStore('agent', () => {
   function save(chat: Session) {
     const { id, title, updated, app, connection, model } = chat
     const messages = chat.messages.map(
-      ({ ask, answer, status, time, files, date, tool, model, change, draft }) => ({
+      ({ ask, answer, status, time, files, date, tool, model, change, draft, appCall }) => ({
         ask,
         model,
         time,
@@ -129,7 +143,7 @@ export const useAgent = defineStore('agent', () => {
         date,
         tool,
         status,
-        answer: change || draft?.length ? '未确认的草稿已失效，请重新生成。' : answer,
+        answer: change || draft?.length || appCall ? '未确认的草稿已失效，请重新生成。' : answer,
       })
     )
     return call('saveChat', plain({ id, title, updated, app, connection, model, messages }))
@@ -156,6 +170,8 @@ export const useAgent = defineStore('agent', () => {
           const m = msg as Message
           delete m.change
           delete m.draft
+          delete m.appCall
+          delete m.appHash
           if (m.status === 'pending') m.status = 'stopped'
         }
         return session(row.app, row.connection, row)
@@ -198,6 +214,14 @@ export const useAgent = defineStore('agent', () => {
     if (match) fileQuery.value = match[1].trim()
     return !!match
   }
+  function updateFile(id: string, name?: string) {
+    for (const chat of new Set([page.value, ...list.value, ...Object.values(side)])) {
+      if (!chat.files.some(f => f.id === id)) continue
+      chat.files = name ? chat.files.map(f => f.id === id ? { ...f, path: name } : f)
+        : chat.files.filter(f => f.id !== id)
+      chat.warning = ''
+    }
+  }
   watch(
     () => s.token,
     () => {
@@ -208,19 +232,20 @@ export const useAgent = defineStore('agent', () => {
         pendingPicker.value = true
         return
       }
-      const local = /^(帮我规划|帮我安排)今天的工作$/.test(s.request)
+      const local = canSchedule.value && /^(帮我规划|帮我安排)今天的工作$/.test(s.request)
       if (!local) chat.text = s.request
       void send(chat, local).catch(s.fail)
     }
   )
   watch(
-    () => s.find('plan')?.enabled,
-    (enabled) => {
-      if (enabled) return
-      for (const chat of list.value)
-        for (const msg of chat.messages) {
-          if (msg.change || msg.draft?.length) cancel(chat, msg, '工作规划已停用，草稿已失效。')
-        }
+    () => s.loaded.filter(app => app.assistant).map(app => app.hash),
+    hashes => {
+      for (const chat of list.value) {
+        if (chat.running === 'saving') continue
+        for (const msg of chat.messages)
+          if (msg.appHash && !hashes.includes(msg.appHash))
+            void cancel(chat, msg, '应用或接入设置已变化，草稿已失效。')
+      }
     }
   )
   window.desktop.listen(({ type, payload }) => {
@@ -229,9 +254,23 @@ export const useAgent = defineStore('agent', () => {
     const msg = chat?.messages.at(-1)
     if (msg?.status === 'pending') msg.answer += payload.chunk
   })
-  function prepare(msg: Message, action: PlanAction) {
-    const app = s.find('plan')
-    if (!app || !availableTools(app).includes(action.name))
+  function prepare(msg: Message, action: PlanAction | AppCall, app?: AppInfo) {
+    const current = app && s.find(app.id)
+    if (!app || !current?.enabled || !current.assistant || current.hash !== app.hash)
+      throw Error('应用或接入设置已变化，请重新提问。')
+    if ('tool' in action) {
+      if (!toolsForApp(current).some(t => typeof t !== 'string' && t.name === action.tool))
+        throw Error('应用工具不可用。')
+      if (current.builtin && current.id === 'routine' && action.tool === createHabitTool)
+        action.args = habitArgs(habitFromArgs(action.args))
+      msg.status = 'local'
+      msg.answer = ''
+      msg.appCall = action
+      msg.appHash = app.hash
+      msg.tool = action.tool
+      return
+    }
+    if (!availableTools(current).includes(action.name))
       throw Error('工作规划工具不可用，请检查应用是否已安装并授权。')
     msg.status = 'local'
     msg.tool = action.name
@@ -250,9 +289,15 @@ export const useAgent = defineStore('agent', () => {
       default:
         msg.change = proposeChange(s.items.plan, action, app.hash)
     }
+    if (msg.change || msg.draft?.length) msg.appHash = app.hash
   }
   async function send(chat: Session, scheduleLocal = false, confirmed = false) {
     if (chat.running) return
+    const app = sidebar.value
+    if (s.activeApp && (!app || chat !== selected.value)) return
+    if (scheduleLocal && !canSchedule.value) return
+    const useTools = chat.tools && tools.value.length > 0
+    const plan = useTools && app?.builtin && app.id === 'plan'
     const input = scheduleLocal ? '帮我安排今天的工作' : chat.text.trim()
     if (!input) return
     const c = s.connections.find((row) => row.id === chat.connection)
@@ -261,7 +306,7 @@ export const useAgent = defineStore('agent', () => {
     let fallback: PlanAction | undefined
     try {
       if (scheduleLocal) fallback = { name: 'plan_schedule_today', args: {} }
-      else if (chat.tools && !files.length) fallback = localPlan(input, dayKey())
+      else if (plan && !files.length) fallback = localPlan(input, dayKey())
     } catch (e) {
       chat.warning = errorText(e)
       return
@@ -269,7 +314,11 @@ export const useAgent = defineStore('agent', () => {
     if (!c && (!fallback || files.length)) {
       chat.warning = chat.connection
         ? '原连接已失效，请新建对话并选择提供商。'
-        : '请先选择模型连接，或使用本地排程。'
+        : canSchedule.value ? '请先选择模型连接，或使用本地排程。' : '请先选择模型连接。'
+      return
+    }
+    if (files.some(f => f.image) && c?.kind !== 'api') {
+      chat.warning = '引用图片需要支持图片输入的第三方 API，请更换连接或移除图片。'
       return
     }
     if (files.length && c && !consent.has(c.id)) {
@@ -293,37 +342,38 @@ export const useAgent = defineStore('agent', () => {
     chat.title ||= input.slice(0, 32)
     if (!scheduleLocal) {
       chat.text = ''
-      chat.files = files.filter((f) => f.pinned)
+      chat.files = files.filter((f) => f.pinned).map(f => ({ ...f }))
     }
     list.value = [chat, ...list.value.filter((row) => row !== chat)]
     try {
       if (page.value === chat) localStorage.setItem(scope(), chat.id)
       await save(chat)
       if (msg.status === 'stopped') return
-      if (local && fallback) return prepare(msg, fallback)
+      if (local && fallback) return prepare(msg, fallback, app)
       const turn: Turn = {
         id,
         thread: chat.id,
         model: chat.model,
         input,
-        active: chat.app || 'bot',
+        active: app?.id ?? 'bot',
+        appHash: app?.hash,
         instructions: s.instructionsFor(chat.connection),
         history,
         files,
-        tools: chat.tools,
+        tools: useTools,
       }
       const reply: AssistantReply & { model?: string } = await call('assistant', chat.connection, plain(turn))
       if (chat.running !== id || msg.status !== 'pending') return
       if (reply.model) msg.model = reply.model
-      if ('action' in reply) return prepare(msg, reply.action)
-      if (fallback) return prepare(msg, fallback)
+      if ('action' in reply) return prepare(msg, reply.action, app)
+      if (fallback) return prepare(msg, fallback, app)
       if (
         /记下了|已(?:经)?(?:为你|帮你|为您)?(?:记下|添加|创建|安排|保存|更新|修改|记录|设置|写入|加入|登记)/.test(
           reply.text
         )
       ) {
         msg.status = 'local'
-        msg.answer = '模型没有调用工具，工作规划未更改。请说明任务标题、日期和时间。'
+        msg.answer = plan ? '模型没有调用工具，工作规划未更改。请说明任务标题、日期和时间。' : '模型没有调用工具，未执行应用操作。'
       } else {
         msg.status = 'chat'
         msg.answer = reply.text
@@ -351,15 +401,29 @@ export const useAgent = defineStore('agent', () => {
   }
   function cancel(chat: Session, msg: Message, answer: string) {
     msg.change = msg.draft = undefined
+    msg.appCall = msg.appHash = undefined
     msg.answer = answer
     return save(chat)
   }
   async function confirm(chat: Session, msg: Message) {
-    if (chat.running || (!msg.change && !msg.draft?.length)) return
+    const app = sidebar.value
+    if (chat.running || !app || app.id !== chat.app || app.hash !== msg.appHash) return
+    if (!msg.appCall && !msg.change && !msg.draft?.length) return
     chat.running = 'saving'
     msg.error = ''
     try {
-      if (msg.change) {
+      if (msg.appCall) {
+        const action = msg.appCall
+        msg.appCall = undefined
+        msg.appHash = undefined
+        msg.answer = '正在等待应用返回结果…'
+        try {
+          msg.answer = await call('confirmAppTool', app.id, app.hash, plain(action))
+        } catch (error) {
+          msg.status = 'error'
+          msg.answer = errorText(error)
+        }
+      } else if (msg.change) {
         const fields = taskFields(msg.change.fields)
         s.items.plan = await call('confirmTask', plain({ ...msg.change, fields }))
         s.date = msg.date = fields.date
@@ -375,6 +439,7 @@ export const useAgent = defineStore('agent', () => {
         msg.answer = '已在工作规划中更新 ' + change.draft.length + ' 项任务的时间。'
         msg.draft = undefined
       }
+      msg.appHash = undefined
       await save(chat)
     } catch (e) {
       msg.error = errorText(e)
@@ -384,12 +449,15 @@ export const useAgent = defineStore('agent', () => {
   }
   return {
     fileSearch,
+    updateFile,
     fileQuery,
     pendingPicker,
     list,
     loaded,
     page,
     selected,
+    tools,
+    canSchedule,
     connection,
     reveal,
     load,
