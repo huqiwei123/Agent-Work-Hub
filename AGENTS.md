@@ -25,7 +25,7 @@ Agent-Work-Hub/
 
 ## 技术架构（长期记忆）
 
-- **桌面与交付**。采用 Electron + TypeScript。pnpm workspace 管理模块，electron-vite 构建，electron-builder 打包。首版通过 GitHub Releases 分发 Windows x64 安装包，核心功能离线可用。
+- **桌面与交付**。采用 Electron + TypeScript。pnpm workspace 管理模块，electron-vite 构建，electron-builder 打包。首版通过 GitHub Releases 分发 Windows x64 和 macOS arm64、x64 安装包，核心功能离线可用。
 - **模块边界**。`frontend/` 使用 Vue 3 + Pinia 构建工作台。`backend/` 管理 Electron 主进程、预加载脚本和 Node.js 本地服务（`utilityProcess`），通过受限的 Electron IPC 通信。
 - **应用来源**。只有「官方应用」和「本地应用」。官方应用来自安装目录的 `resources/builtin-apps/`，由宿主标记为 `builtin`。工作规划（`plan`）、习惯打卡（`routine`）、笔记本（`notebook`）、灵感收集（`ideas`）、信息订阅（`reader`）、灵感白板（`whiteboard`）、项目管理（`projects`）、开发工具箱（`devtools`）、个人记账（`ledger`）、浏览器（`browser`）和密码箱（`vault`）随软件提供，常驻「我的应用」，不可卸载、移除或撤销授权。上传或创建的应用属于本地应用。X（`x-feed`）不随软件分发，也不自动导入，需上传应用包并确认安装，可卸载和移除。
 - **浏览器与密码箱**。浏览器的地址栏属于内置应用。主进程 `backend/browser.ts` 在独立沙箱视图中打开 HTTP 和 HTTPS 网页，按工作空间在本机使用持久化分区。网页不接入 SDK。隔离预加载 `backend/login.ts` 仅在用户提交 HTTPS 主页面的标准密码表单时请求宿主确认，用户同意后才读取本次账号和密码。主进程按当前主框架确定网站来源，仅将待核对的凭证交给官方密码箱。密码箱用 Web Crypto 从独立主密码派生不可导出的密钥，整库加密后通过 SDK 存入 `.awh/data/vault/data.db`。切走、锁屏、休眠或闲置五分钟后锁定。两个应用均不接入智能体。见[浏览器与密码箱](docs/design/浏览器与密码箱.md)。
@@ -88,7 +88,7 @@ Agent-Work-Hub/
 - 开发时在仓库根目录执行 `pnpm dev` 或双击 `dev.cmd`。工作台使用 Vite 热更新，后台和预加载使用 electron-vite 的 `--watch`。开发预览使用独立配置和默认工作空间 `AWH Dev Workspace`。
 - `scripts/bundles.ts` 在开发时监听 `apps/`、`local-apps/` 和 `packages/`。官方应用、清单模板和 X 校验值在开发时输出到 `build/dev/`，正式构建由 `pnpm apps` 输出到 `build/`。X 单独生成到 `build/local-apps/x-feed/`，源码变更不会覆盖工作空间内的副本。
 - **集中测试**。日常小改动只核对代码差异，默认不逐项运行检查、测试、构建或桌面回归。多个功能完成后统一验证一次，用户明确要求立即测试时按指定范围执行。
-- 集中验证顺序为 `pnpm check`、`pnpm test`、`pnpm build`、`pnpm e2e`。桌面回归测试使用独立临时工作空间。通过 `pnpm release:win` 生成本地安装包，默认不发布。
+- 集中验证顺序为 `pnpm check`、`pnpm test`、`pnpm build`、`pnpm e2e`。桌面回归测试使用独立临时工作空间。通过 `pnpm release:win` 生成 Windows 安装包，在 Mac 上通过 `pnpm release:mac` 生成 Apple 芯片和 Intel 两种磁盘映像。默认只在本机打包。
 - 使用清晰的 Conventional Commits 提交信息。
 
 ## Git 分支与版本发布（长期规则）
