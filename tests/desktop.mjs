@@ -864,6 +864,15 @@ async function checkDialogGlass(dialog) {
   assert.deepEqual(await surface(), before)
 }
 async function checkMarketGlass() {
+  await page.mouse.move(0, 0)
+  const controls = await page.locator('.market .titlebar button, .market .switch .search').evaluateAll((items) =>
+    items.map((el) => {
+      const style = getComputedStyle(el)
+      return style.backgroundColor.startsWith('rgba(') && style.backdropFilter.includes('blur') &&
+        style.boxShadow.includes('inset') && style.borderRadius === '12px'
+    })
+  )
+  assert.ok(controls.length === 4 && controls.every(Boolean), 'Market controls should retain translucent glass in both themes')
   const cards = await page.locator('.market .product').evaluateAll((items) =>
     items.map((item) => {
       const glass = getComputedStyle(item, '::before')
