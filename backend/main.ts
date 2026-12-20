@@ -1,17 +1,37 @@
-import { app, BrowserWindow, screen, dialog, ipcMain, protocol, shell, utilityProcess } from 'electron'
+import {
+  app,
+  BrowserWindow,
+  screen,
+  dialog,
+  ipcMain,
+  protocol,
+  shell,
+  nativeTheme,
+  utilityProcess,
+} from 'electron'
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
+import type { AppInfo } from '../packages/shared/model'
+import { FeedAccess } from './feedAccess'
+import { feedId, isFeed } from '../packages/shared/feed'
 import { AppViews } from './views'
+import { Connections } from './connections'
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'awh', privileges: { standard: true, secure: true, supportFetchAPI: true } },
 ])
 const testRoot = process.env.AWH_TEST_ROOT
+const devURL = !app.isPackaged && process.env.ELECTRON_RENDERER_URL
 if (testRoot && !app.isPackaged) app.setPath('userData', testRoot)
+else if (devURL) {
+  const profile = join(app.getPath('appData'), 'AWH Development')
+  mkdirSync(profile, { recursive: true })
+  app.setPath('userData', profile)
+}
 const device = app.getPath('userData')
 const current = join(device, 'workspace.txt')
 const builtin = join(
-  app.isPackaged ? process.resourcesPath : join(app.getAppPath(), 'build'),
+  app.isPackaged ? process.resourcesPath : join(app.getAppPath(), devURL ? 'build/dev' : 'build'),
   'builtin-apps'
 )
 async function choose() {
@@ -25,40 +45,16 @@ async function choose() {
     app.quit()
   }
 }
-async function chat(config: { url: string; model: string; key: string }, text: string) {
-  const url = new URL(config.url)
-  if (
-    url.protocol !== 'https:' &&
-    !(url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))
-  )
-    throw Error('请使用 HTTPS 或本机地址')
-  const response = await fetch(url, {
-    method: 'POST',
-    redirect: 'error',
-    signal: AbortSignal.timeout(60000),
-    headers: {
-      'Content-Type': 'application/json',
-      ...(config.key ? { Authorization: 'Bearer ' + config.key } : {}),
-    },
-    body: JSON.stringify({
-      model: config.model,
-      messages: [{ role: 'user', content: text }],
-      stream: false,
-    }),
-  })
-  if (!response.ok) throw Error('模型请求失败 ' + response.status)
-  const message = ((await response.json()) as any).choices?.[0]?.message?.content
-  if (typeof message !== 'string') throw Error('模型返回的内容格式不正确')
-  return message
-}
 async function start() {
   const root =
     testRoot && !app.isPackaged
       ? testRoot
       : existsSync(current)
         ? readFileSync(current, 'utf8')
-        : join(app.getPath('documents'), 'AWH Workspace')
+        : join(app.getPath('documents'), devURL ? 'AWH Dev Workspace' : 'AWH Workspace')
   mkdirSync(root, { recursive: true })
+  const icon = join(app.getAppPath(), devURL ? 'frontend/public/icon.png' : 'out/renderer/icon.png')
+  if (!app.isPackaged) app.dock?.setIcon(icon)
   const { width, height } = screen.getPrimaryDisplay().workAreaSize
   const win = new BrowserWindow({
     width: Math.min(width, 1440),
@@ -68,7 +64,7 @@ async function start() {
     frame: false,
     backgroundColor: '#ffffff',
     show: false,
-    icon: join(app.getAppPath(), 'out/renderer/icon.png'),
+    icon,
     webPreferences: {
       sandbox: true,
       nodeIntegration: false,
@@ -76,7 +72,11 @@ async function start() {
       preload: join(import.meta.dirname, '../preload/index.cjs'),
     },
   })
+  const connections = new Connections(device)
   const service = utilityProcess.fork(join(import.meta.dirname, 'service.js'))
+  const boundsFile = join(device, 'window-bounds.json')
+  let rememberBounds = false
+  let restored = false
   const pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>()
   let seq = 0,
     dead = false
@@ -90,10 +90,21 @@ async function start() {
   function emit(type: string, payload: any) {
     if (!win.isDestroyed()) win.webContents.send('event', { type, payload })
   }
-  const views = new AppViews(win, request, emit)
+  const feed = new FeedAccess(device, root)
+  const views = new AppViews(win, request, emit, root)
+  ipcMain.handle('feed', (event, method, data) => {
+    const entry = views.owner(event.sender)
+    if (event.senderFrame !== event.sender.mainFrame || !isFeed(entry.info)) throw Error('无订阅权限')
+    return feed.read(method, data)
+  })
+  function syncViews(apps: AppInfo[]) {
+    const hadFeed = views.entries.has(feedId)
+    views.sync(apps)
+    if (hadFeed && !views.entries.has(feedId)) feed.reset()
+  }
   service.on('message', ({ seq, data, event, error }) => {
     if (event) {
-      if (event === 'catalog') views.sync(data.apps)
+      if (event === 'catalog') syncViews(data.apps)
       emit(event, data)
       return
     }
@@ -109,11 +120,28 @@ async function start() {
     emit('error', '本地服务已退出，请重启软件')
   })
   win.on('close', () => {
+    if (rememberBounds) {
+      try {
+        writeFileSync(boundsFile, JSON.stringify(win.getNormalBounds()))
+      } catch (e) {
+        console.error('无法保存窗口位置', e)
+      }
+    }
     for (const key of views.entries.keys()) views.close(key)
-    service.kill()
+    feed.reset()
+    void request('cancelAll').catch(() => {}).finally(() => setTimeout(() => service.kill(), 600))
   })
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-  win.webContents.on('will-navigate', (e) => e.preventDefault())
+  win.webContents.on('will-navigate', (e) => {
+    if (!devURL || e.url !== new URL(devURL).href) e.preventDefault()
+  })
+  // Child views belong to the current renderer session, including during development reloads.
+  win.webContents.on('did-start-loading', () => {
+    feed.reset()
+    connections.reset()
+    void request('cancelAll').catch(() => {})
+    for (const key of views.entries.keys()) views.close(key)
+  })
   await request('init', root, builtin, device)
   ipcMain.handle('host', async (e, action, ...args) => {
     if (e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame)
@@ -126,6 +154,9 @@ async function start() {
       case 'max':
         win.isMaximized() ? win.unmaximize() : win.maximize()
         return
+      case 'reload':
+        win.webContents.reload()
+        return
       case 'quit':
         win.close()
         return
@@ -133,19 +164,146 @@ async function start() {
         return choose()
       case 'folder':
         return shell.openPath(id === 'apps' ? join(root, '.awh', 'apps') : root)
+      case 'importApp': {
+        const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+          title: '上传到本地应用市场',
+          buttonLabel: '上传应用',
+          properties: ['openFile'],
+          filters: [
+            { name: '应用脚本或清单（.js、manifest.json）', extensions: ['js', 'json'] },
+          ],
+        })
+        if (canceled || !filePaths.length) return null
+        const result = await request('importApp', filePaths[0])
+        syncViews(result.catalog.apps)
+        return result
+      }
       case 'name':
         return process.env.USERNAME || '我'
       case 'open':
         return views.open(id)
       case 'place':
         return views.place(id, data)
+      case 'planBackdrop': {
+        const plan = views.entries.get('plan')
+        if (!plan?.info.builtin || !plan.view.getVisible()) return ''
+        const frame = await plan.view.webContents.capturePage()
+        return frame.isEmpty() ? '' : 'data:image/jpeg;base64,' + frame.toJPEG(85).toString('base64')
+      }
       case 'close':
         return views.close(id)
       case 'tell':
+        if (data === 'assistant-tool') throw Error('应用工具需要用户确认。')
         return views.tell(id, data, value)
+      case 'feedConfig':
+      case 'feedAuthorize':
+      case 'feedCancel': {
+        if (!isFeed(views.entries.get(feedId)?.info)) throw Error('X 已停用')
+        if (action === 'feedCancel') return feed.cancel()
+        if (action === 'feedAuthorize') return feed.authorize(id)
+        return feed.configure(id, data === true)
+      }
+      case 'connections':
+        return connections.list()
+      case 'saveConnection':
+        if (id.kind !== 'api') id.path = (await request('detect', id.kind, id.path)).path
+        return connections.save(id)
+      case 'deleteConnection':
+        return connections.remove(id)
+      case 'pickProgram': {
+        const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+          title: '选择 CLI 程序',
+          properties: ['openFile'],
+        })
+        if (!canceled) return filePaths[0]
+        return
+      }
+      case 'uploadFiles': {
+        const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+          title: '上传到文件中心', buttonLabel: '上传', properties: ['openFile', 'multiSelections'],
+        })
+        if (!canceled) return request('uploadFiles', filePaths)
+        return
+      }
+      case 'saveFileAs': {
+        const { name } = await request('fileInfo', id)
+        const result = await dialog.showSaveDialog(win, { title: '另存为', defaultPath: name })
+        if (!result.canceled && result.filePath) {
+          await request('saveFileAs', id, result.filePath)
+          return true
+        }
+        return false
+      }
+      case 'testConnection':
+        return request('testConnection', connections.resolve(id))
       case 'model':
-        return chat(id, data)
+      case 'assistant':
+        if (typeof id !== 'string') throw Error('请选择已保存的连接')
+        if (action === 'assistant' && data.active !== 'bot') views.active(data.active, data.appHash)
+        return request(action, connections.resolve(id), data, value)
+      case 'detect':
+      case 'codexPrograms':
+      case 'cliModels':
+      case 'files':
+      case 'previewFile':
+      case 'renameFile':
+      case 'deleteFile':
+      case 'history':
+      case 'saveChat':
+      case 'deleteChat':
+      case 'stopChat':
+        return request(action, ...args)
+      case 'confirmAppTool':
+        return views.confirmTool(id, data, value)
+      case 'confirmSchedule':
+      case 'confirmTask': {
+        views.active('plan', id.hash)
+        const rows = await request(action, id)
+        views.tell('plan', 'refresh', rows)
+        views.tell('plan', 'show-date', action === 'confirmTask' ? id.fields.date : id.day)
+        return rows
+      }
+      case 'theme':
+        if ((id === 'dark' || id === 'light' || id === 'system') && typeof data === 'boolean') {
+          nativeTheme.themeSource = id
+          views.setTheme(data, value === true)
+        }
+        return
+      case 'zoom':
+        if ([90, 100, 110, 125].includes(id)) win.webContents.setZoomFactor(id / 100)
+        return
+      case 'windowPreference':
+        rememberBounds = id === true
+        if (rememberBounds && !restored && existsSync(boundsFile)) {
+          try {
+            const rect = JSON.parse(readFileSync(boundsFile, 'utf8'))
+            if ([rect.x, rect.y, rect.width, rect.height].every(Number.isSafeInteger)) {
+              const area = screen.getDisplayMatching(rect).workArea
+              const w = Math.min(rect.width, area.width),
+                h = Math.min(rect.height, area.height)
+              if (w > 0 && h > 0)
+                win.setBounds({
+                  width: w,
+                  height: h,
+                  x: Math.max(area.x, Math.min(rect.x, area.x + area.width - w)),
+                  y: Math.max(area.y, Math.min(rect.y, area.y + area.height - h)),
+                })
+            }
+          } catch (e) {
+            console.warn('无法恢复窗口位置', e)
+          }
+        }
+        restored = true
+        return
+      case 'widgetCheck': {
+        const rows = await request('widgetCheck', id, data, value)
+        views.tell(id, 'refresh', rows)
+        emit('changed', id)
+        return
+      }
+      case 'widgetSummary':
       case 'settings':
+      case 'widgets':
       case 'get':
         return request(action, ...args)
       case 'put': {
@@ -155,9 +313,11 @@ async function start() {
       }
       case 'scan':
       case 'create':
+      case 'removeApp':
       case 'toggle': {
         const catalog = await request(action, ...args)
-        views.sync(catalog.apps)
+        syncViews(catalog.apps)
+        if (id === feedId && (action === 'removeApp' || (action === 'toggle' && !value))) feed.reset(true)
         return catalog
       }
       default:
@@ -165,8 +325,7 @@ async function start() {
     }
   })
   win.once('ready-to-show', () => win.show())
-  if (process.env.ELECTRON_RENDERER_URL && !app.isPackaged)
-    await win.loadURL(process.env.ELECTRON_RENDERER_URL)
+  if (devURL) await win.loadURL(devURL)
   else await win.loadFile(join(app.getAppPath(), 'out/renderer/index.html'))
 }
 app.on('window-all-closed', () => app.quit())

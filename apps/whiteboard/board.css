@@ -1,0 +1,63 @@
+.board {
+  position: relative; width: 100%; height: 100%; background: light-dark(#fbfcff,#171e2b);
+  --grid: light-dark(#ced5e3, #394357); --edge: 16px; --gap: 7px;
+}
+.canvas { display: block; width: 100%; height: 100%; touch-action: none; user-select: none; outline: 0 }
+.canvas :deep([data-node]) { cursor: move }
+.drawing .canvas, .drawing .canvas :deep([data-node]) { cursor: crosshair }
+.panning .canvas, .panning .canvas :deep([data-node]) { cursor: grab }
+.panning.down .canvas { cursor: grabbing }
+.board-input {
+  position: absolute; transform-origin: top left; margin: 0; resize: none; padding: 10px 13px; border: 1px solid var(--blue);
+  border-radius: 3px; line-height: 1.4; max-width: none; font-family: sans-serif; overflow-wrap: anywhere;
+}
+.floating, .inspector {
+  border-radius: 15px; padding: 5px;
+  background: color-mix(in srgb, var(--paper) 94%, transparent);
+  backdrop-filter: blur(16px); border: 1px solid var(--border); box-shadow: 0 2px 4px #0b193309, 0 6px 22px #11192b0e;
+}
+.upper, .bottom-left, .bottom-right, .inspector, .toolbelt, .minimap { position: absolute }
+.upper { top: var(--edge); left: var(--edge); right: var(--edge); pointer-events: none; gap: var(--gap) }
+.upper > .floating { pointer-events: auto }
+.upper .title { min-width: 0; gap: 4px }
+.upper .board-select { padding-left: 8px; max-width: 270px; min-height: 34px }
+.board-select svg:first-child { color: var(--blue) }
+.board-select svg:last-child { width: 14px; color: var(--muted) }
+.upper .action { padding: 0 11px }
+.toolbelt {
+  display: flex; flex-direction: column; left: var(--edge); top: 50%; gap: 3px;
+  transform: translateY(-50%); max-height: calc(100% - 160px); scrollbar-width: none;
+}
+.toolbelt button { width: 38px; min-height: clamp(32px, 5.7vh, 40px); position: relative }
+.toolbelt svg { width: 19px; height: 19px }
+.toolbelt small { position: absolute; bottom: 1px; right: 3px; font-size: 8px; color: var(--muted) }
+.toolbelt button[aria-pressed=true] { background: var(--accent); color: #fff }
+.toolbelt button[aria-pressed=true] small { color: #ffffffb3 }
+.bottom-left, .bottom-right { bottom: var(--edge) }
+.bottom-left { left: var(--edge) }
+.bottom-right { right: var(--edge) }
+.bottom-right .toggle-set { padding: 0; color: inherit; background: transparent }
+.num { width: 53px }
+.inspector { right: var(--edge); top: 80px; max-height: calc(100% - 165px); padding: 15px }
+.minimap { right: var(--edge); bottom: 72px; width: 190px; height: 117px; cursor: crosshair }
+.inspector ~ .minimap { display: none }
+.hint { pointer-events: none; position: absolute; left: 50%; top: 47%; text-align: center; transform: translate(-50%, -50%); align-items: center; gap: 8px }
+.hint p { color: var(--muted); font-size: 13px }
+.hint .line { margin-top: 12px; pointer-events: auto; justify-content: center }
+.sketch { display: flex; gap: 8px; color: var(--blue); margin: 0 0 14px }
+.sketch svg { width: 52px; height: 52px; stroke-width: 1.2; transform: rotate(-9deg) }
+.sketch svg:first-child { margin-top: 14px; fill: #fff09e; color: #cb9131 }
+.sketch svg:nth-child(2) { width: 35px; color: var(--muted); margin-top: 7px; transform: rotate(12deg) }
+.sketch svg:last-child { fill: #cec5ff; color: #8269db; transform: rotate(10deg) }
+.board-row { border-bottom: 1px solid var(--hair); padding-bottom: 12px }
+.presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px }
+.presets button { padding: 8px 6px; text-align: center; font-size: 12px }
+.presets button[aria-pressed=true] { outline: 2px solid var(--blue); outline-offset: -2px }
+.presets svg { width: 100%; display: block; margin-bottom: 7px }
+kbd { font-family: var(--mono); background: var(--soft); padding: 2px 7px; border-radius: 4px }
+@media (max-width: 640px) {
+  .board { --edge: 8px; --gap: 4px }
+  .upper .title .icon-btn, .hint p { display: none }
+  .inspector { width: 210px; padding: 10px }
+  .bottom-right, .bottom-left { gap: 0 }
+}

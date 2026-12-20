@@ -1,0 +1,23 @@
+import type { AppInfo } from './model.ts'
+import type { Board } from '../../apps/whiteboard/scene.ts'
+
+export const creativeApps = ['ideas', 'reader', 'whiteboard', 'projects', 'devtools', 'ledger']
+
+export function isCreativeApp(info: AppInfo) {
+  return info.builtin && info.enabled && creativeApps.includes(info.id)
+}
+export function usesImages(info: AppInfo) {
+  return isCreativeApp(info) && (info.id === 'ideas' || info.id === 'whiteboard')
+}
+export const mediaPrefix = 'awh://app/media/'
+export const mediaKey = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+export type Source = { url: string; text: string }
+export type BoardReference = Pick<Board, 'id' | 'name'> & { count: number; elements?: Board['elements'] }
+export type BuiltinActions = {
+  whiteboards: { request: string[] | null; result: BoardReference[] }
+  source: { request: string; result: Source }
+  picture: { request: string; result: string }
+  open: { request: string; result: void }
+  export: { request: { name: string; content: string | Uint8Array }; result: boolean }
+  image: { request: Uint8Array; result: string }
+}

@@ -1,0 +1,57 @@
+.net { padding: 4px 11px 12px }
+.net b { display: block; margin-top: 2px; font-size: 19px; letter-spacing: -.5px; overflow-wrap: anywhere }
+.account-row .rail-link { align-items: flex-start }
+.account-row .mini-dot { margin-top: 6px }
+.account-row small { font-weight: 450; overflow-wrap: anywhere; white-space: normal }
+.account-row .icon-btn { color: var(--muted); opacity: .2 }
+.account-row:hover .icon-btn, .account-row:focus-within .icon-btn { opacity: 1 }
+.book-scroll { padding: 3px var(--gutter) 32px }
+.totals { display: grid; gap: 14px; grid-template-columns: 1.13fr 1fr 1fr }
+.totals > div { padding: clamp(16px,2vw,26px); color: var(--muted); font-size: 13.5px }
+.totals strong { display: block; color: var(--ink); font-size: clamp(19px,2.1vw,31px); font-weight: 640; letter-spacing: -.5px; margin-top: 15px; overflow-wrap: anywhere }
+.totals .net-card {
+  position: relative; isolation: isolate; overflow: hidden; color: #ecfff9; border-radius: 16px;
+  background: linear-gradient(118deg,#167864,#188b77); box-shadow: 0 4px 14px #106d5314;
+}
+.net-card::after {
+  position: absolute; content: ''; z-index: -1; inset: -30%; opacity: .25; transform: rotate(-22deg);
+  background: repeating-radial-gradient(ellipse at 60% 130%, transparent 0 9px,#c3ffe581 9px 10px);
+  mask-image: linear-gradient(60deg, transparent 38%,black);
+}
+.net-card strong { color: #fff }
+.income-tile svg, .income { color: var(--positive) }
+.expense-tile svg { color: #e17c4f }
+.entry-filters { margin: 23px 0 15px }
+.due-banner { margin-top: 16px; padding: 12px 15px; width: 100%; border-radius: 11px; color: var(--blue); background: var(--tint); font-size: 13px }
+.detail-filter { margin: 0 0 14px; font-size: 13px }
+.detail-filter select { padding: 7px 9px; font-size: 13px }
+.detail-filter :deep(.wheel-field) { display: flex; gap: 8px; align-items: center }
+.entry-table { overflow: hidden }
+.day-label { padding: 10px 20px; font-size: 13px; color: var(--muted); background: color-mix(in srgb, var(--chrome) 60%, var(--paper)) }
+.entry-row { margin: 0 19px; min-height: 64px; border-bottom: 1px solid var(--hair) }
+.entry-row:last-child { border-bottom: none }
+.entry-row > button:first-child { gap: 13px; min-height: 62px; text-align: left }
+.entry-row .cut { display: block; font-weight: 550 }
+.entry-row small.cut { margin-top: 3px; font-weight: 400 }
+.transfer-icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 12px; color: #5385e9; background: #5385e91a }
+.row-cash { font-size: 15px; font-weight: 600 }
+.reconcile:not([aria-pressed=true]) { opacity: .5; color: var(--muted) }
+.no-money { min-height: min(385px, 60vh) }
+.wallet-art {
+  width: 86px; height: 67px; display: grid; place-items: center; transform: rotate(-8deg);
+  color: white; background: linear-gradient(145deg, #42b89e,#16765f); margin-bottom: 14px; border-radius: 15px;
+  box-shadow: 0 8px 18px #17a79027, inset 1px 2px 2px #ffffff47, 6px -6px #fbd58a, 10px -10px #729ee1;
+}
+.wallet-art svg { width: 33px; height: 33px }
+.scheduled { padding: 18px }
+.scheduled p { font-size: 13px; margin-top: 4px }
+.month-picker.glass-track { display: grid; grid-template-columns: repeat(4,1fr) }
+@media (max-width: 650px) {
+  .totals { grid-template-columns: 1fr 1fr; gap: 10px }
+  .totals strong { margin-top: 6px }
+  .net-card { grid-column: 1 / -1 }
+  .entry-filters .find-box { flex: 1 }
+  .entry-filters .toggle-set { padding: 2px }
+  .entry-filters .toggle-set button { padding: 0 7px }
+  .entry-row { margin-inline: 12px }
+}

@@ -8,10 +8,18 @@ files:
 extraResources:
   - from: build/builtin-apps
     to: builtin-apps
+  - from: build/x-feed.sha256
+    to: x-feed.sha256
+  - from: build/templates
+    to: templates
+mac:
+  artifactName: Agent-Work-Hub-${version}-mac-${arch}.${ext}
+  icon: resources/icon.png
 win:
   icon: resources/icon.png
   signExecutable: false
 nsis:
+  artifactName: Agent-Work-Hub-${version}-win-${arch}.${ext}
   oneClick: false
   allowToChangeInstallationDirectory: true
   deleteAppDataOnUninstall: false

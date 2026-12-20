@@ -1,41 +1,35 @@
 <script setup lang="ts">
 import I from '../../packages/ui/Icon.vue'
-import TaskRow from '../../packages/ui/TaskRow.vue'
-import { dayKey, offset, week, weekdays, tags, type Item } from '../../packages/shared/model'
-import { ref, computed } from 'vue'
+import PlanCalendar from './PlanCalendar.vue'
+import { defaults } from './calendar'
+import { dayKey, type Item } from '../../packages/shared/model'
+import { ref, onUnmounted } from 'vue'
 const p = defineProps<{ items: Item[]; save: (items: Item[]) => Promise<boolean> }>()
-const date = ref(dayKey()),
-  tab = ref(0),
-  layout = ref('list'),
-  sort = ref(false),
-  collapsed = ref(false)
-const rows = computed(() =>
-  p.items
-    .filter((t) => tab.value !== 0 || t.date === date.value)
-    .sort((a, b) =>
-      sort.value ? (a.tag || 0) - (b.tag || 0) : (a.date + a.time).localeCompare(b.date + b.time)
-    )
-)
-const groups = computed(() =>
-  tab.value === 2
-    ? tags.map((t, i) => ({ label: t[0], items: rows.value.filter((x) => x.tag === i) }))
-    : ['待完成', '已完成'].map((label, i) => ({
-        label,
-        items: rows.value.filter((t) => !!t.done === !!i),
-      }))
-)
-function windowAction() {
-  window.awh.request('assistant')
-}
+const settings = ref(defaults)
+const saving = ref(false)
+const calendar = ref<InstanceType<typeof PlanCalendar>>()
+const date = ref(dayKey())
+onUnmounted(window.awh.listen(({ type, payload }) => {
+  if (type === 'plan-settings') settings.value = payload
+  if (type === 'plan-schedule') calendar.value?.plan(payload)
+  if (type === 'show-date') date.value = payload
+}))
 function edit(task?: Item) {
-  window.awh.request('edit', task || { date: date.value })
+  window.awh.request('edit', task ? { ...task } : { date: date.value })
+}
+async function update(changes: Item[]) {
+  if (saving.value) return false
+  saving.value = true
+  try {
+    const changed = Date.now()
+    const byId = new Map(changes.map(t => [t.id, { ...t, changed }]))
+    return await p.save(p.items.map(t => byId.get(t.id) ?? t))
+  } finally {
+    saving.value = false
+  }
 }
 function toggle(t: Item) {
-  p.save(p.items.map((x) => (x.id === t.id ? { ...x, done: !x.done } : x)))
-}
-function setLayout(value: string) {
-  if (value === 'calendar') window.awh.request('calendar', date.value)
-  else layout.value = value
+  update([{ ...t, done: !t.done }])
 }
 </script>
 <template>
@@ -45,73 +39,43 @@ function setLayout(value: string) {
       <div class="sp"></div>
       <button class="btn primary" @click="edit()"><I name="plus" :size="17" />新建任务</button>
     </div>
-    <div class="switch">
-      <button
-        v-for="(text, i) in ['我的一天', '全部任务', '项目']"
-        :key="text"
-        :class="{ chosen: tab === i }"
-        @click="tab = i"
-      >
-        {{ text }}
-      </button>
-      <div class="sp"></div>
-      <div class="r viewtoggle">
-        <button
-          v-for="(mode, i) in ['list', 'columns', 'calendar']"
-          :key="mode"
-          :title="['列表', '分栏', '打开日历'][i]"
-          :class="{ mode: layout === mode }"
-          @click="setLayout(mode)"
-        >
-          <I :name="mode" :size="17" />
-        </button>
-      </div>
-    </div>
-    <template v-if="tab === 0">
-      <div class="r month">
-        {{ date.slice(0, 4) }} 年 {{ +date.slice(5, 7) }} 月
-        <label class="datepick"
-          ><I name="down" :size="15" /><input v-model="date" type="date" aria-label="选择日期"
-        /></label>
-        <div class="sp"></div>
-        <div class="r chevs">
-          <button title="上周" @click="date = offset(date, -7)"><I name="left" :size="16" /></button
-          ><button @click="date = dayKey()">今天</button
-          ><button title="下周" @click="date = offset(date, 7)"><I name="right" :size="16" /></button>
-        </div>
-      </div>
-      <div class="week r">
-        <div v-for="(d, i) in week(date)" :key="d" class="datecell" :class="{ today: date === d }">
-          <button @click="date = d">
-            周{{ weekdays[i] }}<b>{{ +d.slice(8) }}</b>
-          </button>
-        </div>
-      </div></template
-    >
-    <div :class="{ split: layout === 'columns', gapTop: tab !== 0 }">
-      <div v-for="(g, i) in groups" :key="g.label">
-        <div class="section" :class="{ sec2: i > 0 }">
-          <button v-if="i === 1 && tab !== 2" @click="collapsed = !collapsed" aria-label="展开或折叠">
-            <I :name="collapsed ? 'right' : 'down'" :size="16" />
-          </button>
-          <h2>{{ g.label }}</h2>
-          <span class="count">{{ g.items.length }}</span>
-          <div class="sp"></div>
-          <div v-if="!i" class="tool">
-            <button :class="{ blue: sort }" @click="sort = !sort" title="按分类排序">
-              <I name="filter" /></button
-            ><button @click="windowAction()" title="使用助手规划"><I name="spark" /></button>
-          </div>
-        </div>
-        <template v-if="!(i === 1 && collapsed && tab !== 2)"
-          ><div v-for="t in g.items" :key="t.id">
-            <small v-if="tab">{{ t.date }}</small
-            ><TaskRow :item="t" detail @toggle="toggle(t)" @edit="edit(t)" />
-          </div>
-          <div v-if="!g.items.length" class="muted empty">暂无任务</div></template
-        >
-        <button v-if="i === 0" class="r add" @click="edit()"><I name="plus" />添加待办</button>
-      </div>
-    </div>
+    <PlanCalendar ref="calendar" v-model="date" :items="items" :settings="settings" :saving="saving"
+      :update="update" @toggle="toggle" @edit="edit" />
   </section>
 </template>
+
+<style scoped>
+.planner {
+  --muted: light-dark(#475670, #c1cce1);
+  --border: light-dark(#20375826, #e1ebff2b);
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  padding: 0 clamp(18px, 2.55vw, 46px);
+  color: light-dark(#1d273a, #f1f5ff);
+  font-variant-numeric: tabular-nums;
+  --paper: light-dark(#fff, #232b39);
+  background:
+    linear-gradient(145deg, light-dark(#f7faffaa, #081226eb) 20%,
+      light-dark(#f7faff73, #081226d6) 55%, light-dark(#f7faffb3, #081226c5)),
+    url('./desk.webp') 88% center / cover no-repeat;
+  background-attachment: fixed;
+}
+.titlebar {
+  flex: none;
+  height: clamp(64px, 8vh, 82px);
+  border-bottom: 1px solid var(--border);
+  gap: 18px;
+}
+.titlebar h1 {
+  white-space: nowrap;
+  font-size: clamp(21px, 2.15vw, 27px);
+}
+.titlebar button {
+  white-space: nowrap;
+}
+@media (max-width: 700px) {
+  .titlebar { gap: 6px }
+  .titlebar .primary { padding-inline: 10px }
+}
+</style>

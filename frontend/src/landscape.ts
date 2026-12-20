@@ -21,8 +21,8 @@ export function mountains() {
   }
   let body = '',
     defs = ''
-  let shapes = [
-    [
+  const shapes = [
+    { color: '#bccff0', rough: 0.93, trees: 0, points: [
       [0, 147],
       [285, 137],
       [366, 114],
@@ -34,83 +34,103 @@ export function mountains() {
       [751, 91],
       [880, 62],
       [1001, 89],
-    ],
-    [
-      [0, 132],
-      [192, 132],
-      [312, 83],
-      [365, 98],
-      [395, 96],
-      [421, 106],
-      [495, 125],
-      [576, 102],
-      [640, 124],
-      [727, 90],
-      [798, 66],
-      [866, 88],
-      [983, 42],
-      [1001, 50],
-    ],
-    [
-      [0, 159],
-      [219, 113],
-      [286, 135],
-      [333, 109],
-      [375, 116],
-      [427, 138],
-      [481, 119],
-      [560, 147],
-      [644, 132],
-      [684, 139],
-      [756, 118],
-      [823, 104],
-      [919, 83],
-      [1001, 107],
-    ],
-    [
-      [0, 196],
-      [259, 177],
-      [312, 158],
-      [409, 164],
-      [485, 144],
-      [548, 162],
-      [614, 166],
-      [686, 157],
-      [764, 140],
-      [834, 129],
-      [926, 95],
-      [966, 111],
-      [1001, 97],
-    ],
-    [
-      [0, 208],
-      [420, 174],
-      [512, 169],
-      [570, 180],
-      [649, 174],
-      [694, 162],
-      [733, 161],
-      [806, 153],
-      [860, 142],
-      [913, 146],
-      [967, 132],
-      [1001, 130],
-    ],
-    [
-      [0, 215],
-      [614, 194],
-      [679, 191],
-      [764, 179],
-      [829, 174],
-      [895, 151],
-      [923, 153],
-      [983, 118],
-      [1001, 118],
-    ],
+    ] },
+    { color: '#9ab7e3', rough: 1.15, trees: 0, points: [
+      [0, 136],
+      [192, 136],
+      [312, 87],
+      [365, 102],
+      [395, 100],
+      [421, 110],
+      [495, 129],
+      [576, 106],
+      [640, 128],
+      [727, 94],
+      [798, 70],
+      [866, 92],
+      [983, 46],
+      [1001, 54],
+    ] },
+    { color: '#719ed9', rough: 0.82, trees: 0, points: [
+      [0, 199],
+      [219, 153],
+      [286, 175],
+      [333, 149],
+      [375, 156],
+      [427, 178],
+      [481, 159],
+      [560, 187],
+      [644, 172],
+      [684, 179],
+      [756, 158],
+      [823, 144],
+      [919, 123],
+      [1001, 147],
+    ] },
+    { color: '#5084c9', rough: 0.75, trees: 4, points: [
+      [0, 284],
+      [259, 265],
+      [312, 246],
+      [409, 252],
+      [485, 232],
+      [548, 250],
+      [614, 254],
+      [686, 245],
+      [764, 228],
+      [834, 217],
+      [926, 183],
+      [966, 199],
+      [1001, 185],
+    ] },
+    { color: '#326ab2', rough: 0.54, trees: 8, points: [
+      [0, 353],
+      [420, 319],
+      [512, 314],
+      [570, 325],
+      [649, 319],
+      [694, 307],
+      [733, 306],
+      [806, 298],
+      [860, 287],
+      [913, 291],
+      [967, 277],
+      [1001, 275],
+    ] },
+    { color: '#24518f', rough: 0.36, trees: 18, points: [
+      [0, 431],
+      [614, 410],
+      [679, 407],
+      [764, 395],
+      [829, 390],
+      [895, 367],
+      [923, 369],
+      [983, 334],
+      [1001, 334],
+    ] },
+    { color: '#173e75', rough: 0.61, trees: 22, points: [
+      [0, 348],
+      [116, 376],
+      [225, 430],
+      [366, 459],
+      [423, 483],
+      [595, 490],
+      [762, 448],
+      [885, 397],
+      [1001, 368],
+    ] },
+    { color: '#102f55', rough: 0.52, trees: 42, points: [
+      [0, 496],
+      [162, 514],
+      [328, 555],
+      [503, 564],
+      [627, 545],
+      [780, 486],
+      [891, 468],
+      [1001, 415],
+    ] },
   ]
-  shapes.forEach((arr, j) => {
-    let r = ridge(arr, [0.93, 1.15, 0.82, 0.75, 0.54, 0.36][j]),
-      cl = ['#bccff0', '#9ab7e3', '#719ed9', '#447ac6', '#2561b4', '#174991'][j]
+  shapes.forEach(({ color: cl, rough, trees, points }, j) => {
+    const r = ridge(points, rough)
     defs +=
       '<linearGradient id="mt' +
       j +
@@ -118,12 +138,12 @@ export function mountains() {
       cl +
       '"/><stop offset=".45" stop-color="' +
       cl +
-      '" stop-opacity=".66"/><stop offset=".78" stop-color="#f6fcff" stop-opacity=".82"/></linearGradient>'
-    body += '<path d="M' + r.join(' ') + 'L1000 260H0Z" fill="url(#mt' + j + ')" opacity=".92"/>'
-    if (j >= 3) {
+      '" stop-opacity=".66"/><stop offset="1" stop-color="' + (j < 6 ? '#f6fcff' : '#0d2647') + '"/></linearGradient>'
+    body += '<path d="M' + r.join(' ') + 'L1000 610H0Z" fill="url(#mt' + j + ')" opacity=".92"/>'
+    if (trees) {
       let pine = ''
-      r.filter(([x, y]) => x > 525 + j * 44).forEach(([x, y]) => {
-        let h = (rand() ** 3 * 0.8 + 0.24) * (j == 5 ? 18 : j == 4 ? 8 : 4),
+      r.filter(([x]) => j >= 6 || x > 525 + j * 44).forEach(([x, y]) => {
+        let h = (rand() ** 3 * 0.8 + 0.24) * trees,
           w = h * 0.17
         pine +=
           'M' +
@@ -164,12 +184,22 @@ export function mountains() {
         ') rotate(-10)" d="M-9 -4Q-3 -3 0 1 3 -4 11 -4Q3 -2 0 3 -4 -2 -9 -4" fill="#445f84"/>'
     )
     .join('')
-  return (
-    '<svg class="land" viewBox="0 0 1000 245" preserveAspectRatio="none" aria-hidden="true"><defs>' +
-    defs +
-    '<linearGradient id="sky" x1=".8" x2=".72" y2=".5"><stop stop-color="#d7e7ff"/><stop offset=".68" stop-color="#edf6ff"/><stop offset="1" stop-color="#fff3e4"/></linearGradient><linearGradient id="sun" x1="0" x2="0" y2="1"><stop stop-color="#ffb178"/><stop offset="1" stop-color="#ffe7c2"/></linearGradient><radialGradient id="glow"><stop stop-color="#ffdfba"/><stop offset="1" stop-color="#fff7e1" stop-opacity="0"/></radialGradient><filter id="paper"><feTurbulence type="fractalNoise" baseFrequency=".78" numOctaves="3" stitchTiles="stitch"/></filter><linearGradient id="out" x1="0" x2="1" y1="0" y2="0"><stop offset=".06" stop-color="white"/><stop offset=".55" stop-color="white" stop-opacity="0"/></linearGradient><linearGradient id="foot" x1="0" x2="0" y2="1"><stop offset=".55" stop-color="white" stop-opacity="0"/><stop offset=".98" stop-color="white"/></linearGradient></defs><path fill="url(#sky)" d="M0 0H1000V245H0Z"/><ellipse cx="657" cy="86" rx="178" ry="100" fill="url(#glow)"/><circle cx="657" cy="77" r="25" fill="url(#sun)"/>' +
-    body +
-    birds +
-    '<rect x="0" y="0" width="100%" height="100%" opacity=".12" filter="url(#paper)" style="mix-blend-mode:multiply"/><path d="M0 0H1000V245H0Z" fill="url(#out)"/><path d="M0 0H1000V245H0Z" fill="url(#foot)"/></svg>'
-  )
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -64 1000 667">
+    <defs>
+      ${defs}
+      <linearGradient id="sky" x1=".8" x2=".72" y2=".32">
+        <stop stop-color="#bdd9fd"/><stop offset=".6" stop-color="#edf6ff"/><stop offset="1" stop-color="#fff3e4"/>
+      </linearGradient>
+      <linearGradient id="sun" x1="0" x2="0" y2="1">
+        <stop stop-color="#ff9f60"/><stop offset="1" stop-color="#ffe7c2"/>
+      </linearGradient>
+      <radialGradient id="glow"><stop stop-color="#ffdfba"/><stop offset="1" stop-color="#fff7e1" stop-opacity="0"/></radialGradient>
+      <filter id="paper"><feTurbulence type="fractalNoise" baseFrequency=".78" numOctaves="3" stitchTiles="stitch"/></filter>
+    </defs>
+    <path fill="url(#sky)" d="M0 -64H1000V604H0Z"/>
+    <ellipse cx="657" cy="34" rx="210" ry="140" fill="url(#glow)"/>
+    <circle cx="657" cy="10" r="28" fill="url(#sun)"/>
+    ${body}<g transform="translate(0 -31)">${birds}</g>
+    <rect y="-64" width="1000" height="667" opacity=".12" filter="url(#paper)" style="mix-blend-mode:multiply"/>
+  </svg>`
 }

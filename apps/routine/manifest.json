@@ -1,0 +1,35 @@
+{
+  "id": "routine",
+  "name": "习惯打卡",
+  "description": "记录每天的坚持，回顾每周的变化。",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "main.js",
+  "assistant": true,
+  "assistantTools": [{
+    "name": "routine_create_habit",
+    "description": "仅在用户想建立一个新习惯时生成草稿。优先采用用户给出的规则，未指定的按习惯内容主动选合适的记录方式、容易坚持的目标、频率、时段和视觉风格。不替用户打卡，不修改已有习惯，等待用户确认。仅咨询时正常回答。",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "description": "简短的习惯名，最多 40 字，不含图标和排程" },
+        "mode": { "type": "string", "description": "打卡、计数、计时三选一。一次性完成如早起用打卡，杯数、里程、单词数等用计数，按时长如练琴用计时" },
+        "goal": { "type": "integer", "description": "每个执行日的目标。打卡为 1，计时换算成 1 至 1440 分钟，计数为 1 至 99999，必要时换算到更小单位" },
+        "unit": { "type": "string", "description": "计数必填，最多 6 字，如杯、页、公里。计时固定为分钟，打卡固定为次" },
+        "repeat": { "type": "string", "description": "每天、指定日、每周几次三选一。固定星期选指定日，任选几天达标选每周几次" },
+        "days": { "type": "string", "description": "仅指定日必填。周一到周日为 1 到 7，逗号分隔，例：工作日为 1,2,3,4,5" },
+        "quota": { "type": "integer", "description": "仅每周几次必填，每周任选 1 至 7 天" },
+        "period": { "type": "string", "description": "全天、早晨、上午、下午、晚上五选一，与提醒及活动匹配" },
+        "from": { "type": "string", "description": "开始日期 YYYY-MM-DD，未说明则省略，默认为今天" },
+        "reminder": { "type": "string", "description": "应用内提醒 HH:mm，24 小时制。指定时间或希望提醒时填写，否则省略" },
+        "icon": { "type": "string", "description": "最能体现具体活动或物品的单个 emoji，如 🎸、🪴、🏊‍♀️" },
+        "color": { "type": "string", "description": "与主题匹配、清晰鲜明的中等明度主色，格式 #RRGGBB" },
+        "scene": { "type": "string", "description": "结合活动和时段选择插画背景，限晨光、山林、海浪、星夜、花园、旋律之一" }
+      },
+      "required": ["title", "mode", "goal", "repeat", "period", "icon", "color", "scene"],
+      "additionalProperties": false
+    }
+  }],
+  "cardBackground": { "light": "day.webp", "dark": "night.webp" },
+  "permissions": ["storage.read", "storage.write"]
+}

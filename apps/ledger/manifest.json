@@ -1,0 +1,10 @@
+{
+  "id": "ledger",
+  "name": "个人记账",
+  "description": "记录收支，管理预算。",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "main.js",
+  "cardBackground": { "light": "cover.webp", "dark": "night.webp" },
+  "permissions": ["storage.read", "storage.write"]
+}

@@ -1,7 +1,23 @@
 <script setup lang="ts">
 defineProps<{ name: string; size?: number }>()
 const icons: Record<string, string> = {
+  file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z M14 2v6h6M8 12h8M8 16h6"/>',
+  copy: '<rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 5q0-2-2-2H5q-2 0-2 2v8q0 2 2 2"/>',
+  pin: '<path d="m14 3 7 7-3 .5-4 4-.5 4-8-8 4-.5 4-4zM9.5 14.5 3 21"/>',
+  layers: '<path d="m12 2 10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5"/>',
+  mail: '<path d="m3 9 9-6 9 6v10q0 2-2 2H5q-2 0-2-2zM3 9l9 6 9-6"/>',
+  bookmark: '<path d="M5 21V5q0-2 2-2h10q2 0 2 2v16l-7-4z"/>',
+  star: '<path d="m12 2 3 6.4 7 .9-5 5 1.2 7-6.2-3.4-6.2 3.4 1.2-7-5-5 7-.9z"/>',
+  heart: '<path d="M12 21 4 13C-2 6 7 0 12 6 17 0 26 6 20 13Z"/>',
+  chat: '<path d="M4 16a9 9 0 1 1 4 4l-5 1z"/>',
+  repost: '<path d="m2 8 4-4 4 4M6 4v12q0 3 3 3h3m10-3-4 4-4-4m4 4V8q0-3-3-3h-3"/>',
+  translate: '<path d="M2 5h12M8 2v3m3 0C10 10 7 14 3 16m2-8 5 6m2 7 5-12 5 12m-8-4h6"/>',
+  help: '<circle cx="12" cy="12" r="9.5"/><path d="M9.2 9a2.8 2.8 0 1 1 4.4 2.3c-1.1.7-1.6 1.1-1.6 2.3M12 17v.1"/>',
   code: '<path d="M8 6 2 12l6 6M16 6l6 6-6 6m-2-15-4 18"/>',
+  camera:'<path d="M4 7h3l2-3h6l2 3h3q2 0 2 2v9q0 2-2 2H4q-2 0-2-2V9q0-2 2-2M16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0"/>',
+  stats:'<path d="M3 20V9m6 11V4m6 16v-7m6 7V6"/>',
+  shield:'<path d="M12 2q4 3 8 3v7q-1 6-8 10-7-4-8-10V5q4 0 8-3ZM9 12l2 2 4-4"/>',
+  device:'<path d="M3 5h18v13H3zM8 21h8m-4 0v-3"/>',
   home: '<path d="m3 10 9-7.6 9 7.6v9a2 2 0 0 1-2 2h-4v-7H9v7H5a2 2 0 0 1-2-2Z"/>',
   grid: '<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>',
   market:
@@ -15,6 +31,8 @@ const icons: Record<string, string> = {
   bot: '<rect x="3" y="6.8" width="18" height="13.5" rx="4.5"/><path d="M12 6.5V3M10 3h2m-4 9v2m8-2v2M1 12v3m22-3v3"/>',
   folder:
     '<path d="M2.3 6a2 2 0 0 1 2-2h5l2.3 2.7h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H4.3a2 2 0 0 1-2-2Z"/><path d="M2.4 10h19.1"/>',
+  profile: '<circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="9.5" r="3"/><path d="M5.5 19a7 7 0 0 1 13 0"/>',
+  logout: '<path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5m-1-8h12m-5-5 5 5-5 5"/>',
   settings:
     '<path d="m9.2 4 .7-1.8h4.2l.7 1.8 2.1 1.3 2.1-.2 2 3.5-1.4 1.7v3.4l1.4 1.7-2 3.5-2.1-.2-2.1 1.3-.7 1.8H9.9L9.2 20l-2.1-1.3-2.1.2-2-3.5 1.4-1.7v-3.4L3 8.6l2-3.5 2.1.2z"/><circle cx="12" cy="12" r="3.5"/>',
   bell: '<path d="M5.5 9a6.5 6.5 0 0 1 13 0c0 6 2 6.5 2 8H3.5c0-1.5 2-2 2-8M10 20q2 2.5 4 0"/>',

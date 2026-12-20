@@ -1,0 +1,10 @@
+{
+  "id": "notebook",
+  "name": "笔记本",
+  "description": "收集灵感，写下每日笔记。",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "main.js",
+  "cardBackground": { "light": "hills.webp", "dark": "sunset.webp" },
+  "permissions": ["storage.read", "storage.write"]
+}

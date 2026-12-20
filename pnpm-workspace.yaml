@@ -2,6 +2,7 @@ packages:
   - frontend
   - backend
   - apps/*
+  - local-apps/*
   - packages/*
 allowBuilds:
   electron: true
