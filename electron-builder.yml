@@ -13,11 +13,13 @@ extraResources:
   - from: build/templates
     to: templates
 mac:
+  artifactName: Agent-Work-Hub-${version}-mac-${arch}.${ext}
   icon: resources/icon.png
 win:
   icon: resources/icon.png
   signExecutable: false
 nsis:
+  artifactName: Agent-Work-Hub-${version}-win-${arch}.${ext}
   oneClick: false
   allowToChangeInstallationDirectory: true
   deleteAppDataOnUninstall: false

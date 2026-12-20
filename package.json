@@ -1,6 +1,6 @@
 {
   "name": "agent-work-hub",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "AWH 本地智能体工作台",
   "author": "Agent Work Hub",
   "private": true,
@@ -16,6 +16,7 @@
     "test": "node --test tests/*.test.mjs",
     "e2e": "node tests/desktop.mjs && node tests/agent-desktop.mjs && node tests/feed-desktop.mjs && node tests/routine-desktop.mjs && node tests/notebook-desktop.mjs && node tests/creative-desktop.mjs && node tests/browser-desktop.mjs",
     "pack:win": "pnpm build && electron-builder --win --x64 --dir",
+    "release:mac": "pnpm build && electron-builder --mac dmg --arm64 --x64 --config.mac.identity=- --publish never",
     "release:win": "pnpm build && electron-builder --win nsis --x64 --publish never"
   },
   "devDependencies": {
