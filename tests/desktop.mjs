@@ -698,6 +698,7 @@ async function checkTodayFlow(view, strip) {
     const today = strip.locator('[aria-current=date]')
     assert.equal(await today.count(), 1)
     assert.equal(await today.getAttribute('aria-pressed'), 'true')
+    await checkGlass(today)
     const neighbor = strip.locator('button:has(+ [aria-current=date]), [aria-current=date] + button').first()
     for (const target of [neighbor, today]) {
       const sample = await target.evaluate(async (button) => {
@@ -748,6 +749,7 @@ async function checkTodayFlow(view, strip) {
 }
 async function checkWidgetScroll() {
   const grid = page.getByRole('region', { name: '我的组件' })
+  await grid.evaluate((el) => el.scrollTo(0, 0))
   const bounds = await grid.boundingBox()
   const positions = () => page.locator('.board .toolbar, .widget-grid .tile:first-child')
     .evaluateAll((items) => items.map((el) => el.getBoundingClientRect().top))
