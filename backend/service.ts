@@ -8,12 +8,15 @@ import { readCliProposal } from './appTools'
 import { createHabitTool } from '../packages/shared/routineDraft'
 import { createHash } from 'node:crypto'
 import { endpoint, forTurn, type Connection, type Turn } from '../packages/shared/agent'
+import { Workshop } from './workshop'
+import { developApplication } from './workshopAgent'
 import { Workspace } from './workspace'
 import { checkFromWidget, widgetSummary } from './widgetSummary'
 import { join } from 'node:path'
 import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
 const port = process.parentPort
 let ws: Workspace
+let studio: Workshop
 let timer: NodeJS.Timeout
 let agent: AgentData
 let library: FileCenter
@@ -79,6 +82,7 @@ function handle(action: string, args: any[]) {
   switch (action) {
     case 'init': {
       ws = new Workspace(id, data, extra)
+      studio = new Workshop(ws)
       agent = new AgentData(ws.historyPath(), extra, id)
       library = new FileCenter(id, extra)
       cliFolder = join(extra, 'agent-runtime')
@@ -134,6 +138,26 @@ function handle(action: string, args: any[]) {
       return
     case 'scan':
       return ws.scan()
+    case 'workshopTurn': {
+      const controller = new AbortController()
+      const key = data.id
+      runs.set(key, controller)
+      return developApplication(studio, library, cliFolder, id, data, controller.signal, event => {
+        if (!controller.signal.aborted) port.postMessage({ event: 'workshop', data: { id: key, ...event } })
+      }).finally(() => runs.delete(key))
+    }
+    case 'workshopSource':
+      return studio.source(id)
+    case 'workshopHistory':
+      return studio.history(id)
+    case 'workshopPrevious':
+      return studio.previous(id)
+    case 'workshopPublish':
+      return studio.publish(id, data, extra)
+    case 'workshopRestore':
+      return studio.restore(id, data)
+    case 'localOptions':
+      return ws.localOptions(id, data, extra)
     case 'importApp':
       return ws.importApp(id)
     case 'toggle':

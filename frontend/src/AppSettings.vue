@@ -4,6 +4,7 @@ import { isCreativeApp } from '../../packages/shared/creative'
 import { isFeed } from '../../packages/shared/feed'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
 import { appSource, icon, useHub } from './store'
+import LocalOptions from './LocalOptions.vue'
 import PlanCategories from './PlanCategories.vue'
 
 const s = useHub()
@@ -45,6 +46,7 @@ onUnmounted(() => { s.configAppId = '' })
       <div v-if="isFeed(app)" class="setting">
         <span>同步与阅读</span><button class="btn" @click="s.openFeed('settings')">同步设置</button>
       </div>
+      <LocalOptions v-if="!app.builtin && app.settings?.length" :app="app" v-model:busy="busy" />
       <PlanCategories v-if="app.builtin && app.id === 'plan'" v-model:busy="busy" />
       <div v-if="app.builtin && app.id === 'routine'" class="setting">
         <span>习惯与提醒</span><button class="btn" @click="s.openRoutine('管理').catch(s.fail)">管理习惯</button>

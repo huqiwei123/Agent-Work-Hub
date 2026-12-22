@@ -44,6 +44,7 @@ export type Manifest = {
   apiVersion: 1
   entry: 'main.js'
   permissions: string[]
+  settings?: import('./workshop.ts').AppOption[]
   assistant?: boolean
   assistantTools?: AssistantTool[]
   widget?: { type: 'countdown'; size: 'medium'; previewSeconds: number }

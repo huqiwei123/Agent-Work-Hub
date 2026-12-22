@@ -14,6 +14,7 @@ import { join } from 'node:path'
 import type { AppInfo } from '../packages/shared/model'
 import { FeedAccess } from './feedAccess'
 import { feedId, isFeed } from '../packages/shared/feed'
+import { WorkshopPreview } from './workshopPreview'
 import { AppViews } from './views'
 import { Connections } from './connections'
 
@@ -91,6 +92,7 @@ async function start() {
     if (!win.isDestroyed()) win.webContents.send('event', { type, payload })
   }
   const feed = new FeedAccess(device, root)
+  const preview = new WorkshopPreview(win)
   const views = new AppViews(win, request, emit, root)
   ipcMain.handle('feed', (event, method, data) => {
     const entry = views.owner(event.sender)
@@ -236,6 +238,26 @@ async function start() {
       }
       case 'testConnection':
         return request('testConnection', connections.resolve(id))
+      case 'workshopPreview':
+        return id ? preview.open(id, data, value) : preview.close()
+      case 'workshopPlace':
+        return preview.place(id)
+      case 'workshopPublish':
+      case 'workshopRestore': {
+        const result = await request(action, ...args)
+        syncViews(result.catalog.apps)
+        return result
+      }
+      case 'localOptions': {
+        const values = await request(action, ...args)
+        if (value) views.tell(id, 'app-settings', values)
+        return values
+      }
+      case 'workshopHistory':
+      case 'workshopPrevious':
+      case 'workshopSource':
+        return request(action, ...args)
+      case 'workshopTurn':
       case 'model':
       case 'assistant':
         if (typeof id !== 'string') throw Error('请选择已保存的连接')

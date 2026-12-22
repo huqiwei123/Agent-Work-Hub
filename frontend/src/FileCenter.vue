@@ -7,16 +7,17 @@ import { useHub, call } from './store'
 import { errorText, useAgent } from './agent'
 import ConfirmDialog from './ConfirmDialog.vue'
 
-const props = defineProps<{ picker?: boolean; focus?: Source }>()
-const emit = defineEmits<{ close: [] }>()
+const props = defineProps<{ picker?: boolean; focus?: Source; workshop?: Source[] }>()
+const emit = defineEmits<{ close: []; attach: [files: Source[]] }>()
 const s = useHub(),
   agent = useAgent()
 const chat = agent.selected
+const initial = props.workshop ?? chat.files
 const search = ref<HTMLInputElement>()
 const confirmation = ref<InstanceType<typeof ConfirmDialog>>()
 const files = ref<LibraryFile[]>([])
 const query = ref(props.picker ? agent.fileQuery : '')
-const selected = ref<Source[]>(props.picker ? chat.files.map(f => ({ ...f })) : [])
+const selected = ref<Source[]>(props.picker ? initial.map(f => ({ ...f })) : [])
 const pinned = ref(selected.value.length > 0 && selected.value.every(f => f.pinned))
 const current = ref<LibraryFile>()
 const preview = ref<{ text: string; image: string; version: string }>()
@@ -170,6 +171,11 @@ async function select(file: LibraryFile, part = false, event?: Event) {
   })
 }
 function apply(fresh = false) {
+  if (props.workshop) {
+    emit('attach', selected.value)
+    emit('close')
+    return
+  }
   const target = fresh ? agent.start() : chat
   const prior = props.picker ? [] : target.files.filter(f => !selected.value.some(p => p.id === f.id))
   target.files = [...prior, ...selected.value]
@@ -254,7 +260,7 @@ function apply(fresh = false) {
         <div v-else class="empty">选择文件以预览</div>
       </div>
     </div>
-    <div v-if="files.length || selected.length || (picker && chat.files.length)" class="bottom">
+    <div v-if="files.length || selected.length || (picker && initial.length)" class="bottom">
       <div v-if="selected.length" class="r refs scroll">
         已选 {{ selected.length }} 个文件
         <button v-for="f in selected" :key="f.id || f.path" :title="f.path" class="r" @click="remove(f)">
@@ -275,7 +281,7 @@ function apply(fresh = false) {
         <button v-else :disabled="!selected.length" @click="apply(true)">新建对话</button>
         <button
           class="btn primary"
-          :disabled="!selected.length && (!picker || !chat.files.length)"
+          :disabled="!selected.length && (!picker || !initial.length)"
           @click="apply()"
         >
           {{ picker ? '添加到对话' : '添加到智能体' }}

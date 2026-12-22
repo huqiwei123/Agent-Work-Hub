@@ -89,6 +89,11 @@ export class AppViews {
       if (type === 'ready') {
         entry.ready = true
         this.tell(entry.info.id, 'name', entry.info.name)
+        if (!entry.info.builtin && entry.info.settings?.length) {
+          void request('localOptions', entry.info.id, entry.info.hash).then(values => {
+            if (this.find(e.sender) === entry) this.tell(entry.info.id, 'app-settings', values)
+          }).catch(() => emit('error', '应用配置读取失败'))
+        }
         for (const msg of entry.queue.splice(0)) this.tell(entry.info.id, msg.type, msg.payload)
       } else if (type === 'reader-fullscreen' && entry.info.builtin && entry.info.id === 'reader' && entry.view.getVisible()) {
         if (data === true && !this.reading) {

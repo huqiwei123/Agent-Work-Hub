@@ -5,10 +5,14 @@ import I from '../../packages/ui/Icon.vue'
 import { useHub } from './store'
 import { errorText, useAgent } from './agent'
 
-defineProps<{ compact?: boolean }>()
+const props = defineProps<{
+  compact?: boolean
+  workshop?: { connection: string; model: string; running: string; messages: unknown[] }
+}>()
+const emit = defineEmits<{ choose: [id: string, model: string]; fresh: [] }>()
 const a = useAgent()
 const s = useHub()
-const chat = computed(() => a.selected)
+const chat = computed(() => props.workshop ?? a.selected)
 const started = computed(() => !!chat.value.messages.length)
 const id = useId()
 const panel = ref<HTMLElement>()
@@ -47,7 +51,7 @@ const options = computed(() => {
 function open(event: ToggleEvent) {
   if (event.newState !== 'open') return
   const fallback = !started.value && s.model.id ? s.model : undefined
-  void browse(a.connection ?? fallback)
+  void browse(s.connections.find(c => c.id === chat.value.connection) ?? fallback)
   nextTick(() => {
     const active = panel.value?.querySelector<HTMLElement>('[aria-pressed="true"]')
     const target = active ?? panel.value?.querySelector<HTMLElement>('button:enabled')
@@ -56,6 +60,7 @@ function open(event: ToggleEvent) {
 }
 function choose(connection: string, model: string) {
   panel.value?.hidePopover()
+  if (props.workshop) return emit('choose', connection, model)
   return a.selectModel(connection, model)
 }
 function move(event: KeyboardEvent) {
@@ -115,7 +120,7 @@ function move(event: KeyboardEvent) {
           </span>
           <I v-if="preview?.id === row.id" name="right" :size="15" />
         </button>
-        <button v-if="a.canSchedule" type="button" class="option r" @click="choose('', '')">
+        <button v-if="!workshop && a.canSchedule" type="button" class="option r" @click="choose('', '')">
           <I name="bot" :size="17" />本地助手<I
             v-if="!chat.connection"
             name="check"
@@ -160,7 +165,7 @@ function move(event: KeyboardEvent) {
       </div>
       <div class="heading" v-else-if="started">{{ a.modelLabel(chat) }}</div>
     </div>
-    <button v-if="started" type="button" class="r" @click="a.start()">
+    <button v-if="started" type="button" class="r" @click="workshop ? emit('fresh') : a.start()">
       <I name="plus" :size="16" />新建对话以更换提供商
     </button>
     <button type="button" class="r" @click="s.show('model')"><I name="settings" :size="16" />管理连接</button>

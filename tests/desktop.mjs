@@ -1541,6 +1541,7 @@ try {
   assert.equal(await pref.getByText('全部应用', { exact: true }).count(), 0)
   await pref.getByText('返回应用市场').click()
   await click('.meet .primary')
+  await page.getByRole('button', { name: '使用清单模板' }).click()
   await page.fill('input[placeholder*=清单名称]', '草稿验证')
   await click('.modal button:has-text("配置模型")')
   await pref.getByLabel(/服务地址 Base URL|完整请求地址/).waitFor()

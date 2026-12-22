@@ -100,7 +100,7 @@ export const useAgent = defineStore('agent', () => {
     return toolsForApp(app)
   })
   const canSchedule = computed(() => tools.value.includes('plan_schedule_today') && selected.value.tools)
-  function modelLabel(chat: Session) {
+  function modelLabel(chat: Pick<Session, 'connection' | 'model'>) {
     if (!chat.connection) return '本地助手'
     const c = s.connections.find((c) => c.id === chat.connection)
     return c ? c.name + ' · ' + (chat.model || '自动选择') : '连接已失效'

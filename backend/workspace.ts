@@ -1,3 +1,4 @@
+import { optionValue } from '../packages/shared/workshop.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
   existsSync,
@@ -37,6 +38,19 @@ const validate = new Ajv().compile<Manifest>({
     description: { type: 'string', maxLength: 180 },
     apiVersion: { const: 1 },
     entry: { const: 'main.js' },
+    settings: {
+      type: 'array', maxItems: 32,
+      items: {
+        type: 'object', additionalProperties: false, required: ['key', 'label', 'type', 'default'],
+        properties: {
+          key: { type: 'string', pattern: '^[a-zA-Z][a-zA-Z0-9_]{0,39}$' },
+          label: { type: 'string', minLength: 1, maxLength: 60 },
+          type: { enum: ['text', 'number', 'switch', 'select', 'color', 'date', 'time'] },
+          default: {}, options: { type: 'array', maxItems: 50, uniqueItems: true,
+            items: { type: 'string', minLength: 1, maxLength: 80 } },
+        },
+      },
+    },
     assistant: { type: 'boolean' },
     assistantTools: {
       type: 'array', maxItems: 16, uniqueItems: true, items: { anyOf: [{ enum: planTools }, appToolSchema] },
@@ -69,7 +83,7 @@ function checked(path: string, dir = false) {
   if (s.isSymbolicLink() || !(dir ? s.isDirectory() : s.isFile())) throw Error('资源类型无效')
   return s
 }
-function directory(parent: string, child: string) {
+export function directory(parent: string, child: string) {
   const path = join(parent, child)
   if (!existsSync(path)) mkdirSync(path)
   checked(path, true)
@@ -105,7 +119,7 @@ function cardImage(location: string, file?: string) {
   const cover = readCover(location, file)
   if (cover) return 'data:image/' + cover.format + ';base64,' + cover.data.toString('base64')
 }
-function json(path: string, fallback: any) {
+export function json(path: string, fallback: any) {
   return existsSync(path)
     ? JSON.parse(
         bytes(path)
@@ -114,7 +128,7 @@ function json(path: string, fallback: any) {
       )
     : fallback
 }
-function save(path: string, value: unknown) {
+export function save(path: string, value: unknown) {
   const temp = path + '.' + crypto.randomUUID() + '.tmp'
   writeFileSync(temp, JSON.stringify(value, null, 2), { flag: 'wx' })
   renameSync(temp, path)
@@ -128,8 +142,17 @@ function readManifest(file: string, directoryName?: string, builtin = false) {
     if (error instanceof SyntaxError) throw Error('manifest.json 格式错误，请检查 JSON 语法')
     throw error
   }
+  return verifyManifest(manifest, directoryName, builtin)
+}
+export function verifyManifest(manifest: unknown, directoryName?: string, builtin = false) {
   if (!validate(manifest) || !manifest.name.trim())
     throw Error('应用清单无效，请检查 manifest.json 的字段和 API 版本')
+  const keys = new Set(['constructor', 'prototype'])
+  for (const field of manifest.settings ?? []) {
+    if (keys.has(field.key) || !field.label.trim() || !optionValue(field, field.default))
+      throw Error('应用配置的名称、类型或默认值无效')
+    keys.add(field.key)
+  }
   const names = new Set<string>(planTools)
   for (const tool of manifest.assistantTools ?? []) {
     if (typeof tool === 'string') {
@@ -217,6 +240,21 @@ export class Workspace {
     const file = join(this.config, 'settings.json')
     if (data && typeof data === 'object') save(file, { ...json(file, {}), ...data })
     return json(file, {})
+  }
+  localOptions(id: string, hash: string, values?: Record<string, unknown>) {
+    const { info } = this.app(id)
+    if (info.builtin || !info.settings || info.hash !== hash) throw Error('应用配置已变化，请重新打开')
+    checked(this.data, true)
+    const file = join(directory(this.data, dataBucket(info)), 'options.json')
+    const stored = json(file, {})
+    const result = Object.fromEntries(info.settings.map(field => {
+      const value = (values ?? stored)?.[field.key]
+      if (optionValue(field, value)) return [field.key, value]
+      if (values) throw Error('请检查「' + field.label + '」')
+      return [field.key, field.default]
+    }))
+    if (values) save(file, { ...stored, ...result })
+    return result
   }
   private readLayout() {
     checked(this.config, true)
@@ -420,6 +458,12 @@ export class Workspace {
   private updateApp(bundle: Bundle, value: boolean, options?: UninstallOptions) {
     const { id, hash } = bundle.info
     const targets: { path: string; label: string }[] = []
+    if (options?.removeFiles || options?.removeData) {
+      const workshop = removalTarget(dirname(this.appsDir), 'workshop')
+      const backups = workshop && removalTarget(workshop, 'backup')
+      const path = backups && removalTarget(backups, id)
+      if (path) targets.push({ path, label: '工坊备份' })
+    }
     if (options?.removeFiles === true) {
       const path = removalTarget(this.appsDir, id)
       if (path) targets.push({ path, label: '应用文件' })

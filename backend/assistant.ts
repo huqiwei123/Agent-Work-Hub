@@ -54,6 +54,7 @@ export function readToolCall(calls: unknown, allowed: AssistantTool[]): PlanActi
 
 type Config = { url: string; model: string; key: string }
 type Context = {
+  workshop?: boolean
   active: string
   tools: AssistantTool[]
   history?: HistoryPair[]
@@ -104,13 +105,13 @@ export async function chat(config: Config, text: string, instructions?: string, 
   const surface = plan ? '工作规划' : context?.active === 'bot' ? '智能体' : '应用侧栏'
   const system = [
     instructions,
-    context && '当前页面为' + surface + '，本地日期为' + dayKey() + '。' +
+    context && !context.workshop && '当前页面为' + surface + '，本地日期为' + dayKey() + '。' +
       (tools.length ? '只能调用本轮提供的工具，一次一项。写入须由用户确认，禁止声称已执行。' : '本轮仅可对话，不能操作应用。') +
       (plan && tools.length ? '用户陈述时间和活动时请创建草稿，按时长计算结束时间。工作场景中未注明上下午的1至6点默认下午，明确时间以用户为准。' +
         '查询和修改须按用户给出的标题和日期定位。缺少必要信息时询问用户。' : ''),
   ].filter(Boolean).join('\n')
   const history = []
-  let remaining = contextLimit - text.length - system.length
+  let remaining = (context?.workshop ? 1200000 : contextLimit) - text.length - system.length
   if (remaining < 0) throw Error('上下文过长，请缩短消息或选择文件片段。')
   for (const pair of (context?.history ?? []).slice(-12).reverse()) {
     remaining -= pair.ask.length + pair.answer.length
@@ -125,7 +126,7 @@ export async function chat(config: Config, text: string, instructions?: string, 
     ...(system ? [{ role: 'system', content: system }] : []),
     ...history, { role: 'user', content },
   ]
-  const timeout = AbortSignal.timeout(90000)
+  const timeout = AbortSignal.timeout(context?.workshop ? 240000 : 90000)
   const signal = context?.signal ? AbortSignal.any([context.signal, timeout]) : timeout
   async function send(withTools: boolean, stream = !!context?.delta) {
     return fetch(chatEndpoint(config.url), {
