@@ -77,7 +77,7 @@ async function upload() {
         <button class="btn primary" @click="mode = 'create'">
           <I name="spark" :size="16" />创建应用
         </button>
-        <button class="btn" @click="mode = 'edit'"><I name="edit" :size="16" />修改应用</button>
+        <button class="btn primary" @click="mode = 'edit'"><I name="edit" :size="16" />修改应用</button>
       </div>
     </div>
     <div class="switch">
