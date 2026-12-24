@@ -119,6 +119,7 @@ export function runs(block: Block, highlights: Highlight[]) {
   return offsets.slice(1).map((end, i) => {
     const start = offsets[i]
     return {
+      start,
       text: block.text.slice(start, end),
       href: block.links?.find(l => start >= l.start && end <= l.end)?.href,
       marked: marks.some(h => start >= h.start && end <= h.start + h.text.length),

@@ -1,0 +1,99 @@
+:root[data-desk=xmind] { --accent: #df494a; --bright: #ff8889 }
+.mind { display: flex; flex-direction: column; height: 100%; background: var(--paper); user-select: none }
+.bar, .statusbar { flex: none; padding: 0 14px; background: var(--paper); color: var(--ink) }
+.bar { min-height: 66px; border-bottom: 1px solid var(--border); justify-content: space-between; gap: 6px }
+.bar .line { flex: none; gap: 2px }
+.bar .files { color: var(--muted) }
+.bar .files .icon-btn { width: 30px }
+.bar .files .icon-btn:first-child { color: var(--blue) }
+.mind-tools button, .tool {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  height: 52px; min-width: clamp(41px, 4.6vw, 65px); font-size: 11px; border-radius: 9px;
+}
+:is(.mind-tools button, .tool) .lucide { width: 20px; height: 20px; stroke-width: 1.75 }
+:is(.mind-tools button, .tool, .structure-name, .sheets button):hover { background: var(--hair) }
+:is(.mind-tools button, .tool, .structure-name)[aria-pressed=true] { background: var(--tint); color: var(--blue) }
+.bar .extras { gap: 11px }
+.ai.action {
+  color: light-dark(#8145bf,#e3bdff); background: linear-gradient(115deg, #bf7dff20, #ff94ac26);
+  border-color: #bc79d135; font-weight: 600; border-radius: 18px;
+}
+.ai.action:hover:enabled { color: light-dark(#632c9e,#f5dfff); border-color: #c281e870 }
+.divider { flex: none; height: 19px; width: 1px; background: var(--border); margin: 0 6px }
+.workspace { display: flex; flex: 1; min-height: 0; position: relative }
+.surface { position: relative; overflow: hidden; background: light-dark(#fdfdfd, #161d2b) }
+.stage { position: absolute; inset: 0; cursor: grab; overflow: hidden; touch-action: none }
+.stage > svg { transform-origin: 0 0; position: absolute; top: 0; left: 0 }
+.stage.dragging, .stage.dragging .topic { cursor: grabbing }
+.stage.connecting .topic { cursor: crosshair }
+.stage input.topic-editor {
+  position: absolute; transform: translate(-50%,-50%); text-align: center; padding: 6px 10px;
+  border-color: #5495ff !important; box-shadow: 0 0 0 2px #5495ff40, 0 3px 15px #15275315;
+}
+.connect-hint { position: absolute; left: 50%; top: 15px; transform: translateX(-50%); padding: 5px 8px 5px 16px; font-size: 13px }
+.leave { position: absolute; top: 12px; right: 12px }
+.outline { position: absolute; inset: 0; padding: 40px max(16px, (100% - 860px)/2); font-size: 15px }
+.outline-row { min-height: 41px; border-radius: 8px; padding: 4px 12px; overflow-wrap: anywhere }
+.outline-row:hover { background: var(--hair) }
+.outline-row[aria-pressed=true] { background: var(--tint) }
+.outline-row:first-child { font-size: 23px; margin-bottom: 12px }
+.outline-row .icon-btn { color: var(--muted) }
+.outline-row small { display: block; white-space: pre-wrap; font-weight: 400 }
+.outline-row:not(:hover) button:last-child { visibility: hidden }
+.statusbar { min-height: 44px; border-top: 1px solid var(--border); gap: 4px; color: var(--muted); white-space: nowrap }
+.statusbar .sheets { min-width: 36px; max-width: 43%; overflow: auto; scrollbar-width: none; --glass-radius: 8px }
+.sheets button { flex: none; max-width: 150px; height: 29px; padding: 0 13px; font-size: 13px }
+.sheets button[aria-pressed=true] { color: var(--blue); font-weight: 600 }
+.statusbar .modes { flex: none; padding: 2px; margin-inline: 5px }
+.statusbar .modes button { height: 24px; min-height: 24px }
+.statusbar .total { margin-right: 10px }
+.structure-name { min-height: 28px; gap: 6px; font-size: 12px; padding: 0 7px; border-radius: 8px }
+.structure-name .lucide { width: 15px }
+.percent { font-size: 12px; width: 42px; text-align: center; font-variant-numeric: tabular-nums }
+.mind-panel { width: 254px; flex: none; padding: 16px; border-left: 1px solid var(--border); background: var(--paper) }
+.mind-panel h3 { margin: 19px 0 10px; font-size: 13px }
+.mind-panel textarea { width: 100% }
+.structures, .mind-templates { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px }
+.structures button { padding: 8px; text-align: center; font-size: 12px; border-radius: 9px; border: 1px solid var(--border) }
+.structures svg { display: block; height: 28px; margin: 1px auto 6px; color: var(--muted) }
+.structures button[aria-pressed=true] { background: var(--tint); border-color: var(--blue); color: var(--blue) }
+.structures button[aria-pressed=true] svg { color: inherit }
+.mind-panel .palette { gap: 3px; padding-inline: 9px; min-height: 32px }
+.palette i { border-radius: 50%; width: 15px; height: 15px }
+.palette .lucide { margin-left: 7px; color: var(--blue) }
+.markers { display: grid; grid-template-columns: repeat(6,1fr); gap: 5px }
+.markers button { font-size: 20px }
+.swatch { width: 23px; height: 23px; border-radius: 50%; display: grid; place-items: center }
+.swatch svg { color: white }
+.mind-templates { grid-template-columns: repeat(3, minmax(0,1fr)); gap: 14px }
+.mind-templates button { text-align: center; padding: 10px; font-size: 13px }
+.mind-templates button:hover { border-color: var(--blue) }
+.mind-templates svg { display: block; height: 100px; width: 100%; margin-bottom: 10px }
+.mind-templates svg.lucide { width: 32px; margin-inline: auto; color: var(--blue); stroke-width: 1.5 }
+@media (max-width: 800px) {
+  .bar { padding: 0 7px; min-height: 56px }
+  .bar .files .icon-btn:nth-child(2), .bar .files .icon-btn:nth-child(3), .statusbar .total { display: none }
+  .bar .extras { gap: 3px }
+  .ai.action { padding: 0; width: 32px; min-height: 32px }
+  .ai span { display: none }
+  .divider { margin: 0 3px }
+  .mind-panel { position: absolute; right: 0; top: 0; bottom: 0; box-shadow: -5px 0 15px #0d1d3610 }
+}
+@media (max-width: 620px) {
+  .bar { min-height: 44px; padding-inline: 4px; gap: 2px; overflow: auto; scrollbar-width: none }
+  .bar .files .icon-btn { width: 26px }
+  .bar .line, .bar .glass-track { gap: 0 }
+  .bar .glass-track button { padding: 0 3px; min-width: 25px }
+  .bar .mind-tools button, .bar .tool { min-width: clamp(24px, 6.75vw, 32px) }
+  .mind-tools button, .tool { height: 32px; min-width: 31px }
+  .mind-tools button span, .tool span, .structure-name span, .divider { display: none }
+  :is(.mind-tools button, .tool) .lucide { width: 17px; height: 17px }
+  .statusbar { gap: 1px; padding: 0 5px; overflow: auto; scrollbar-width: none }
+  .statusbar .sheets { max-width: 27% }
+  .statusbar .sheets button { max-width: 25vw; padding-inline: 7px }
+}
+@media (max-width: 410px) {
+  .bar .files .icon-btn:nth-child(4), .statusbar .percent, .statusbar .icon-btn[title=专注模式] { display: none }
+  .bar .mind-tools button, .bar .tool { min-width: 6.4vw }
+  .mind-templates { grid-template-columns: repeat(2,minmax(0,1fr)) }
+}

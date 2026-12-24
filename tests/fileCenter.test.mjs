@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, symlinkSync, unlin
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { strToU8, zipSync } from 'fflate'
-import { FileCenter } from '../backend/fileCenter.ts'
+import { appendAttachments, FileCenter } from '../backend/fileCenter.ts'
 import { ledgerSample } from './ledger-sample.mjs'
 
 function setup(t) {
@@ -67,6 +67,25 @@ test('only uploaded copies are available and names never resolve old references'
   await assert.rejects(library.attach('问题', [ref], false), /已删除/)
 })
 
+test('chat drops use a snapshot without importing files or sending paths', async t => {
+  const { library, root, write } = setup(t)
+  const path = write('资料.md', '临时内容')
+  const note = await library.readChatFile(path)
+  writeFileSync(path, '后来修改')
+  const image = await library.readChatFile({ name: '附件.png', bytes: Buffer.from('89504e470d0a1a0a', 'hex') })
+  const prompt = { text: '问题', images: ['data:image/jpeg;base64,YQ=='] }
+  appendAttachments(prompt, [note, image])
+  assert.match(prompt.text, /临时内容/)
+  assert.ok(!prompt.text.includes(root) && !prompt.text.includes('后来修改'))
+  assert.match(prompt.text, /"image":2/)
+  assert.match(prompt.images[1], /^data:image\/png;base64,/)
+  assert.deepEqual(library.list(), [])
+  await assert.rejects(library.readChatFile(write('空白.txt', '   ')), /正文/)
+  await assert.rejects(library.readChatFile(write('长文.md', 'a'.repeat(24001))), /过长/)
+  assert.throws(() => appendAttachments(prompt, [{ ...image, image: 'https://example.org/a.png' }]), /图片/)
+  assert.throws(() => appendAttachments(prompt, [note], 24000), /过长/)
+})
+
 test('mixed uploads round-trip binary files and reject internal data and links', async t => {
   const { library, root, write } = setup(t)
   const bytes = Buffer.from([0, 1, 255, 0, 4])
@@ -75,6 +94,7 @@ test('mixed uploads round-trip binary files and reject internal data and links',
     symlinkSync(write('original.txt', 'private'), join(root, 'link.txt'))
     invalid.push(join(root, 'link.txt'))
   }
+  for (const file of invalid) await assert.rejects(library.readChatFile(file))
   const { added, failed } = await library.upload([...invalid, write('archive.bin', bytes), write('bad.txt', bytes)])
   assert.equal(failed.length, invalid.length)
   assert.equal(added.length, 2)
@@ -107,8 +127,27 @@ test('upload limits are separate from preview and conversation limits', async t 
   assert.match((await library.attach('问题', [{ ...ref, end: 3 }], false)).text, /"aaa"/)
 })
 
-test('Office previews and model context share the extracted text', async t => {
-  const { library, write } = setup(t)
+test('layout previews use only library copies and keep view-only media out of context', async t => {
+  const { library, write, open, root } = setup(t)
+  const source = write('扫描.PDF', '%PDF-1.7')
+  const { added: [pdf, gif, bad, large] } = await library.upload([
+    source, write('动画.gif', 'GIF89a'), write('损坏.docx', 'bad'),
+    write('大表格.xlsx', zipSync({ 'xl/data': new Uint8Array(64 * 1024 ** 2 + 1) })),
+  ])
+  unlinkSync(source)
+  const layout = await library.view(pdf.id)
+  assert.equal(layout.format, 'pdf')
+  assert.equal(Buffer.from(layout.bytes).toString(), '%PDF-1.7')
+  assert.match((await library.view(gif.id)).image, /^data:image\/gif;/)
+  await assert.rejects(library.preview(gif.id), /仅支持查看/)
+  await assert.rejects(library.view(bad.id), /无法打开/)
+  await assert.rejects(library.view(large.id), /解压大小/)
+  await assert.rejects(library.view('../扫描.PDF'), /标识/)
+  await assert.rejects(open(join(root, 'other')).view(pdf.id), /已删除/)
+})
+
+test('Office layout bytes stay separate from the extracted text used for context', async t => {
+  const { library, write, root } = setup(t)
   const { added } = await library.upload([
     write('文档.docx', zipSync({
       'word/document.xml': strToU8('<w:document xmlns:w="word"><w:p><w:r><w:t>研发 &amp; 计划</w:t></w:r></w:p></w:document>'),
@@ -121,6 +160,9 @@ test('Office previews and model context share the extracted text', async t => {
   ])
   const refs = []
   for (const { name, id } of added) {
+    const view = await library.view(id)
+    assert.equal(view.format, name.split('.').pop())
+    assert.deepEqual(view.bytes, readFileSync(join(root, name)))
     const { text, version } = await library.preview(id)
     refs.push({ id, version, path: name, start: 0, end: text.length })
   }

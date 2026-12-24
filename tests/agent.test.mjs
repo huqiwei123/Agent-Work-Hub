@@ -5,8 +5,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from 'node:http'
 import { AgentData } from '../backend/agentData.ts'
-import { cliChat, cliModels, codexPrograms, detect } from '../backend/agentCli.ts'
+import { cliChat, cliModels, cliSkills, codexPrograms, detect } from '../backend/agentCli.ts'
 import { chat } from '../backend/assistant.ts'
+import { planReply } from '../backend/planDraft.ts'
 import { apiModels, forTurn, newConnection, endpoint } from '../packages/shared/agent.ts'
 
 test('model selection belongs to a turn and cannot change the provider defaults', () => {
@@ -100,6 +101,31 @@ test('streaming handles split events, validated tool calls and cancellation', as
   })
 })
 
+test('text-only API receives current app tool definitions and can propose one validated action', async (t) => {
+  const tools = ['add_note', 'rename_note'].map(name => ({
+    name, description: name === 'add_note' ? '添加便签' : '改名',
+    parameters: { type: 'object', properties: { title: { type: 'string' } }, required: ['title'], additionalProperties: false },
+  }))
+  const requests = []
+  const server = createServer(async (req, res) => {
+    let text = ''
+    for await (const chunk of req) text += chunk
+    const body = JSON.parse(text)
+    requests.push(body)
+    if (body.tools) return res.writeHead(422).end()
+    const content = JSON.stringify({ rename_note: { title: '会议提纲' } })
+    res.end(JSON.stringify({ choices: [{ message: { content } }] }))
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  const config = { url: 'http://127.0.0.1:' + server.address().port, model: 'test', key: '' }
+  const result = await chat(config, '改名为会议提纲', '', { active: 'notes', tools })
+  assert.equal(requests[0].tool_choice, 'auto')
+  assert.equal(requests[1].tools, undefined)
+  assert.ok(requests[1].messages[0].content.includes(JSON.stringify(tools)))
+  assert.deepEqual(result, { action: { tool: 'rename_note', args: { title: '会议提纲' } } })
+})
+
 test(
   'Codex discovery ranks compatible installs, deduplicates links and respects a chosen path',
   { skip: process.platform === 'win32' },
@@ -147,6 +173,8 @@ test(
 const args = process.argv.slice(2)
 const codex = process.argv[1].endsWith('codex')
 const emit = value => console.log(JSON.stringify(value))
+const reply = prompt => prompt.endsWith('今晚十一点开会') && prompt.includes('plan_create_task')
+  ? JSON.stringify({plan_create_task:{title:'会议',date:'2026-12-20',time:'23:00'}}) : prompt
 if (args.includes('--version')) console.log(codex ? 'codex-cli 1.0' : '1.0 (Claude Code)')
 else if (args.includes('--help')) console.log('stdio --strict-mcp-config --tools --setting-sources --disable-slash-commands --include-partial-messages')
 else if (codex && args.slice(0,3).join(' ') === 'mcp list --json') {
@@ -168,38 +196,72 @@ else if (codex) {
       emit({id,result:{data:[{name,tools,resources:[],resourceTemplates:[]}],nextCursor:params.cursor?null:'next'}})
     }
     if (method === 'account/read') emit({id,result:{account:{type:'chatgpt'}}})
+    if (method === 'skills/list') {
+      if (!params.forceReload || params.cwds.length !== 1) process.exit(1)
+      emit({id,result:{data:[{cwd:params.cwds[0],skills:[
+        {name:'simplify',description:'精简代码',enabled:true,path:'/private/simplify/SKILL.md'},
+        {name:'disabled',description:'隐藏',enabled:false,path:'/private/disabled/SKILL.md'}
+      ]}]}})
+    }
     if (method === 'model/list') {
       const data = params.cursor ? [{model:'cli-default',isDefault:true}] :
         [{model:'other',displayName:'Other'},{model:'internal',hidden:true}]
       emit({id,result:{data,nextCursor:params.cursor?null:'next'}})
     }
-    if (method === 'thread/resume' && params.threadId === 'abc' && args.includes('features.shell_tool=false')) {
+    if ((method === 'thread/start' || method === 'thread/resume' && params.threadId === 'abc') && args.includes('features.shell_tool=false')) {
       if (mode==='list') process.exit(1)
       emit({id,result:{model:params.model,thread:{id:'abc'},sandbox:{type:'readOnly'},approvalPolicy:'never'}})
     }
     if (method === 'turn/start') {
+      if (params.input[0].text === '$simplify 测试') {
+        const skill = params.input[1]
+        if (skill?.type !== 'skill' || skill.name !== 'simplify' || skill.path !== '/private/simplify/SKILL.md') process.exit(1)
+      }
+      if (params.input[0].text === '看图' && (params.input[1]?.type !== 'image' || params.input[1].url !== 'data:image/jpeg;base64,YQ==')) process.exit(1)
       if (mode==='unavailable') return emit({method:'turn/completed',params:{turn:{status:'failed',
         error:{message:"The model is not supported when using Codex with a ChatGPT account."}}}})
       emit({id,result:{turn:{id:'t'}}})
-      emit({method:'item/agentMessage/delta',params:{delta:params.input[0].text}})
+      emit({method:'item/agentMessage/delta',params:{delta:reply(params.input[0].text)}})
       emit({method:'turn/completed',params:{turn:{status:'completed'}}})
     }
+  })
+} else if (!args.includes('--disable-slash-commands')) {
+  if (!args.includes('--strict-mcp-config') || args[args.indexOf('--tools')+1] !== '' ||
+      args[args.indexOf('--setting-sources')+1] !== '' || !args.includes('{"disableAllHooks":true}')) process.exit(1)
+  require('node:readline').createInterface({input:process.stdin}).on('line', line => {
+    const req = JSON.parse(line)
+    if (req.type === 'control_request') emit({type:'control_response',response:{request_id:req.request_id,
+      response:{commands:[{name:'simplify',description:'精简代码'},{name:'clear',description:'清空会话'}]}}})
+    else if (Array.isArray(req.message.content)) {
+      const [text, image] = req.message.content
+      if (!args.includes('--no-session-persistence') || args.includes('--resume') ||
+          image.source.media_type !== 'image/png' || image.source.data !== 'Yg==') process.exit(1)
+      emit({type:'result',session_id:'abc',result:text.text})
+    } else emit({type:'result',session_id:'abc',result:req.message.content})
   })
 } else {
   const prompt = require('node:fs').readFileSync(0,'utf8')
   if (!args.includes('--strict-mcp-config') || args[args.indexOf('--tools')+1] !== '') process.exit(1)
+  if (prompt === '应用提问' && args[args.indexOf('--append-system-prompt') + 1] !== '专属助手') process.exit(1)
   if (args.includes('--input-format')) {
     const req = JSON.parse(prompt)
+    if (req.type === 'user') {
+      const [text, image] = req.message.content
+      if (req.message.role !== 'user' || image.type !== 'image' || image.source.type !== 'base64' ||
+          image.source.media_type !== 'image/jpeg' || image.source.data !== 'YQ==') process.exit(1)
+      emit({ type:'result', session_id:'abc', result:text.text })
+      return
+    }
     if (req.request.subtype !== 'initialize') process.exit(1)
     emit({type:'control_response',response:{request_id:req.request_id,response:{models:[
       {value:'default'}, {value:'sonnet',displayName:'Sonnet'}
     ]}}})
     return
   }
-  const session_id = args[args.indexOf('--resume')+1]
+  const session_id = args.includes('--resume') ? args[args.indexOf('--resume')+1] : 'new'
   emit({type:'system',subtype:'init',session_id,tools:prompt==='reject'?['Bash']:[]})
-  emit({type:'stream_event',event:{delta:{text:prompt}}})
-  emit({type:'result',session_id,result:prompt})
+  emit({type:'stream_event',event:{delta:{text:reply(prompt)}}})
+  emit({type:'result',session_id,result:reply(prompt)})
 }`
     for (const kind of ['codex', 'claude']) {
       const path = join(root, kind)
@@ -208,6 +270,9 @@ else if (codex) {
       const run = (prompt, model = '') =>
         cliChat({ kind, path, model }, prompt, root, 'abc', AbortSignal.timeout(5000), (x) => chunks.push(x))
       writeFileSync(join(root, 'mode'), 'list')
+      assert.deepEqual(await cliSkills(kind, path, root, AbortSignal.timeout(5000)), [
+        { name: 'simplify', description: '精简代码' },
+      ])
       const models = await cliModels(kind, path, root, AbortSignal.timeout(5000))
       assert.deepEqual(
         models,
@@ -219,10 +284,29 @@ else if (codex) {
           : [{ id: 'sonnet', label: 'Sonnet', isDefault: false }]
       )
       writeFileSync(join(root, 'mode'), 'disabled')
+      const skillTurn = skill => cliChat({ kind, path, model: '' }, kind === 'codex' ? '$simplify 测试' : '测试',
+        root, 'abc', AbortSignal.timeout(5000), () => {}, [], skill)
+      assert.equal((await skillTurn('simplify')).text, (kind === 'codex' ? '$' : '/') + 'simplify 测试')
+      await assert.rejects(skillTurn(kind === 'codex' ? 'disabled' : 'clear'), /技能不可用/)
       const result = await run('测试 消息')
       assert.equal(result.text, '测试 消息')
       assert.equal(result.session, 'abc')
       assert.deepEqual(chunks, ['测试 消息'])
+      if (kind === 'claude') {
+        const answer = await cliChat({ kind, path, model: '' }, '应用提问', root, 'abc',
+          AbortSignal.timeout(5000), () => {}, [], undefined, '专属助手')
+        assert.equal(answer.text, '应用提问')
+        const temp = await cliChat({ kind, path, model: '' }, '附件', root, undefined,
+          AbortSignal.timeout(5000), () => {}, ['data:image/png;base64,Yg=='], 'simplify', undefined, true)
+        assert.equal(temp.text, '/simplify 附件')
+      }
+      const card = await planReply('{"newTask":"今晚十一点开会"}', ['plan_create_task'], '2026-12-20',
+        { kind, path, model: '' }, root, AbortSignal.timeout(5000))
+      assert.equal(card.action.name, 'plan_create_task')
+      assert.equal(card.action.args.time, '23:00')
+      const imageReply = await cliChat({ kind, path, model: '' }, '看图', root, 'abc', AbortSignal.timeout(5000),
+        () => {}, ['data:image/jpeg;base64,YQ=='])
+      assert.equal(imageReply.text, '看图')
       if (kind === 'codex') {
         assert.equal(result.model, 'cli-default')
         assert.equal((await run('指定模型', 'other')).model, 'other')

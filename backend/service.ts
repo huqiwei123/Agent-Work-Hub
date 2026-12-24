@@ -1,66 +1,118 @@
 import { watch } from 'chokidar'
 import { dayKey } from '../packages/shared/model'
+import { feedId } from '../packages/shared/feed'
 import { AgentData } from './agentData'
-import { FileCenter } from './fileCenter'
-import { cliChat, cliModels, codexPrograms, detect } from './agentCli'
-import { chat } from './assistant'
-import { readCliProposal } from './appTools'
-import { createHabitTool } from '../packages/shared/routineDraft'
+import { appendAttachments, FileCenter } from './fileCenter'
+import { cliChat, cliModels, cliSkills, codexPrograms, detect } from './agentCli'
+import { chat, planInstructions } from './assistant'
+import { planReply } from './planDraft'
+import { readingInput } from './readerContext'
+import { appInstructions, readCliProposal } from './appTools'
 import { createHash } from 'node:crypto'
-import { endpoint, forTurn, type Connection, type Turn } from '../packages/shared/agent'
+import { contextLimit, endpoint, forTurn, type Connection, type Turn } from '../packages/shared/agent'
+import { Workshop } from './workshop'
+import { developApplication } from './workshopAgent'
 import { Workspace } from './workspace'
+import { exportAppData, importAppData, previewAppData } from './appBackup'
 import { checkFromWidget, widgetSummary } from './widgetSummary'
 import { join } from 'node:path'
 import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
 const port = process.parentPort
 let ws: Workspace
+let studio: Workshop
 let timer: NodeJS.Timeout
 let agent: AgentData
 let library: FileCenter
 let cliFolder: string
 const runs = new Map<string, AbortController>()
 
-async function reply(c: Connection, text: string, turn?: Turn, testing = false, instructions = turn?.instructions) {
-  const id = turn?.id ?? crypto.randomUUID()
+async function reply(c: Connection, text: string, options: {
+  turn?: Turn; testing?: boolean; instructions?: string; articleId?: string; feedHash?: string
+  attachments?: Turn['attachments']
+} = {}) {
+  const { turn, testing, articleId, feedHash } = options
+  const id = articleId ?? turn?.id ?? crypto.randomUUID()
   const controller = new AbortController()
   runs.set(id, controller)
-  const emit = (chunk: string) => {
-    if (turn && !controller.signal.aborted) port.postMessage({ event: 'delta', data: { id, chunk } })
-  }
   try {
-    const tools = turn ? ws.assistantTools(turn.active, turn.appHash) : []
-    const { text: prompt, images } = turn
+    const { prompt: role, tools } = ws.assistantContext(
+      turn?.active ?? (feedHash ? feedId : 'bot'), turn?.appHash ?? feedHash
+    )
+    const planMode = turn?.active === 'plan' && tools.length ? planInstructions(tools) : ''
+    const now = new Date()
+    const today = dayKey(now)
+    const planContext = planMode && '当前本地时间为' + now.toTimeString().slice(0, 5) + '。' + planMode
+    // Stream ordinary replies, but keep a structured rewrite private until it is validated.
+    let structured: boolean | undefined
+    const emit = (chunk: string) => {
+      if (!turn || controller.signal.aborted) return
+      if (tools.length) {
+        if (structured === undefined && !chunk.trim()) return
+        structured ??= chunk.trimStart().startsWith('{')
+        if (structured) return
+      }
+      port.postMessage({ event: 'delta', data: { id, chunk } })
+    }
+    const reading = turn?.active === 'reader' && ws.app('reader').info.builtin
+    const instructions = reading ? '' : turn?.instructions ?? options.instructions
+    const skill = turn?.skill
+    if (skill) {
+      const marker = (c.kind === 'codex' ? '$' : '/') + skill
+      if (reading || c.kind === 'api' || text.split(/\s/, 1)[0] !== marker)
+        throw Error('技能引用已变化，请重新选择。')
+      if (c.kind === 'claude') text = text.slice(marker.length).trimStart()
+    }
+    const attachments = turn?.attachments ?? options.attachments
+    const temporary = !!attachments?.length
+    const content = reading ? readingInput(turn) : turn
       ? await library.attach(text, turn.files, c.kind === 'api')
       : { text, images: [] }
+    if (temporary) appendAttachments(content, attachments, reading ? text.length : content.text.length)
+    const { text: prompt, images } = content
     controller.signal.throwIfAborted()
     if (c.kind === 'api') {
-      const result = await chat({ ...c, url: endpoint(c) }, prompt, instructions, turn ? {
-        active: turn.active, tools: turn.tools ? tools : [], history: turn.history, images,
-        signal: controller.signal, delta: emit,
-      } : undefined)
+      const system = [role, instructions].filter(Boolean).join('\n')
+      const result = await chat({ ...c, url: endpoint(c), fullArticle: !!articleId || reading }, prompt, system, turn ? {
+        active: turn.active, tools, history: turn.history, images, planMode: planContext, today,
+        delta: emit,
+      } : feedHash && temporary ? { active: feedId, tools: [], images } : undefined, controller.signal)
+      if (planMode && 'text' in result)
+        return { ...await planReply(result.text, tools, today, c, cliFolder, controller.signal), model: c.model }
       if (turn) return { ...result, model: c.model }
       if ('text' in result) return testing ? {} : result.text
       throw Error('此请求不支持工具调用')
     }
     const key = 'thread:' + turn?.thread
-    const proposal = turn?.tools && turn.active === 'routine' && ws.app(turn.active).info.builtin
-      ? tools.find(t => typeof t !== 'string' && t.name === createHabitTool) : undefined
-    const habit = typeof proposal === 'object' ? proposal : undefined
-    const signature = createHash('sha256').update(JSON.stringify([c.id, turn?.instructions, ...(habit ? [habit] : [])])).digest('hex')
+    const protocol = planMode || (tools.length ? appInstructions(tools) : '')
+    const signature = createHash('sha256').update(JSON.stringify([
+      c.id, instructions, ...(role ? [turn?.active, turn?.appHash, role, protocol] : []),
+    ])).digest('hex')
     const saved = turn && JSON.parse(agent.get(key) || 'null')
-    const session = saved?.signature === signature ? saved.id : undefined
-    const mode = habit
-      ? '当前是习惯打卡侧栏。你不能执行操作或声称已创建。普通问题用文字回答。创建习惯时只返回一个 JSON 对象，不加代码块，唯一键为 ' +
-        habit.name + '，值为以下规范的参数对象，交给用户预览确认。\n' + JSON.stringify(habit)
-      : '仅提供文字回复，不能执行任务。'
-    const input = turn ? [turn.instructions, '本地日期：' + dayKey() + '。' + mode, prompt].join('\n') : [instructions, prompt].filter(Boolean).join('\n')
+    // A CLI session containing a dropped file must never be resumed.
+    const session = !temporary && saved?.signature === signature ? saved.id : undefined
+    const history: Turn['history'] = []
+    if (turn && (temporary || (saved?.signature === signature && !session))) {
+      let remaining = contextLimit - (reading ? text : prompt).length
+      for (const pair of turn.history.slice(-12).reverse()) {
+        remaining -= pair.ask.length + pair.answer.length
+        if (remaining < 0) break
+        history.unshift(pair)
+      }
+    }
+    const mode = planContext || protocol || '仅提供文字回复，不能执行任务。'
+    const input = [
+      instructions, turn && '本地日期：' + today + '。' + mode,
+      history.length && '此前问答（仅作参考）\n' + JSON.stringify(history), prompt,
+    ].filter(Boolean).join('\n')
     const result = await cliChat(c, input, cliFolder, session,
-      AbortSignal.any([controller.signal, AbortSignal.timeout(120000)]), habit ? () => {} : emit)
+      AbortSignal.any([controller.signal, AbortSignal.timeout(articleId || reading ? 600000 : 120000)]), emit, images, skill, role, temporary)
     controller.signal.throwIfAborted()
     if (testing) return { model: result.model }
     if (!turn) return result.text
-    agent.set(key, JSON.stringify({ signature, id: result.session }))
-    const action = habit && readCliProposal(result.text, habit)
+    agent.set(key, JSON.stringify({ signature, id: temporary ? undefined : result.session }))
+    if (planMode)
+      return { ...await planReply(result.text, tools, today, c, cliFolder, controller.signal), model: result.model }
+    const action = tools.length && readCliProposal(result.text, tools)
     if (action) return { action, model: result.model }
     return { text: result.text, model: result.model }
   } finally {
@@ -79,6 +131,7 @@ function handle(action: string, args: any[]) {
   switch (action) {
     case 'init': {
       ws = new Workspace(id, data, extra)
+      studio = new Workshop(ws)
       agent = new AgentData(ws.historyPath(), extra, id)
       library = new FileCenter(id, extra)
       cliFolder = join(extra, 'agent-runtime')
@@ -99,6 +152,8 @@ function handle(action: string, args: any[]) {
       return library.list()
     case 'fileInfo':
       return library.info(id)
+    case 'readChatFile':
+      return library.readChatFile(id)
     case 'uploadFiles':
       return library.upload(id)
     case 'renameFile':
@@ -107,6 +162,8 @@ function handle(action: string, args: any[]) {
       return library.delete(id)
     case 'saveFileAs':
       return library.saveAs(id, data)
+    case 'viewFile':
+      return library.view(id)
     case 'previewFile':
       return library.preview(id)
     case 'history':
@@ -121,12 +178,16 @@ function handle(action: string, args: any[]) {
       return codexPrograms(id)
     case 'cliModels':
       return cliModels(id, data, cliFolder, AbortSignal.timeout(30000))
+    case 'cliSkills':
+      return cliSkills(id, data, cliFolder, AbortSignal.timeout(30000))
     case 'testConnection':
-      return reply(id, '连接测试，请回复 OK。', undefined, true)
+      return reply(id, '连接测试，请回复 OK。', { testing: true })
     case 'assistant':
-      return reply(forTurn(id, data.model), data.input, data)
+      return reply(forTurn(id, data.model), data.input, { turn: data })
+    case 'feedChat':
+      return reply(id, data, { feedHash: extra, attachments: args[3] })
     case 'model':
-      return reply(id, data, undefined, false, extra)
+      return reply(id, data, { instructions: extra, articleId: args[3] })
     case 'stopChat':
       return runs.get(id)?.abort()
     case 'cancelAll':
@@ -134,6 +195,32 @@ function handle(action: string, args: any[]) {
       return
     case 'scan':
       return ws.scan()
+    case 'exportAppData':
+      return exportAppData(ws, id, data)
+    case 'previewAppData':
+      return previewAppData(ws, id)
+    case 'importAppData':
+      return importAppData(ws, id, data, extra)
+    case 'workshopTurn': {
+      const controller = new AbortController()
+      const key = data.id
+      runs.set(key, controller)
+      return developApplication(studio, library, cliFolder, id, data, controller.signal, event => {
+        if (!controller.signal.aborted) port.postMessage({ event: 'workshop', data: { id: key, ...event } })
+      }).finally(() => runs.delete(key))
+    }
+    case 'workshopSource':
+      return studio.source(id)
+    case 'workshopHistory':
+      return studio.history(id)
+    case 'workshopPrevious':
+      return studio.previous(id)
+    case 'workshopPublish':
+      return studio.publish(id, data, extra)
+    case 'workshopRestore':
+      return studio.restore(id, data)
+    case 'localOptions':
+      return ws.localOptions(id, data, extra)
     case 'importApp':
       return ws.importApp(id)
     case 'toggle':
@@ -143,13 +230,17 @@ function handle(action: string, args: any[]) {
     case 'bundle':
       return ws.app(id)
     case 'widgetSummary':
-      return widgetSummary(ws, id, data)
+      return widgetSummary(ws, id, data, undefined, extra)
     case 'widgetCheck':
       return checkFromWidget(ws, id, data, extra)
     case 'notebookBoards':
       return ws.notebookBoards(id)
     case 'get':
       return ws.storage(id, false)
+    case 'importVideo':
+      return ws.importVideo(id, data, extra)
+    case 'videoChunk':
+      return ws.videoChunk(id, data, extra, args[3])
     case 'addImage':
       return ws.addImage(id, data)
     case 'getImage':

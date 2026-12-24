@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { usePageHistory } from '../../packages/sdk/navigation'
 import { computed, nextTick, onUnmounted, reactive, ref, watch } from 'vue'
 import { dayKey, offset, weekdays } from '../../packages/shared/model'
 import DateTimeField from '../../packages/ui/DateTimeField.vue'
@@ -129,6 +130,16 @@ function remove() {
 
 const latest = computed(() => data.archive.find(a => a.start === start.value))
 const selected = ref(data.archive[0])
+usePageHistory(() => {
+  if (page.value === 0) return [0, start.value]
+  if (page.value === 1) return [1, selected.value?.start, selected.value?.version]
+  return [2, year.value]
+}, ([tab, date, version]) => {
+  if (tab === 0) return openWeek(date)
+  page.value = tab
+  if (tab === 2) year.value = date
+  else if (date) selected.value = data.archive.find(a => a.start === date && a.version === version)!
+}, { blocked: () => !!editing.value })
 const preview = computed(() => report(data, start.value))
 const shown = computed(() => page.value === 1 ? selected.value : preview.value)
 const unchanged = computed(() => !!latest.value && reportText(latest.value) === reportText(preview.value))

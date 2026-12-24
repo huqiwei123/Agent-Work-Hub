@@ -1,17 +1,18 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { Highlighter, LoaderCircle, RefreshCw } from 'lucide-vue-next'
+import { Highlighter, LoaderCircle, NotebookPen, RefreshCw, Sparkles } from 'lucide-vue-next'
 import { runs, type Block, type Highlight } from '../../packages/sdk/article'
 import { openLink } from '../../packages/sdk/desk'
 import ImagePreview from '../../packages/ui/ImagePreview.vue'
 
 const { blocks, highlights } = defineProps<{ blocks: Block[]; highlights?: Highlight[] }>()
-const emit = defineEmits<{ highlight: [items: Highlight[]] }>()
+const emit = defineEmits<{ highlight: [items: Highlight[], write: boolean]; select: [text: string]; ask: [] }>()
 const element = ref<HTMLElement>()
 const selection = ref<Highlight[]>([])
 const preview = ref<{ src: string; name: string }>()
 // A missing URL has not been requested. An existing entry is pending (undefined), failed (null) or a data URL.
 const images = ref<Record<string, string | null | undefined>>({})
+const loading = new Map<string, Promise<void>>()
 const paragraphs = computed(() => blocks.map((b, i) => ({
   ...b, parts: runs(b, highlights?.filter(h => h.index === i) || []),
   site: b.src ? new URL(b.src).hostname : '',
@@ -29,11 +30,67 @@ watch([element, () => blocks], ([el], _, cleanup) => {
   for (const photo of el.querySelectorAll('.photo')) observer.observe(photo)
   cleanup(() => observer.disconnect())
 }, { flush: 'post' })
-async function load(src: string) {
+function load(src: string) {
+  const pending = loading.get(src)
+  if (pending) return pending
   images.value[src] = undefined
-  try {
-    images.value[src] = await window.awh.builtin('picture', src)
-  } catch { images.value[src] = null }
+  const request = window.awh.builtin('picture', src)
+    .then(data => { images.value[src] = data }, () => { images.value[src] = null })
+    .finally(() => loading.delete(src))
+  loading.set(src, request)
+  return request
+}
+async function readingContent() {
+  const source = blocks
+  const photos = [...new Set(source.flatMap(b => b.src ? [b.src] : []))]
+  const pictures: string[] = []
+  let next = 0, size = 0
+  async function prepare() {
+    while (next < photos.length && element.value && blocks === source) {
+      const i = next++, src = photos[i]
+      if (!(src in images.value)) load(src)
+      await loading.get(src)
+      const data = images.value[src]
+      if (!data) continue
+      const image = new Image()
+      image.src = data
+      try { await image.decode() } catch { continue }
+      const scale = Math.min(1, 1600 / Math.max(image.width, image.height))
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.max(1, Math.round(image.width * scale))
+      canvas.height = Math.max(1, Math.round(image.height * scale))
+      const ctx = canvas.getContext('2d')!
+      ctx.fillStyle = 'white'
+      ctx.fillRect(0, 0, canvas.width, canvas.height)
+      ctx.drawImage(image, 0, 0, canvas.width, canvas.height)
+      const url = canvas.toDataURL('image/jpeg', .88)
+      if (size + url.length > 24 * 1024 ** 2) continue
+      size += url.length
+      pictures[i] = url
+    }
+  }
+  await Promise.all([prepare(), prepare(), prepare()])
+  const imagesInOrder: string[] = []
+  const numbers = new Map<string, number>()
+  pictures.forEach((data, index) => numbers.set(photos[index], imagesInOrder.push(data)))
+  const body = source.map(b => {
+    if (!b.src) return b.text
+    const number = numbers.get(b.src)
+    return (number ? '[配图 ' + number + ']' : '[配图未提供]') + b.text
+  }).join('\n\n')
+  return { body, images: imagesInOrder }
+}
+defineExpose({ readingContent })
+function sizePhoto(event: Event) {
+  const img = event.target as HTMLImageElement
+  const prefix = 'data:image/svg+xml;base64,'
+  img.classList.remove('glyph')
+  if (!img.src.startsWith(prefix)) return
+  // A viewBox-only icon gets a default browser size unrelated to its drawing.
+  const header = atob(img.src.slice(prefix.length, prefix.length + 1024))
+  const box = header.match(/\bviewBox\s*=\s*["']([^"']+)["']/)?.[1].trim().split(/[\s,]+/).map(Number)
+  if (Math.max(img.naturalWidth, img.naturalHeight) <= 64 || (box?.length === 4 && Math.max(box[2], box[3]) <= 64))
+    img.classList.add('glyph')
 }
 function show(src: string, name: string) {
   const image = images.value[src]
@@ -63,8 +120,10 @@ function select() {
   }
   selection.value = marks
 }
-function save() {
-  emit('highlight', selection.value)
+watch(selection, rows => emit('select', rows.map(row => row.text).join('\n')))
+watch(() => blocks, () => { selection.value = [] })
+function save(write: boolean) {
+  emit('highlight', selection.value, write)
   window.getSelection()?.removeAllRanges()
 }
 onMounted(() => document.addEventListener('selectionchange', select))
@@ -76,20 +135,24 @@ onUnmounted(() => document.removeEventListener('selectionchange', select))
     <template v-for="(block, index) of paragraphs" :key="index">
       <button v-if="block.src" class="photo" :data-src="block.src" :title="block.site"
         :disabled="images[block.src] === undefined" @click="show(block.src, block.text)">
-        <img v-if="images[block.src]" :src="images[block.src]!" :alt="block.text" @error="images[block.src] = null" />
+        <img v-if="images[block.src]" :src="images[block.src]!" :alt="block.text" @load="sizePhoto" @error="images[block.src] = null" />
         <span v-else-if="images[block.src] === null" class="line"><RefreshCw />图片加载失败，点击重试</span>
         <span v-else class="line"><LoaderCircle class="spin" aria-label="图片加载中" /></span>
         <small v-if="block.text">{{ block.text }}</small>
       </button>
       <p v-else :class="block.kind" :data-index="index">
         <template v-for="(part, n) in block.parts" :key="n">
-          <a v-if="part.href" :href="part.href" :title="part.href" :class="{ marked: part.marked }" @click.prevent="openLink(part.href)">{{ part.text }}</a>
-          <span v-else :class="{ marked: part.marked }">{{ part.text }}</span>
+          <a v-if="part.href" :href="part.href" :title="part.href" :class="{ marked: part.marked }" :data-start="part.start" @click.prevent="openLink(part.href)">{{ part.text }}</a>
+          <span v-else :class="{ marked: part.marked }" :data-start="part.start">{{ part.text }}</span>
         </template>
       </p>
     </template>
     <p v-if="!blocks.length" class="subtle">订阅源没有提供正文。</p>
-    <button v-if="selection.length" class="action solid capture" @mousedown.prevent @click="save"><Highlighter />划线摘录</button>
+    <div v-if="selection.length" class="capture line" @mousedown.prevent>
+      <button class="action" @click="save(false)"><Highlighter />划线摘录</button>
+      <button class="action" @click="save(true)"><NotebookPen />写笔记</button>
+      <button class="action solid" @click="emit('ask')"><Sparkles />问助手</button>
+    </div>
     <ImagePreview v-if="preview" v-bind="preview" @close="preview = undefined" />
   </div>
 </template>
@@ -104,9 +167,12 @@ p { margin: 0 0 1.05em }
 .code { font: .84em/1.6 var(--mono); padding: 18px; border-radius: 10px; background: var(--chrome); white-space: pre-wrap }
 .marked { background: light-dark(#ffefad, #8b641c99); border-radius: 2px; padding-block: 2px }
 a { color: var(--blue); text-decoration-thickness: 1px; text-underline-offset: 4px }
-.capture { position: fixed; bottom: 22px; right: 38px; box-shadow: 0 6px 24px #07162536 }
+.capture { position: fixed; bottom: 22px; right: min(38px, 4vw); max-width: 94vw; flex-wrap: wrap; box-shadow: 0 6px 24px #07162536 }
 .photo { width: 100%; border-radius: 12px; background: var(--chrome); margin: 0 0 1em; color: var(--muted); overflow: hidden }
 .photo img { width: 100%; max-height: 55vh; object-fit: contain; cursor: zoom-in }
+.photo img[src^="data:image/svg+xml;"] { background: white }
+.photo:has(.glyph[alt=""]) { width: 42px; padding: 7px; margin-right: 8px; background: white; vertical-align: middle; line-height: 1 }
+.photo .glyph[alt=""] { height: 28px }
 .photo .line { padding: 17px; font-size: 13px; justify-content: center }
 .photo small { display: block; padding: 6px 16px 10px; overflow-wrap: anywhere }
 </style>

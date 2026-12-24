@@ -17,7 +17,7 @@ const minute = ref('')
       <FavoriteDrag
         v-slot="{ start, preview, dragging }"
         home
-        class="home-favorites scroll"
+        class="home-favorites"
         role="group"
         aria-label="常用应用"
       >
@@ -53,16 +53,17 @@ const minute = ref('')
 <style scoped>
 .home {
   container-type: inline-size;
-  overflow-y: auto;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  overflow: clip;
 }
 .home-favorites {
   grid-column: 1 / -1;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  flex: none;
-  gap: 10px;
-  height: 100px;
-  overflow-y: hidden;
+  gap: 14px 10px;
+  min-height: 100px;
   padding-inline: 4px;
   border-radius: 18px;
 }
@@ -117,5 +118,25 @@ const minute = ref('')
 .tile :deep(img) {
   height: 48px;
   object-fit: contain;
+}
+@media (max-height: 680px) {
+  .home {
+    padding-bottom: 12px;
+  }
+  .home .hero {
+    min-height: 0;
+    padding-block: 12px;
+  }
+  .home-favorites {
+    min-height: 0;
+    gap: 8px;
+  }
+  .card-slot {
+    flex-basis: 72px;
+    gap: 4px;
+  }
+  .tile {
+    zoom: .7;
+  }
 }
 </style>

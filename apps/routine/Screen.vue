@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import { usePageHistory } from '../../packages/sdk/navigation'
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { dayKey, offset, week, weekdays, type AppCall } from '../../packages/shared/model'
 import {
-  amount, clock, colors, complete, due, elapsed, frequency, periods, record, revise, rule, shortDate,
+  amount, clock, colors, complete, due, elapsed, frequency, intervalDelay, periods, record, revise, rule, shortDate,
   templates, total, weekday, weeklyDone, type Habit,
 } from '../../packages/shared/routine'
 import { createHabitTool, habitFromArgs } from '../../packages/shared/routineDraft'
@@ -33,14 +34,10 @@ const state = ref<Habit['state']>('进行中')
 const states = ['进行中', '已暂停', '已归档'] as const
 const active = computed(() => p.items.filter(h => h.state === state.value && h.title.includes(search.value.trim())))
 const day = computed(() => due(p.items, date.value))
-const done = computed(() => day.value.filter(h => complete(h, date.value)))
-const percent = computed(() => day.value.length ? Math.round(done.value.length / day.value.length * 100) : 0)
 const groups = computed(() => ['待完成', '已完成'].map((name, i) => ({
   name,
   rows: day.value.filter(h => Number(complete(h, date.value)) === i && (period.value === '全部时段' || h.period === period.value)),
 })))
-const events = computed(() => day.value.flatMap(h => (h.logs[date.value] ?? []).map(e => ({ ...e, h })))
-  .sort((a, b) => b.time.localeCompare(a.time)))
 const timer = computed(() => p.items.find(h => h.timer))
 const seconds = computed(() => {
   const h = timer.value
@@ -91,6 +88,10 @@ async function add(h: Habit) {
   search.value = ''
   changeTab('今日')
   if (h.from > today.value) date.value = h.from
+  if (h.repeat === '每N天') {
+    const next = offset(date.value, intervalDelay(h, date.value))
+    date.value = next.length === 10 ? next : h.from
+  }
   if (h.repeat === '指定日') {
     const start = weekday(date.value)
     date.value = offset(date.value, Math.min(...h.days.map(d => (d - start + 7) % 7)))
@@ -99,7 +100,7 @@ async function add(h: Habit) {
 }
 async function createFromAssistant({ id, args }: AppCall & { id: string }) {
   try {
-    const h = habitFromArgs(args)
+    const h = habitFromArgs(args, 'confirmed')
     if (p.items.some(item => item.state === '进行中' && item.title === h.title && item.period === h.period))
       throw Error('该时段已有「' + h.title + '」，未重复创建。')
     if (!await add(h)) throw Error('保存失败，请稍后重试。')
@@ -108,6 +109,13 @@ async function createFromAssistant({ id, args }: AppCall & { id: string }) {
     window.awh.request('assistant-result', { id, error: (error as Error).message })
   }
 }
+usePageHistory(() => [tab.value, date.value, selected.value, state.value, period.value], ([name, day, id, status, time]) => {
+  tab.value = name
+  date.value = day
+  selected.value = id
+  state.value = status
+  period.value = time
+}, { valid: ([, , id]) => !id || p.items.some(h => h.id === id) })
 function changeTab(name: string) {
   tab.value = name
   selected.value = ''
@@ -230,7 +238,7 @@ onUnmounted(window.awh.listen(({ type, payload }) => {
           </button>
         </div>
       </template>
-      <div v-else-if="tab === '今日'" class="columns today">
+      <div v-else-if="tab === '今日'" class="today" :class="{ columns: timer }">
         <section>
           <div class="r toolbar">
             <h2>{{ shortDate(date) }}</h2>星期{{ weekdays[weekday(date)] }}
@@ -284,31 +292,16 @@ onUnmounted(window.awh.listen(({ type, payload }) => {
             </template>
           </section>
         </section>
-        <aside>
-          <div class="art progress-card">
-            <h2>{{ date === today ? '今日' : '当日' }}进度</h2>
-            <b>{{ done.length }} / {{ day.length }}</b> 项
-            <div class="r"><progress :value="percent" max="100" />{{ percent }}%</div>
+        <aside v-if="timer?.timer" class="panel timer">
+          <h2 class="r"><HabitIcon :icon="timer.icon" :color="timer.color" :size="34" /><span class="cut">{{ timer.title }}计时</span></h2>
+          <small v-if="timer.timer.date !== today">{{ shortDate(timer.timer.date) }} · 已在午夜暂停</small>
+          <div class="dial" :style="{ '--angle': Math.min(1, seconds / (timer.goal * 60)) * 360 + 'deg', '--color': timer.color }">
+            <b>{{ String(minutes).padStart(2, '0') }}:{{ String(seconds % 60).padStart(2, '0') }}</b>
+            <small>目标 {{ timer.goal }} 分钟</small>
           </div>
-          <div v-if="timer?.timer" class="panel timer">
-            <h2 class="r"><HabitIcon :icon="timer.icon" :color="timer.color" :size="34" /><span class="cut">{{ timer.title }}计时</span></h2>
-            <small v-if="timer.timer.date !== today">{{ shortDate(timer.timer.date) }} · 已在午夜暂停</small>
-            <div class="dial" :style="{ '--angle': Math.min(1, seconds / (timer.goal * 60)) * 360 + 'deg', '--color': timer.color }">
-              <b>{{ String(minutes).padStart(2, '0') }}:{{ String(seconds % 60).padStart(2, '0') }}</b>
-              <small>目标 {{ timer.goal }} 分钟</small>
-            </div>
-            <div class="r">
-              <button v-if="timer.timer.date === today" class="btn" @click="start(timer)">{{ timer.timer.since ? '暂停' : '继续' }}</button>
-              <button class="btn primary sp" @click="finish(timer)">结束并记录</button>
-            </div>
-          </div>
-          <div v-else class="panel">
-            <h2>{{ date === today ? '今日' : '当日' }}动态</h2>
-            <p v-if="!events.length" class="empty">暂无记录</p>
-            <button v-for="(e, i) in events" :key="i" class="r activity" @click="details(e.h)">
-              <time>{{ e.time }}</time><b class="sp cut">{{ e.h.title }}</b>
-              <span>{{ e.h.mode === '打卡' ? '完成' : amount(e.value) + ' ' + e.h.unit }}</span>
-            </button>
+          <div class="r">
+            <button v-if="timer.timer.date === today" class="btn" @click="start(timer)">{{ timer.timer.since ? '暂停' : '继续' }}</button>
+            <button class="btn primary sp" @click="finish(timer)">结束并记录</button>
           </div>
         </aside>
       </div>

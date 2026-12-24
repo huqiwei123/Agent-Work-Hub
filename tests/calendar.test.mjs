@@ -1,6 +1,20 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { calendarDays, defaults, proposeSchedule, shift } from '../apps/plan/calendar.ts'
+import { calendarDays, defaults, proposeSchedule, shift, timeLabel } from '../apps/plan/calendar.ts'
+import { layoutDay, timelineScale } from '../packages/shared/timeline.ts'
+
+test('one shared week scale keeps all occupied hours and compresses only common gaps', () => {
+  const blocks = [
+    layoutDay([{ time: '08:30', end: '10:00' }]),
+    layoutDay([{ time: '09:30', end: '11:00', done: true }]),
+    layoutDay([{ time: '19:00', end: '21:30' }]),
+  ]
+  const axis = timelineScale(blocks.flat(), undefined, true)
+  assert.deepEqual(axis.rows.filter(r => !r.folded).map(r => r.start / 60), [8, 9, 10, 19, 20, 21])
+  assert.deepEqual(axis.rows.filter(r => r.folded).map(r => [r.start / 60, r.end / 60]), [[0, 8], [11, 19], [22, 24]])
+  assert.equal(axis.minuteAt(30 + 180 + 30 + 15), 19 * 60 + 15)
+  assert.equal(timeLabel('24:00', true), '上午12:00')
+})
 
 test('period navigation clamps month ends and respects the first weekday', () => {
   assert.equal(shift('2028-01-31', '月', 1), '2028-02-29')

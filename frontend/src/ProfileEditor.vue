@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
+import GlassTrack from '../../packages/ui/GlassTrack.vue'
 import I from '../../packages/ui/Icon.vue'
 import UserAvatar from './UserAvatar.vue'
 import { avatarGroups } from './avatars'
@@ -9,6 +10,15 @@ defineProps<{ editing: boolean }>()
 const profile = defineModel<typeof profileDefaults>({ required: true })
 const s = useHub()
 const expanded = ref(false)
+const group = shallowRef(avatarGroups[0])
+function toggleGallery(open: boolean) {
+  expanded.value = open
+  if (open) {
+    group.value =
+      avatarGroups.find((g) => g.items.some((item) => item.id === profile.value.avatar)) ??
+      avatarGroups[0]
+  }
+}
 const displayName = computed(() => profile.value.name.trim() || s.user)
 let upload = 0
 onUnmounted(() => {
@@ -81,8 +91,8 @@ function selectAvatar(avatar: string) {
       class="portrait"
       aria-label="选择头像"
       :aria-expanded="expanded"
-      aria-controls="avatars"
-      @click="expanded = !expanded"
+      popovertarget="avatars"
+      aria-haspopup="dialog"
     >
       <UserAvatar :name="displayName" :avatar="profile.avatar" />
       <span class="camera"><I name="camera" :size="16" /></span>
@@ -104,45 +114,51 @@ function selectAvatar(avatar: string) {
         type="button"
         class="btn"
         :aria-expanded="expanded"
-        aria-controls="avatars"
-        @click="expanded = !expanded"
+        popovertarget="avatars"
+        aria-haspopup="dialog"
       >
         {{ expanded ? '收起头像库' : '更换头像' }}
       </button>
       <button type="button" class="plain" @click="file?.click()">上传图片</button>
     </div>
   </div>
-  <div id="avatars" v-if="expanded" class="gallery">
-    <button
-      type="button"
-      class="initial flex"
-      :aria-pressed="!profile.avatar"
-      @click="selectAvatar('')"
-    >
-      <UserAvatar :name="displayName" avatar="" />
-      默认首字母
-      <I v-if="!profile.avatar" name="check" :size="16" />
-    </button>
-    <div class="groups">
-      <div v-for="group in avatarGroups" :key="group.name" role="group" :aria-label="group.name">
-        <h3>{{ group.name }}</h3>
-        <div class="choices">
-          <button
-            v-for="item in group.items"
-            :key="item.id"
-            type="button"
-            :title="item.label"
-            :aria-label="item.label"
-            :aria-pressed="profile.avatar === item.id"
-            @click="selectAvatar(item.id)"
-          >
-            <UserAvatar :avatar="item.id" :name="displayName" />
-            <span v-if="profile.avatar === item.id" class="chosen-avatar"
-              ><I name="check" :size="13"
-            /></span>
-          </button>
-        </div>
-      </div>
+  <div
+    v-if="editing"
+    id="avatars"
+    class="gallery menu-panel"
+    popover="auto"
+    role="dialog"
+    aria-label="头像库"
+    @beforetoggle="toggleGallery($event.newState === 'open')"
+  >
+    <GlassTrack class="styles" aria-label="头像风格">
+      <button
+        v-for="style in avatarGroups"
+        :key="style.name"
+        type="button"
+        :aria-pressed="group === style"
+        @click="group = style"
+      >
+        {{ style.name }}
+      </button>
+    </GlassTrack>
+    <div class="choices" role="group" :aria-label="group.name">
+      <button
+        v-for="item in group.items"
+        :key="item.id"
+        type="button"
+        popovertarget="avatars"
+        popovertargetaction="hide"
+        :title="item.label"
+        :aria-label="item.label"
+        :aria-pressed="profile.avatar === item.id"
+        @click="selectAvatar(item.id)"
+      >
+        <UserAvatar :avatar="item.id" :name="displayName" />
+        <span v-if="profile.avatar === item.id" class="chosen-avatar"
+          ><I name="check" :size="13"
+        /></span>
+      </button>
     </div>
   </div>
   <div class="crop flex" v-if="source">
@@ -261,6 +277,7 @@ function selectAvatar(avatar: string) {
 }
 .portrait {
   position: relative;
+  anchor-name: --profile-avatar;
 }
 .camera {
   position: absolute;
@@ -284,46 +301,51 @@ function selectAvatar(avatar: string) {
   min-width: 0;
 }
 .gallery {
-  margin-top: 20px;
-  padding: 14px 20px 22px;
+  position-anchor: --profile-avatar;
+  position-visibility: anchors-visible;
+  inset: calc(anchor(bottom) + 14px) auto auto anchor(center);
+  translate: -50% 0;
+  margin: 0;
+  width: min(478px, 100vw - 210px);
+  padding: 16px 18px 0;
+  overflow: visible;
+  box-shadow: 0 8px 32px #111c3324, 0 2px 6px #111c3312;
+}
+.gallery::before {
+  content: '';
+  position: absolute;
+  top: -1px;
+  left: 50%;
+  width: 14px;
+  height: 14px;
+  transform: translate(-50%, -50%) rotate(45deg);
+  background: var(--paper);
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-width: 1px 0 0 1px;
+}
+.styles {
+  padding: 3px;
+  border-radius: 13px;
   background: var(--bar);
 }
-.gallery .initial {
-  gap: 9px;
-  min-height: 36px;
+.styles button {
+  flex: 1;
+  height: 34px;
+  text-align: center;
+  border-radius: 10px;
   font-weight: 500;
 }
-.initial .avatar {
-  width: 29px;
-  height: 29px;
-  font-size: 14px;
-}
-.initial[aria-pressed='true'] {
-  color: var(--blue);
-}
-.groups {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 19px 42px;
-  margin-top: 12px;
-  padding-top: 16px;
-  border-top: 1px solid var(--border);
-}
-.groups h3 {
-  margin: 0 0 12px;
-  font-size: 14px;
-  font-weight: 500;
+.styles [aria-pressed='true'] {
+  color: var(--menu-check, var(--blue));
 }
 .choices {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 16px;
+  padding: 20px 4px;
 }
 .choices button {
   position: relative;
-  width: min(66px, 21%);
   aspect-ratio: 1;
   border-radius: 50%;
 }
@@ -354,15 +376,6 @@ function selectAvatar(avatar: string) {
   background: var(--blue);
   color: #fff;
   border-radius: 50%;
-  border: 2px solid var(--bar);
-}
-@media (max-width: 920px) {
-  .groups {
-    grid-template-columns: 1fr;
-  }
-  .choices {
-    justify-content: flex-start;
-    gap: 20px;
-  }
+  border: 2px solid var(--paper);
 }
 </style>

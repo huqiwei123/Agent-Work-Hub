@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { basename, delimiter, dirname, isAbsolute, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { promisify } from 'node:util'
-import type { CliModel, CodexProgram, Connection } from '../packages/shared/agent.ts'
+import type { CliModel, CliSkill, CodexProgram, Connection } from '../packages/shared/agent.ts'
 
 const run = promisify(execFile)
 const win = process.platform === 'win32'
@@ -185,7 +185,6 @@ const claudeOptions = [
   '--tools',
   '',
   '--strict-mcp-config',
-  '--disable-slash-commands',
   '--setting-sources',
   '',
   '--settings',
@@ -194,12 +193,19 @@ const claudeOptions = [
   'dontAsk',
 ]
 
+// Claude's initialize response mixes bundled prompt skills and session commands.
+const claudeSkills = new Set(['update-config', 'debug', 'simplify', 'batch', 'fewer-permission-prompts', 'loop', 'claude-api'])
 type CliRequest = Pick<Connection, 'kind' | 'path' | 'model'>
-type CliResult = { text: string; session: string; model?: string; models?: CliModel[] }
+type CliResult = { text: string; session: string; model?: string; models?: CliModel[]; skills?: CliSkill[] }
 
 export async function cliModels(kind: 'codex' | 'claude', path: string, cwd: string, signal: AbortSignal) {
-  const result = await runCli({ kind, path, model: '' }, undefined, cwd, undefined, signal, () => {})
+  const result = await runCli({ kind, path, model: '' }, { list: 'models' }, cwd, undefined, signal, () => {})
   return result.models ?? []
+}
+
+export async function cliSkills(kind: 'codex' | 'claude', path: string, cwd: string, signal: AbortSignal) {
+  const result = await runCli({ kind, path, model: '' }, { list: 'skills' }, cwd, undefined, signal, () => {})
+  return result.skills ?? []
 }
 
 export function cliChat(
@@ -208,21 +214,30 @@ export function cliChat(
   cwd: string,
   session: string | undefined,
   signal: AbortSignal,
-  delta: (chunk: string) => void
+  delta: (chunk: string) => void,
+  images: string[] = [],
+  skill?: string,
+  role?: string,
+  temporary = false
 ) {
-  return runCli(c, prompt, cwd, session, signal, delta)
+  return runCli(c, prompt, cwd, session, signal, delta, images, skill, role, temporary)
 }
 
 async function runCli(
   c: CliRequest,
-  prompt: string | undefined,
+  prompt: string | { list: 'models' | 'skills' },
   cwd: string,
   session: string | undefined,
   signal: AbortSignal,
-  delta: (chunk: string) => void
+  delta: (chunk: string) => void,
+  images: string[] = [],
+  skill?: string,
+  role?: string,
+  temporary = false
 ) {
   const codex = c.kind === 'codex'
-  const listOnly = prompt === undefined
+  const listOnly = typeof prompt !== 'string'
+  const withSkills = listOnly ? prompt.list === 'skills' : !!skill
   const { path } = await detect(c.kind, c.path)
   signal.throwIfAborted()
   mkdirSync(cwd, { recursive: true })
@@ -231,7 +246,10 @@ async function runCli(
     ? await codexArgs(path, cwd, signal)
     : [
         ...claudeOptions,
-        ...(listOnly ? ['--input-format', 'stream-json', '--no-session-persistence'] : []),
+        ...(role ? ['--append-system-prompt', role] : []),
+        ...(withSkills ? [] : ['--disable-slash-commands']),
+        ...(listOnly || withSkills || images.length ? ['--input-format', 'stream-json'] : []),
+        ...(listOnly || temporary ? ['--no-session-persistence'] : []),
         ...(session ? ['--resume', session] : []),
         ...(c.model ? ['--model', c.model] : []),
       ]
@@ -245,6 +263,8 @@ async function runCli(
       diagnostics = ''
     const disabledServers = new Set<string>()
     const models: CliModel[] = []
+    const skills: CliSkill[] = []
+    let skillPath = ''
     let configured = '',
       model = c.model
     const send = (id: number, method: string, params: unknown) =>
@@ -255,7 +275,7 @@ async function runCli(
       signal.removeEventListener('abort', stop)
       child.stdin.end()
       if (listOnly && !error) {
-        resolve({ text: '', session: '', models })
+        resolve({ text: '', session: '', models, skills })
       } else if (error || !text.trim() || !thread) {
         const auth = /login|log in|not authenticated|unauthorized|401|sign in|api key/i.test(diagnostics)
         reject(
@@ -289,11 +309,16 @@ async function runCli(
       send(4, session ? 'thread/resume' : 'thread/start', {
         cwd,
         threadId: session,
+        ...(temporary && { ephemeral: true }),
         model: model || undefined,
         approvalPolicy: 'never',
         sandbox: 'read-only',
-        developerInstructions: '只回复文字，不调用工具、不访问本机文件、不执行命令。',
+        developerInstructions: [role, '只回复文字，不调用工具、不访问本机文件、不执行命令。'].filter(Boolean).join('\n'),
       })
+    }
+    function resolveModel() {
+      if (!model && configured) send(7, 'account/read', { refreshToken: false })
+      else startThread()
     }
     function onCodex(event: any) {
       const { id, result, method, params, error } = event
@@ -330,9 +355,23 @@ async function runCli(
             return finish('Codex 仍提供外部 MCP 能力，本次未发送内容。')
         }
         if (result.nextCursor) return send(3, 'mcpServerStatus/list', { cursor: result.nextCursor })
-        if (listOnly) send(8, 'model/list', { includeHidden: false })
-        else if (!model && configured) send(7, 'account/read', { refreshToken: false })
-        else startThread()
+        if (withSkills) send(9, 'skills/list', { cwds: [cwd], forceReload: true })
+        else if (listOnly) send(8, 'model/list', { includeHidden: false })
+        else resolveModel()
+      } else if (id === 9) {
+        const rows = result.data?.[0]?.skills
+        if (!Array.isArray(rows)) return finish('无法获取 Codex 技能列表。')
+        const names = new Set<string>()
+        for (const row of rows) {
+          if (row.enabled !== true || typeof row.name !== 'string' || !row.name || /\s/.test(row.name) ||
+              typeof row.path !== 'string' || !isAbsolute(row.path) || names.has(row.name)) continue
+          names.add(row.name)
+          skills.push({ name: row.name, description: row.description || '' })
+          if (row.name === skill) skillPath = row.path
+        }
+        if (listOnly) return finish()
+        if (!skillPath) return finish('所选 Codex 技能不可用，请重新选择。')
+        resolveModel()
       } else if (id === 7) {
         // CLI and desktop can share config.toml but have different model catalogs.
         if (result.account?.type === 'chatgpt') send(8, 'model/list', { includeHidden: true })
@@ -356,7 +395,10 @@ async function runCli(
           return finish('无法确认 Codex 受限模式。')
         thread = result.thread.id
         model = result.model || model
-        send(5, 'turn/start', { threadId: thread, input: [{ type: 'text', text: prompt }] })
+        send(5, 'turn/start', { threadId: thread, input: [
+          { type: 'text', text: prompt }, ...images.map(url => ({ type: 'image', url })),
+          ...(skillPath ? [{ type: 'skill', name: skill, path: skillPath }] : []),
+        ] })
       } else if (id === 5) turn = result.turn.id
       else if (method === 'item/agentMessage/delta') append(params.delta)
       else if (method === 'item/completed' && params.item.type === 'agentMessage' && !text)
@@ -377,7 +419,27 @@ async function runCli(
         finish('Codex 回复失败，请检查网络或稍后重试。')
       }
     }
+    function sendClaude(input: string) {
+      const content = images.length ? [
+        { type: 'text', text: input },
+        ...images.map(url => ({ type: 'image', source: {
+          type: 'base64', media_type: url.slice(5, url.indexOf(';')), data: url.slice(url.indexOf(',') + 1),
+        } })),
+      ] : input
+      child.stdin.end(JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n')
+    }
     function onClaude(event: any) {
+      if (withSkills && event.type === 'control_response' && event.response?.request_id === 'skills') {
+        const rows = event.response.response?.commands
+        if (!Array.isArray(rows)) return finish('无法获取 Claude Code 技能列表。')
+        for (const row of rows) {
+          if (claudeSkills.has(row.name)) skills.push({ name: row.name, description: row.description || '' })
+        }
+        if (listOnly) return finish()
+        if (!skills.some(row => row.name === skill)) return finish('所选 Claude Code 技能不可用，请重新选择。')
+        sendClaude('/' + skill + ' ' + prompt)
+        return
+      }
       if (listOnly && event.type === 'control_response' && event.response?.request_id === 'models') {
         const rows = event.response.response?.models
         if (!Array.isArray(rows)) return finish('无法获取 Claude Code 模型列表。')
@@ -422,14 +484,16 @@ async function runCli(
       }
     })
     if (codex) send(1, 'initialize', { clientInfo: { name: 'awh', version: '1.0.0' } })
-    else if (listOnly)
-      child.stdin.end(
+    else if (listOnly || withSkills) {
+      child.stdin.write(
         JSON.stringify({
           type: 'control_request',
-          request_id: 'models',
+          request_id: withSkills ? 'skills' : 'models',
           request: { subtype: 'initialize' },
         }) + '\n'
       )
+      if (listOnly) child.stdin.end()
+    } else if (images.length) sendClaude(prompt)
     else child.stdin.end(prompt)
   })
 }

@@ -12,8 +12,16 @@ export function usesImages(info: AppInfo) {
 export const mediaPrefix = 'awh://app/media/'
 export const mediaKey = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 export type Source = { url: string; text: string }
+export type ReaderTranslation = { id: string; title: string; texts: string[] }
+export type ReaderNotes = {
+  articleId: string
+  title: string
+  note: string
+  entries: { id: string; text: string; note?: string; translated?: boolean; located: boolean }[]
+}
 export type BoardReference = Pick<Board, 'id' | 'name'> & { count: number; elements?: Board['elements'] }
 export type BuiltinActions = {
+  readerTranslate: { request: ReaderTranslation | { cancel: string }; result: string[] }
   whiteboards: { request: string[] | null; result: BoardReference[] }
   source: { request: string; result: Source }
   picture: { request: string; result: string }

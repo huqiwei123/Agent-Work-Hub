@@ -39,6 +39,8 @@ try {
   await shot(view, 'welcome')
   await button(view, '新建习惯').click()
   await view.getByLabel('习惯名称').fill('英语听力')
+  assert.equal(await view.getByLabel('插画背景').inputValue(), '学习')
+  await view.getByLabel('插画背景').selectOption('旋律')
   await button(view, '计时').click()
   await button(view, '指定日').click()
   await button(view, '选择图标').click()
@@ -47,8 +49,27 @@ try {
   await view.getByLabel('提醒时间').click()
   await view.getByRole('spinbutton', { name: '时' }).press('Escape')
   await shot(view, 'custom')
+  await button(view, '每N天').click()
+  const interval = view.getByLabel('间隔天数')
+  assert.equal(await interval.inputValue(), '2')
+  for (const value of ['0', '1.5']) {
+    await interval.fill(value)
+    assert.ok(await button(view, '创建习惯').isDisabled())
+  }
+  await interval.fill('365')
+  await view.getByRole('dialog').getByText(offset(dayKey(), 730)).waitFor()
+  await interval.fill('3')
+  await shot(view, 'interval')
   await button(view, '创建习惯').click()
+  await view.locator('.habit [data-scene="旋律"]').waitFor()
   await button(view, '管理').click()
+  await view.getByText('每 3 天一次').waitFor()
+  await button(view, '英语听力更多').click()
+  await button(view, '编辑习惯').click()
+  assert.equal(await interval.inputValue(), '3')
+  await interval.fill('4')
+  await button(view, '保存修改').click()
+  await view.getByText('每 4 天一次').waitFor()
   await button(view, '英语听力更多').click()
   await button(view, '归档').click()
   await button(view, '已归档 1').click()
@@ -74,6 +95,27 @@ try {
   view = await open()
   await view.getByText('1 / 8 杯').waitFor()
   const today = dayKey()
+  const examples = [
+    ['健身', '🏋️', '山林', '健身', '全天', '#9885fa'],
+    ['吃两粒鱼油', '💊', '海浪', '鱼油', '早晨', '#f3bd41'],
+    ['吃一粒维生素D3', '💊', '晨光', '维生素', '早晨', '#ff995e'],
+    ['吃两个猕猴桃', '🥝', '花园', '猕猴桃', '下午', '#73af3a'],
+    ['喝水', 0, '海浪', '喝水', '全天', '#388ffe'],
+  ]
+  const habits = examples.map(([title, icon, scene, , period, color], i) => ({
+    ...templates(today)[i === 4 ? 0 : 2], id: 'legacy-' + i, title, icon, scene, period, color, reminder: '',
+    logs: i === 4 ? { [today]: [{ time: '09:00', value: 8 }] } : {},
+  }))
+  await page.evaluate(data => window.desktop.call('put', 'routine', data), habits)
+  for (const [title, , , scene] of examples) {
+    const art = view.locator('.habit').filter({ hasText: title }).locator(`[data-scene="${scene}"]`)
+    await art.waitFor()
+    assert.match(await art.evaluate(el => getComputedStyle(el, '::after').backgroundImage), /^url\(/)
+  }
+  await shot(view, 'matching')
+  await page.evaluate(() => window.desktop.call('theme', 'dark', true))
+  await shot(view, 'matching-dark')
+  await page.evaluate(() => window.desktop.call('theme', 'light', false))
   const rows = templates(offset(today, -21))
   for (const [i, h] of rows.entries()) {
     h.id = 'habit-' + i
@@ -101,6 +143,10 @@ try {
   await button(view, '确认补记').click()
   await button(view, '阅读 ' + yesterday + ' 已完成').waitFor()
   await button(view, '统计').click()
+  await page.evaluate(() => window.desktop.call('navigate', 'routine', -1))
+  await button(view, '阅读 ' + yesterday + ' 已完成').waitFor()
+  await page.evaluate(() => window.desktop.call('navigate', 'routine', 1))
+  await view.getByRole('button', { name: '统计', pressed: true }).waitFor()
   await shot(view, 'stats')
   await button(view, '全年').click()
   await view.getByText('每月完成项数').waitFor()

@@ -5,11 +5,13 @@ import DateTimeField from '../../packages/ui/DateTimeField.vue'
 import { useHub, call } from './store'
 import { shareDefaults, type Page } from './preferences'
 import { backgrounds } from './backgrounds'
+import Wallpaper from './Wallpaper.vue'
 import WindowControls from './WindowControls.vue'
 import Activity from './Activity.vue'
 import ProfileEditor from './ProfileEditor.vue'
 import SettingsActions from './SettingsActions.vue'
 import AppSettings from './AppSettings.vue'
+import AppTransfer from './AppTransfer.vue'
 import ModelSettings from './ModelSettings.vue'
 import { newConnection, type Connection } from '../../packages/shared/agent'
 
@@ -334,11 +336,12 @@ async function save(exit = false) {
                     v-for="item in backgrounds"
                     :key="item.id"
                     type="button"
+                    :title="item.sky ? '动态背景' : undefined"
                     :aria-pressed="d.appearance.background === item.id"
                     @click="d.appearance.background = item.id"
                   >
                     <span class="sample" :data-background="item.id">
-                      <img v-if="item.src" class="wallpaper" :src="item.src" alt="" />
+                      <Wallpaper v-if="item.src" :item="item" />
                       <I v-if="d.appearance.background === item.id" name="check" :size="19" />
                     </span>
                     {{ item.name }}
@@ -451,6 +454,7 @@ async function save(exit = false) {
               <p v-if="error" role="alert">{{ error }}</p>
             </fieldset>
           </form>
+          <AppTransfer v-if="page === 'general'" v-model:busy="busy" />
           <Activity
             v-if="page === 'profile' || page === 'activity'"
             :key="page"

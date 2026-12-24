@@ -1,13 +1,21 @@
-import type { BuiltinActions as CreativeActions } from '../shared/creative'
+import type { BuiltinActions as CreativeActions, Source } from '../shared/creative'
 import type { BrowserCommand } from '../shared/browser'
+import type { WritingRequest } from '../shared/notebookAI'
 type BuiltinActions = CreativeActions & {
+  notebookAI: { request: WritingRequest | { cancel: string }; result: string }
+  notebookCanvas: { request: string; result: boolean }
   browse: { request: BrowserCommand; result: void }
+  bookmarkSite: { request: string; result: Source | null }
+  bookmarkIcon: { request: string; result: string | null }
+  bookmarkArt: { request: { site: string; theme: string }; result: string | null }
   copyLogin: { request: string; result: void }
 }
 type Listen = (fn: (data: { type: string; payload: any }) => void) => () => void
 export interface SDK {
   builtin: <T extends keyof BuiltinActions>(action: T, data: BuiltinActions[T]['request']) => Promise<BuiltinActions[T]['result']>
-  feed: (action: 'status' | 'lookup' | 'posts' | 'rss' | 'open' | 'forget', data?: unknown) => Promise<any>
+  feed: (action: 'status' | 'lookup' | 'posts' | 'rss' | 'public' | 'public-videos' | 'open' | 'forget', data?: unknown) => Promise<any>
+  exportFile: (name: string, content: string | Uint8Array) => Promise<boolean>
+  importVideo: () => Promise<{ url: string; name: string; size: number } | null>
   read: () => Promise<unknown>
   save: (data: unknown) => Promise<void>
   ready: () => void

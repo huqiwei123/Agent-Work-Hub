@@ -8,11 +8,11 @@ files:
 extraResources:
   - from: build/builtin-apps
     to: builtin-apps
-  - from: build/x-feed.sha256
-    to: x-feed.sha256
   - from: build/templates
     to: templates
 mac:
+  extendInfo:
+    NSMicrophoneUsageDescription: 用于在本机将语音转为助手输入框中的文字。
   artifactName: Agent-Work-Hub-${version}-mac-${arch}.${ext}
   icon: resources/icon.png
 win:

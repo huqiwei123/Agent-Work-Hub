@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { usePageHistory } from '../../packages/sdk/navigation'
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { dayKey, weekdays, type Item } from '../../packages/shared/model'
 import I from '../../packages/ui/Icon.vue'
@@ -14,6 +15,15 @@ const p = defineProps<{
 const emit = defineEmits<{ edit: [task: Item]; toggle: [task: Item] }>()
 const date = defineModel<string>({ required: true })
 const view = ref<View>('周')
+const folded = ref(false)
+function setFolded(value: boolean) {
+  folded.value = value
+  window.awh.request('plan-folded', value)
+}
+usePageHistory(() => [view.value, date.value], ([mode, day]) => {
+  view.value = mode
+  date.value = day
+})
 const now = ref(new Date())
 const today = computed(() => dayKey(now.value))
 const tick = window.setInterval(() => { now.value = new Date() }, 15000)
@@ -53,6 +63,7 @@ function stop() {
   hoverDay.value = ''
 }
 onUnmounted(window.awh.listen(({ type, payload }) => {
+  if (type === 'plan-settings') folded.value = payload.folded === true
   if (type !== 'plan-drag') return
   const task = p.items.find(t => t.id === payload && !t.time && !t.done)
   if (task) dragging.value = { task, grab: 0 }
@@ -128,7 +139,7 @@ defineExpose({ plan })
           </button>
         </div>
       </div>
-      <TimeGrid v-else v-model="date" :days="days" :settings="settings" :items="items" :now="now" :today="today"
+      <TimeGrid v-else v-model="date" :folded="folded" @update:folded="setFolded" :days="days" :settings="settings" :items="items" :now="now" :today="today"
         :dragging="dragging" :saving="saving" @start="start" @update="update([$event])"
         @toggle="emit('toggle', $event)" @edit="emit('edit', $event)" />
     </section>

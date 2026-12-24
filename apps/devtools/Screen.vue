@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { usePageHistory } from '../../packages/sdk/navigation'
 import { onWidget } from '../../packages/sdk/widget'
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { ArrowLeft, Bookmark, ChevronRight, Cpu, Grid2X2, History, LockKeyhole, Search, Trash2, Wrench, X } from 'lucide-vue-next'
@@ -41,6 +42,11 @@ const input = computed({
   get: () => active.value ? values[active.value] || '' : '',
   set: text => { if (active.value) values[active.value] = text },
 })
+usePageHistory(() => [selected.value, active.value, query.value], ([category, tool, text]) => {
+  selected.value = category
+  active.value = tool
+  query.value = text
+}, { samePage: (a, b) => a[0] === b[0] && a[1] === b[1] })
 function pick(id: ToolId, value?: string) {
   if (value) values[id] = value
   active.value = id

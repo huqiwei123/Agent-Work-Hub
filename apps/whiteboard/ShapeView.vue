@@ -5,15 +5,16 @@ const pencil = rough.generator()
 </script>
 <script setup lang="ts">
 import { computed } from 'vue'
-import { arrowHead, pathFor, sketchable, wire, type Element } from './scene'
+import { arrowHead, bendX, center, pathFor, sketchable, wire, wirePath, type Element } from './scene'
 
-const { el, editing } = defineProps<{ el: Element; editing?: boolean }>()
-const path = computed(() => pathFor(el))
+const { el } = defineProps<{ el: Element }>()
+const path = computed(() => wire(el) ? wirePath(el) : pathFor(el))
 const sketch = computed(() => {
   if (!el.sketch || !sketchable(el)) return ''
   const { x, y, w, h } = el
   const opts = { seed: parseInt(el.id.slice(0, 7), 16) || 1, roughness: 1.05, bowing: 1.3 }
-  const drawing = wire(el) ? pencil.line(x, y, x + w, y + h, opts)
+  const drawing = el.bend || el.via ? pencil.path(path.value, opts)
+    : wire(el) ? pencil.line(x, y, x + w, y + h, opts)
     : el.kind === 'rect' ? pencil.rectangle(x, y, w, h, opts)
     : el.kind === 'ellipse' ? pencil.ellipse(x + w / 2, y + h / 2, w, h, opts)
     : pencil.polygon([[x + w / 2, y], [x + w, y + h / 2], [x + w / 2, y + h], [x, y + h / 2]], opts)
@@ -28,6 +29,7 @@ const folded = computed(() => {
   }
 })
 const text = computed(() => {
+  if (el.nativeText) return el.text.split('\n')
   const lines: string[] = []
   if (!el.text) return lines
   const width = Math.max(1, el.w * (el.kind === 'diamond' ? .64 : el.kind === 'ellipse' ? .78 : 1) - 26)
@@ -52,20 +54,29 @@ const text = computed(() => {
   }
   return lines
 })
-const textX = computed(() => el.align === 'center' ? el.x + el.w / 2 : el.align === 'left' ? el.x + 14 : el.x + el.w - 14)
-const textY = computed(() => (el.kind === 'sticky' || el.kind === 'text') ? el.y + 12 + el.size :
+const label = computed(() => {
+  const via = el.via
+  if (!via?.length) return { ...center(el), x: el.bend ? bendX(el) : center(el).x }
+  const i = Math.floor(via.length / 2)
+  if (via.length % 2) return via[i]
+  return { x: (via[i - 1].x + via[i].x) / 2, y: (via[i - 1].y + via[i].y) / 2 }
+})
+const textX = computed(() => el.nativeText ? el.x : el.align === 'center' ? el.x + el.w / 2 : el.align === 'left' ? el.x + 14 : el.x + el.w - 14)
+const textY = computed(() => el.nativeText ? el.y + el.size : (el.kind === 'sticky' || el.kind === 'text') ? el.y + 12 + el.size :
   el.y + el.h / 2 - (text.value.length - 1) * el.size * .7 + el.size * .35)
 </script>
 
 <template>
-  <g :data-node="el.id" :class="{ 'auto-ink': el.stroke === '#334155' && (wire(el) || el.kind === 'pen' || el.kind === 'text' || el.fill === 'none') }"
+  <g :data-node="el.id" :transform="el.angle ? 'rotate(' + el.angle * 180 / Math.PI + ' ' + center(el).x + ' ' + center(el).y + ')' : undefined" :class="{ 'auto-ink': ['#334155', '#1e1e1e', '#000000'].includes(el.stroke) && (wire(el) || el.kind === 'pen' || el.kind === 'text' || el.fill === 'none') }"
     :stroke="el.stroke" :stroke-width="el.width" :stroke-dasharray="el.dashed ? '8 6' : undefined"
     :fill="el.fill" stroke-linejoin="round" stroke-linecap="round">
     <template v-if="wire(el)">
-      <line data-hit :x1="el.x" :y1="el.y" :x2="el.x + el.w" :y2="el.y + el.h" stroke="transparent" stroke-width="18" />
-      <path v-if="sketch" :d="sketch" fill="none" />
-      <line v-else :x1="el.x" :y1="el.y" :x2="el.x + el.w" :y2="el.y + el.h" />
+      <path data-hit :d="path" fill="none" stroke="transparent" stroke-width="18" />
+      <path :d="sketch || path" fill="none" />
       <polyline v-if="el.kind === 'arrow'" :points="arrowHead(el)" fill="none" stroke-dasharray="none" />
+      <text v-if="el.text" :x="label.x" :y="label.y"
+        text-anchor="middle" dominant-baseline="central" font-family="sans-serif" :font-size="el.size"
+        :fill="el.stroke" stroke="white" stroke-width="7" stroke-dasharray="none" paint-order="stroke">{{ el.text }}</text>
     </template>
     <template v-else-if="el.kind === 'pen'">
       <path data-hit :d="path" fill="none" stroke="transparent" stroke-width="16" />
@@ -84,15 +95,16 @@ const textY = computed(() => (el.kind === 'sticky' || el.kind === 'text') ? el.y
       <image v-else-if="el.kind === 'image'" :href="el.src" :x="el.x" :y="el.y" :width="el.w" :height="el.h" preserveAspectRatio="none" />
       <rect v-else data-hit :x="el.x" :y="el.y" :width="el.w" :height="el.h" fill="transparent" stroke="none" />
       <path v-if="sketch" :d="sketch" fill="none" />
-      <text v-if="!editing && el.text" :fill="el.stroke" stroke="none" font-family="sans-serif" :font-size="el.size"
-        :text-anchor="el.align === 'left' ? 'start' : el.align === 'right' ? 'end' : 'middle'" style="white-space: pre">
-        <tspan v-for="(line, i) in text" :key="i" :x="textX" :y="textY + i * el.size * 1.4">{{ line }}</tspan>
+      <text v-if="el.text" :fill="el.stroke" stroke="none" font-family="sans-serif" :font-size="el.size"
+        :text-anchor="el.nativeText || el.align === 'left' ? 'start' : el.align === 'right' ? 'end' : 'middle'" style="white-space: pre">
+        <tspan v-for="(line, i) in text" :key="i" :x="textX" :y="textY + i * (el.nativeText ? el.h / text.length : el.size * 1.4)">{{ line }}</tspan>
       </text>
     </template>
   </g>
 </template>
 <style scoped>
 .sticky { filter: drop-shadow(0 3px 3px #1118271a) }
-:root[data-awh-theme=dark] .auto-ink { stroke: #e2e8f0 }
-:root[data-awh-theme=dark] .auto-ink text { fill: #e2e8f0 }
+:is(:root[data-awh-theme=dark], .night) .auto-ink { stroke: #e2e8f0 }
+:is(:root[data-awh-theme=dark], .night) .auto-ink text { fill: #e2e8f0 }
+:is(:root[data-awh-theme=dark], .night) text[paint-order] { stroke: #171e2b }
 </style>

@@ -45,7 +45,6 @@ header {
 /* Offscreen buttons in scroll containers can block title bar dragging. */
 .brand button,
 header > button,
-header .arr button,
 header .tabs,
 :is(header, .prefbar) .controls button,
 dialog,
@@ -187,8 +186,40 @@ dialog,
   padding: 3px 1px;
 }
 .tab {
+  position: relative;
   flex: none;
   border-radius: 11px;
+  cursor: pointer;
+  touch-action: none;
+}
+.tab.before::after,
+.tab.after::after {
+  content: '';
+  position: absolute;
+  inset: 3px auto 3px 0;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--blue);
+  pointer-events: none;
+}
+.tab.after::after {
+  left: auto;
+  right: 0;
+}
+.tab.pulling {
+  cursor: grabbing;
+}
+.tab.pulling::after {
+  content: '松开独立显示';
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: inherit;
+  background: var(--blue);
+  color: white;
+  font-size: 12px;
+  pointer-events: none;
 }
 .tab .r {
   gap: 8px;
@@ -196,18 +227,20 @@ dialog,
 .tab .cut {
   max-width: 135px;
 }
+.tab .tab-pin,
 .tab button + button {
-  color: #768299;
   display: flex;
   margin-left: 6px;
+}
+.tab button + button {
+  color: #768299;
 }
 .tab button + button:hover {
   background: #dedfe5;
   border-radius: 3px;
 }
 header .right-toggle,
-header .controls,
-header .arr {
+header .controls {
   flex: none;
 }
 .controls button {
@@ -248,10 +281,21 @@ header .arr {
 [data-background='tahoe-dark'] > .wallpaper {
   object-position: center;
 }
+.shell[data-background^='agent-'] {
+  /* Lower the agents just enough to clear the task groups on shorter screens. */
+  --agent-horizon: calc(60% + clamp(0px, 570px - 50vh, 21vh));
+}
+.shell[data-background^='agent-']::before {
+  background: linear-gradient(115deg, light-dark(#f7faff59, #111c32b8), light-dark(#f7faff21, #111c32a3));
+}
+.shell[data-background='agent-orbit']::before {
+  background: linear-gradient(115deg, light-dark(#f7faffba, #111c325e), light-dark(#f7faff8c, #111c323d));
+}
 .night .shell[data-background='tahoe-dark']::before {
   content: none;
 }
 .shell > .wallpaper,
+.shell > .wallpaper-motion,
 .has-wallpaper::before {
   position: absolute;
   inset: 0;
@@ -288,8 +332,7 @@ header .arr {
   background: light-dark(#f7faff63, #10192b6b);
   backdrop-filter: blur(2px);
 }
-.has-wallpaper .work > .agent > .history,
-.has-wallpaper .work > .files .tree {
+.has-wallpaper .work > .agent > .history {
   background: light-dark(#f7faff45, #10192b45);
   backdrop-filter: blur(5px);
 }
@@ -312,6 +355,20 @@ header .arr {
 }
 .appList {
   min-height: 40px;
+}
+@media (forced-colors: none) {
+  .appList::-webkit-scrollbar-thumb {
+    background-color: transparent;
+    border-width: 3px 4px 3px 3px;
+  }
+  .appList:hover::-webkit-scrollbar-thumb {
+    background-color: color-mix(in srgb, var(--awh-scroll-ink) 12%, transparent);
+  }
+  .appList::-webkit-scrollbar-thumb:hover,
+  .appList::-webkit-scrollbar-thumb:active {
+    background-color: color-mix(in srgb, var(--awh-scroll-ink) 30%, transparent);
+    border-width: 3px;
+  }
 }
 .tilt-card.glass-marker {
   --glass-tint: color-mix(in srgb, var(--blue) 12%, transparent);

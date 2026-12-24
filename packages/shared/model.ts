@@ -22,10 +22,14 @@ export function priorityOf(t: Item) {
   return t.priority ?? (t.important ? 'important' : 'normal')
 }
 export const cardImageName = /^[^./\\:*?"<>|\x00-\x1f][^/\\:*?"<>|\x00-\x1f]{0,94}\.(?:webp|png|jpe?g)$/i
-export const planTools = ['plan_find_tasks', 'plan_create_task', 'plan_update_task', 'plan_schedule_today'] as const
+export const taskOperations = ['plan_delete_task', 'plan_complete_task', 'plan_reopen_task'] as const
+export const planTools = [
+  'plan_find_tasks', 'plan_create_task', 'plan_create_tasks', 'plan_update_task', 'plan_schedule_today', 'plan_cancel_task', ...taskOperations,
+] as const
 export type PlanTool = (typeof planTools)[number]
 export type AppTool = {
   name: string
+  preview?: 'mindmap'
   description: string
   parameters: {
     type: 'object'
@@ -44,7 +48,9 @@ export type Manifest = {
   apiVersion: 1
   entry: 'main.js'
   permissions: string[]
+  settings?: import('./workshop.ts').AppOption[]
   assistant?: boolean
+  assistantPrompt?: string
   assistantTools?: AssistantTool[]
   widget?: { type: 'countdown'; size: 'medium'; previewSeconds: number }
   cardBackground?: { light: string; dark?: string }

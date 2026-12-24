@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import {
   alignments,
+  columns,
   height,
   moveWidget,
   occupies,
@@ -35,8 +36,9 @@ const free = computed(() => {
     (i) => !visible.value.some((w) => occupies(w, i))
   )
 })
-function position(slot: number, rows = 1) {
-  return { '--col': 1 + (slot % 2), '--row': Math.floor(slot / 2) + 1, '--rows': rows }
+function position(slot: number, id?: WidgetId) {
+  return { '--col': 1 + (slot % 2), '--row': Math.floor(slot / 2) + 1,
+    '--rows': id ? height(id) : 1, '--cols': id ? columns(id) : 1 }
 }
 function finishDrag() {
   source.value = undefined
@@ -69,6 +71,7 @@ function drag(event: DragEvent, id: WidgetId) {
 function destination(event: DragEvent, slot: number): Placement | undefined {
   const id = source.value
   if (!id) return
+  if (columns(id) === 2) return { id, slot: slot - slot % 2 }
   if (library.value.get(id)?.size !== 'small') return { id, slot }
   const { left, width } = (event.currentTarget as HTMLElement).getBoundingClientRect()
   const x = (event.clientX - left) / width
@@ -88,6 +91,7 @@ function keyboard(e: KeyboardEvent, item: Placement) {
   const grid = (e.currentTarget as HTMLElement).closest('.widget-grid')!
   const compact = getComputedStyle(grid).gridTemplateColumns.split(' ').length === 1
   const step = steps[e.key]
+  if (!compact && columns(item.id) === 2 && Math.abs(step) === 1) return
   if (Math.abs(step) === 1 && library.value.get(item.id)?.size === 'small') {
     const align = alignments[alignments.indexOf(item.align ?? 'start') + step]
     if (align) draft.value = moveWidget(draft.value, item.id, item.slot, align)
@@ -158,8 +162,8 @@ async function save() {
         :key="item.id"
         :data-widget="item.id"
         class="tile"
-        :style="position(item.slot, height(item.id))"
-        :class="{ over: target?.slot === item.slot && (source !== item.id || target.align) }"
+        :style="position(item.slot, item.id)"
+        :class="{ over: target && occupies(target, item.slot) && (source !== item.id || target.align) }"
         @dragover.prevent="target = destination($event, item.slot)"
         @drop.prevent="drop($event, item.slot)"
       >
@@ -218,7 +222,7 @@ async function save() {
         class="vacant"
         :style="position(slot)"
         :data-slot="slot"
-        :class="{ over: target?.slot === slot }"
+        :class="{ over: target && occupies(target, slot) }"
         @dragover.prevent="target = destination($event, slot)"
         @drop.prevent="drop($event, slot)"
       />
@@ -269,7 +273,7 @@ async function save() {
 }
 .tile,
 .vacant {
-  grid-column: var(--col);
+  grid-column: var(--col) / span var(--cols);
   grid-row: var(--row) / span var(--rows);
   display: grid;
   grid-template: 100% / 100%;

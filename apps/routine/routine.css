@@ -109,21 +109,6 @@
 .routine button.tick:hover { outline: 4px solid var(--wash); border-color: var(--blue); }
 .habit .tick { margin-inline: 32px; }
 .routine .more { padding: 6px; color: var(--muted); }
-.routine .progress-card {
-  padding: 6%;
-  margin-bottom: 16px;
-  min-height: 208px;
-  aspect-ratio: 1.32;
-  background-size: cover;
-  background-position: 82% center;
-  background-image: linear-gradient(125deg,light-dark(#f6fffdcc,#01142c99), transparent 56%),var(--scene);
-}
-.progress-card b { font-size: clamp(30px, 3.2vw, 47px); }
-.progress-card .r { margin-top: 5px; font-size: 13px; }
-.routine .progress-card progress { width: 29%; }
-.routine .activity { width: 100%; padding: 13px 0; border-bottom: 1px solid var(--border); }
-.activity time::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--blue); margin-right: 10px; }
-.activity > span { color: var(--muted); }
 .timer .dial { display: grid; position: relative; place-content: center; text-align: center; width: 148px; aspect-ratio: 1; margin: 15px auto; }
 .dial::before { content: ''; position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(var(--color) var(--angle), var(--border) 0); mask: radial-gradient(circle,transparent 62%,black 63%); }
 .dial b { font-size: 32px; }
@@ -143,9 +128,7 @@
 }
 @media (max-width: 740px) {
   .routine .today { display: flex; flex-direction: column; align-items: stretch; }
-  .today aside { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-  .today:has(.timer) aside { order: -1; }
-  .routine .progress-card { margin: 0; min-height: 175px; }
+  .today .timer { order: -1; }
   .routine .welcome { padding: 35px 4%; }
   .routine .templates button { gap: 5px; padding: 10px 6px; }
   .top .btn span { display: none; }
@@ -154,8 +137,7 @@
 @media (max-width: 555px) {
   .routine .top { grid-template-columns: 1fr auto; }
   .nav-tabs { grid-row: 2; grid-column: span 2; }
-  .routine .progress-card { aspect-ratio: auto; }
-  .templates, .today aside { grid-template-columns: 1fr; }
+  .templates { grid-template-columns: 1fr; }
   .art:is(.welcome,.metrics)::before { opacity: .38; }
   .routine .habit progress { display: none; }
   .routine .toolbar { gap: 4px; }

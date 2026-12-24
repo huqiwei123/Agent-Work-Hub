@@ -183,14 +183,12 @@ async function suggest() {
           ><div>
             申请权限：{{
               selected.permissions
-                .map((x) => (x === 'feed.read' ? '联网读取已配置的推文和媒体' : x === 'storage.read' ? '读取本应用数据' : '写入本应用数据'))
+                .map((x) => (x === 'file.export' ? '通过系统保存框导出文件' : x === 'video.import' ? '导入和播放所选本地视频' : x === 'storage.read' ? '读取本应用数据' : '写入本应用数据'))
                 .join('、') || '无'
             }}
           </div>
-          <small v-if="selected.id === 'x-feed'" class="muted">配置数据源后可在 AWH 运行时后台同步。发送推文给模型前会另行确认。</small>
-          <small v-else class="muted">只安装你信任的应用。重新安装时可使用此前保留的数据。</small></template
+          <small class="muted">只安装你信任的应用。重新安装时可使用此前保留的数据。</small></template
         >
-        <small v-if="(selected.enabled || removing) && selected.id === 'x-feed'" class="muted">{{ removing ? '移除' : '卸载' }}将停止同步和通知，清除本机保存的数据源凭据。</small>
         <div v-if="removing" class="r fields">
           <div class="sp"></div>
           <button type="button" class="btn" :disabled="busy" @click="s.modal = ''">取消</button>

@@ -7,17 +7,20 @@ import { imageTypes, importImage, pictureFile } from '../../packages/sdk/images'
 import ImagePreview from '../../packages/ui/ImagePreview.vue'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
 import DeskDialog from '../../packages/ui/DeskDialog.vue'
-import { colors, linkKey, titleOf, types, type Idea, type Library } from './library'
+import MemoInput from './MemoInput.vue'
+import { colors, inlineTags, linkKey, titleOf, types, type Idea, type Library } from './library'
 
-const props = defineProps<{ item: Idea; library: Library }>()
+const props = defineProps<{ item: Idea; library: Library; tagNames: string[] }>()
 const emit = defineEmits<{ save: [item: Idea]; close: []; folder: []; remove: []; archive: []; duplicate: [item: Idea] }>()
-const tagText = ref(props.item.tags.join(' '))
+const inline = computed(() => props.item.kind === '代码' ? [] : inlineTags(props.item.body))
+const tagText = ref(props.item.tags.filter(t => !inline.value.includes(t)).join(' '))
 const waiting = ref(false)
 const reading = ref(false)
 const preview = ref(false)
 const cover = ref('')
 watch(() => props.item.url, () => {
   props.item.snapshot = undefined
+  props.item.description = undefined
   cover.value = ''
 })
 const editing = computed(() => props.library.items.some(i => i.id === props.item.id))
@@ -26,8 +29,7 @@ const existing = computed(() => {
   const key = linkKey(props.item.url.trim())
   if (key) return props.library.items.find(i => i.id !== props.item.id && !i.deleted && linkKey(i.url) === key)
 })
-const suggestions = computed(() => [...new Set(props.library.items.flatMap(i => i.tags))]
-  .filter(t => !tags(tagText.value).includes(t)).slice(0, 7))
+const suggestions = computed(() => props.tagNames.filter(t => !tags(tagText.value).includes(t) && !inline.value.includes(t)).slice(0, 7))
 const valid = computed(() => {
   const item = props.item
   if (item.kind === '链接') return !!linkKey(item.url)
@@ -38,9 +40,9 @@ function save() {
   if (!valid.value || waiting.value) return
   const item = props.item
   item.url = item.kind === '链接' ? item.url.trim() : ''
-  if (item.kind !== '链接') item.snapshot = undefined
+  if (item.kind !== '链接') item.snapshot = item.description = undefined
   item.title = item.title.trim()
-  item.tags = tags(tagText.value)
+  item.tags = [...new Set([...tags(tagText.value), ...inline.value])]
   item.updated = Date.now()
   emit('save', item)
 }
@@ -56,7 +58,7 @@ async function extract() {
     const description = doc.querySelector<HTMLMetaElement>('meta[name="description"], meta[property="og:description"]')?.content
     cover.value = urlFor(doc.querySelector<HTMLMetaElement>('meta[property="og:image"], meta[name="twitter:image"]')?.content || '', raw.url, true)
     if (!target.title) target.title = title.trim().slice(0, 240)
-    if (!target.body) target.body = (description || '').trim().slice(0, 1000)
+    target.description = description?.trim().slice(0, 1000)
     const article = extractArticle(doc, raw.url).map(b => b.text).filter(Boolean).join('\n\n')
     if (article) target.snapshot = article
     if (!title && !description && !article) notify('没有找到可读取的内容', true)
@@ -89,7 +91,7 @@ function paste(e: ClipboardEvent) {
 
 <template>
   <DeskDialog :title="editing ? '编辑灵感' : '收集灵感'" :submit="editing ? '保存' : '收集'" :width="565"
-    :disabled="waiting || !valid" @close="emit('close')" @submit="save">
+    :draft="[item, tagText, waiting]" :disabled="waiting || !valid" @close="emit('close')" @submit="save">
     <template #head>
       <button type="button" class="icon-btn" title="收藏" :aria-pressed="item.favorite" @click="item.favorite = !item.favorite">
         <Bookmark :fill="item.favorite ? 'currentColor' : 'none'" />
@@ -112,6 +114,7 @@ function paste(e: ClipboardEvent) {
         </div>
         <small v-if="item.url && !linkKey(item.url)" class="warn">请填写完整的 HTTP 或 HTTPS 地址</small>
         <small v-else-if="linkKey(item.url).startsWith('http:')" class="subtle">仅 HTTPS 网页可提取正文</small>
+        <p v-if="item.description" class="subtle description">{{ item.description }}</p>
         <div v-if="item.snapshot || (cover && !item.image)" class="line wrap">
           <button v-if="item.snapshot" type="button" class="line accent" @click="reading = true"><BookOpen />离线正文</button>
           <button v-if="cover && !item.image" type="button" class="line accent" :title="cover" :disabled="waiting" @click="downloadCover"><ImagePlus />获取封面</button>
@@ -129,8 +132,8 @@ function paste(e: ClipboardEvent) {
         <button v-if="item.image" type="button" class="icon-btn" title="移除图片" @click="item.image = ''"><X /></button>
       </div>
       <input v-model="item.title" aria-label="标题" placeholder="标题" :autofocus="item.kind !== '链接'" maxlength="240" />
-      <textarea v-model="item.body" :class="{ mono: item.kind === '代码' }" :rows="item.image ? 3 : 6"
-        :placeholder="item.kind === '代码' ? '粘贴代码片段' : '记录你的想法…'" aria-label="内容" />
+      <textarea v-if="item.kind === '代码'" v-model="item.body" class="mono" rows="6" placeholder="粘贴代码片段" aria-label="内容" />
+      <MemoInput v-else v-model="item.body" :tags="tagNames" />
       <div class="line wrap">
         <select v-model="item.folder" class="grow" aria-label="收藏夹">
           <option value="">无收藏夹</option>
@@ -142,7 +145,7 @@ function paste(e: ClipboardEvent) {
             :class="{ chosen: item.color === c }" :style="{ background: c }" @click="item.color = c" />
         </div>
       </div>
-      <input v-model="tagText" aria-label="标签" placeholder="添加标签，用空格分隔" />
+      <input v-model="tagText" aria-label="标签" placeholder="添加其他标签，用空格分隔" />
       <div v-if="suggestions.length" class="line wrap tight">
         <button v-for="t in suggestions" :key="t" type="button" class="lozenge" @click="tagText += ' ' + t"># {{ t }}</button>
       </div>
@@ -168,6 +171,7 @@ function paste(e: ClipboardEvent) {
 
 <style scoped>
 .choices button { flex: 1 }
+.description { font-size: 13px; max-height: 6em; overflow: auto; overflow-wrap: anywhere }
 .cover { position: relative; background: var(--tint); border-radius: 12px }
 .cover .icon-btn { position: absolute; top: 6px; right: 6px; background: var(--paper) }
 .cover .enlarge { right: 44px }
