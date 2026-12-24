@@ -1,0 +1,10 @@
+{
+  "id": "bookmarks",
+  "name": "网页收藏",
+  "description": "保存常用网址，在内置浏览器中打开。",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "main.js",
+  "cardBackground": { "light": "cover.webp", "dark": "night.webp" },
+  "permissions": ["storage.read", "storage.write"]
+}

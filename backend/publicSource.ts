@@ -3,10 +3,11 @@ import { get } from 'node:https'
 import { isIP } from 'node:net'
 import type { IncomingMessage } from 'node:http'
 import ip from 'ipaddr.js'
+import { appLinkLimit } from '../packages/shared/browser.ts'
 import type { Source } from '../packages/shared/creative.ts'
 
 export function webUrl(value: string) {
-  if (typeof value !== 'string' || value.length > 4096 || !URL.canParse(value))
+  if (typeof value !== 'string' || value.length > appLinkLimit || !URL.canParse(value))
     throw Error('请输入完整的网址')
   const url = new URL(value)
   if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password)
@@ -29,10 +30,18 @@ export function publicAddress(value: string) {
   return address.kind() === 'ipv4' || (address.toByteArray()[0] & 0xe0) === 0x20
 }
 
+const rasterTypes = ['image/webp', 'image/avif', 'image/png', 'image/jpeg', 'image/gif']
+const pictureTypes = {
+  ideas: rasterTypes,
+  reader: [...rasterTypes, 'image/svg+xml'],
+  icon: [...rasterTypes, 'image/svg+xml', 'image/x-icon', 'image/vnd.microsoft.icon', 'image/ico'],
+}
+type Picture = false | keyof typeof pictureTypes
+
 // Resolve once per hop. The TLS connection uses only a verified address but still
 // authenticates the original domain. Never forward cookies, referrers or credentials.
 type ApproveProxy = (hostname: string) => Promise<boolean>
-async function connect(url: URL, signal: AbortSignal, picture: boolean, approve?: ApproveProxy) {
+async function connect(url: URL, signal: AbortSignal, picture: Picture, approve?: ApproveProxy) {
   const addresses = await lookup(url.hostname, { all: true, order: 'ipv4first' })
   signal.throwIfAborted()
   const target = addresses.find(a => publicAddress(a.address))
@@ -46,7 +55,7 @@ async function connect(url: URL, signal: AbortSignal, picture: boolean, approve?
     get(url, {
       agent: false, signal,
       headers: {
-        Accept: picture ? 'image/webp, image/avif, image/png, image/jpeg, image/gif' :
+        Accept: picture === 'icon' ? 'image/*' : picture ? pictureTypes[picture].join(', ') :
           'application/rss+xml, application/atom+xml, application/feed+json, application/xml, text/xml, application/json, text/html',
         'User-Agent': 'Agent-Work-Hub Reader/1.0',
       },
@@ -56,7 +65,7 @@ async function connect(url: URL, signal: AbortSignal, picture: boolean, approve?
   })
 }
 
-async function download(url: URL, signal: AbortSignal, picture: boolean, approve?: ApproveProxy) {
+async function download(url: URL, signal: AbortSignal, picture: Picture, approve?: ApproveProxy) {
   const response = await connect(url, signal, picture, approve)
   const status = response.statusCode ?? 0
   if ([301, 302, 303, 307, 308].includes(status) && response.headers.location) {
@@ -69,7 +78,7 @@ async function download(url: URL, signal: AbortSignal, picture: boolean, approve
   }
   const contentType = response.headers['content-type'] || ''
   const mime = contentType.split(';')[0].trim().toLowerCase()
-  if (picture && !['image/png', 'image/jpeg', 'image/webp', 'image/avif', 'image/gif'].includes(mime)) {
+  if (picture && !pictureTypes[picture].includes(mime)) {
     response.destroy()
     throw Error('不支持此图片类型')
   }
@@ -77,6 +86,7 @@ async function download(url: URL, signal: AbortSignal, picture: boolean, approve
   let size = 0
   for await (const chunk of response) {
     size += chunk.length
+    if (picture === 'icon' && size > 1024 * 1024) throw Error('网站图标过大')
     if (size > 5 * 1024 * 1024) throw Error('网站响应超过 5 MB')
     parts.push(chunk)
   }
@@ -86,7 +96,7 @@ async function download(url: URL, signal: AbortSignal, picture: boolean, approve
   return { url: url.href, text: new TextDecoder(charset || 'utf-8').decode(bytes) }
 }
 
-export async function readSource(value: string, abort: AbortSignal, approve?: ApproveProxy, picture = false): Promise<Source | string> {
+export async function readSource(value: string, abort: AbortSignal, approve?: ApproveProxy, picture: Picture = false): Promise<Source | string> {
   let url = sourceUrl(value)
   const signal = AbortSignal.any([abort, AbortSignal.timeout(30000)])
   let retries = 1

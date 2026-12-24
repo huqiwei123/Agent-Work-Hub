@@ -1,0 +1,10 @@
+{
+  "id": "fitness",
+  "name": "健身计划",
+  "description": "按周安排训练和拉伸，查看肌群，记录每组次数和重量。",
+  "version": "1.1.0",
+  "apiVersion": 1,
+  "entry": "main.js",
+  "cardBackground": { "light": "card.webp" },
+  "permissions": ["storage.read", "storage.write", "video.import"]
+}

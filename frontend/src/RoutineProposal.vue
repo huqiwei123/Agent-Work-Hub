@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { weekdays, type AppCall } from '../../packages/shared/model'
-import { frequency, periods, scenes } from '../../packages/shared/routine'
+import { frequency, habitScene, periods, repeats, scenes } from '../../packages/shared/routine'
 import { habitArgs, habitFromArgs } from '../../packages/shared/routineDraft'
 import DateTimeField from '../../packages/ui/DateTimeField.vue'
 import HabitIcon from '../../packages/ui/HabitIcon.vue'
@@ -10,7 +10,11 @@ import HabitArt from '../../packages/ui/HabitArt.vue'
 defineProps<{ busy: boolean }>()
 const args = defineModel<AppCall['args']>('args', { required: true })
 const emit = defineEmits<{ confirm: []; cancel: [] }>()
-const h = ref(habitFromArgs(args.value))
+const h = ref(habitFromArgs(args.value, 'confirmed'))
+watch(() => h.value.title, title => {
+  h.value.sceneManual = false
+  h.value.scene = habitScene({ title, icon: h.value.icon })
+})
 const editing = ref(false)
 const card = ref<HTMLElement>()
 const draft = computed(() => habitArgs(h.value))
@@ -51,14 +55,15 @@ async function toggleEdit() {
         <input v-model.number="h.goal" type="number" min="1" :max="h.mode === '计时' ? 1440 : 99999" />
       </label>
       <label v-if="h.mode === '计数'">单位<input v-model="h.unit" maxlength="6" /></label>
-      <label>重复<select v-model="h.repeat"><option>每天</option><option>指定日</option><option>每周几次</option></select></label>
+      <label>重复<select v-model="h.repeat"><option v-for="r in repeats" :key="r">{{ r }}</option></select></label>
+      <label v-if="h.repeat === '每N天'">间隔天数<input v-model.number="h.intervalDays" type="number" min="1" step="1" /></label>
       <label v-if="h.repeat === '每周几次'">每周次数<input v-model.number="h.quota" type="number" min="1" max="7" /></label>
       <div v-if="h.repeat === '指定日'" class="wide days">
         <label v-for="(d,i) in weekdays" :key="d"><input v-model="h.days" type="checkbox" :value="i" />{{ d }}</label>
       </div>
       <DateTimeField v-model="h.from" type="date" class="wide" label="开始日期" required />
       <DateTimeField v-model="h.reminder" type="time" label="应用内提醒" />
-      <label>插画背景<select v-model="h.scene"><option v-for="s in scenes" :key="s">{{ s }}</option></select></label>
+      <label>插画背景<select v-model="h.scene" @change="h.sceneManual = true"><option v-for="s in scenes" :key="s">{{ s }}</option></select></label>
       <label>图标<input v-model.trim="h.icon" maxlength="24" /></label>
       <label>主色<input v-model="h.color" type="color" /></label>
     </fieldset>

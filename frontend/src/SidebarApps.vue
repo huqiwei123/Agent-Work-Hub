@@ -9,7 +9,7 @@ const expanded = ref(true)
 </script>
 
 <template>
-  <FavoriteDrag v-slot="{ start }" class="sidebar-apps" role="group" aria-label="我的应用">
+  <FavoriteDrag v-slot="{ start, preview, dragging }" class="sidebar-apps" role="group" aria-label="我的应用">
     <div class="r cap">
       <label v-if="!s.mini" class="r sp" for="installed-toggle">我的应用</label>
       <button title="添加应用" @click="s.navigate('market')">
@@ -27,13 +27,13 @@ const expanded = ref(true)
         <I :name="expanded ? 'down' : 'right'" :size="16" />
       </button>
     </div>
-    <div v-show="expanded" id="installed-apps" class="scroll sp appList">
+    <div v-show="expanded" id="installed-apps" class="scroll sp appList" :class="{ sorting: dragging }">
       <button
-        v-for="app in s.loaded"
+        v-for="app in preview"
         :key="app.id"
         :data-app="app.id"
         class="nav"
-        :class="{ active: s.active === app.id }"
+        :class="{ active: s.active === app.id, dragging: app.id === dragging }"
         :title="app.name"
         @pointerdown="start($event, app)"
         @click="s.navigate(app.id)"
@@ -52,6 +52,15 @@ const expanded = ref(true)
   flex-direction: column;
   flex: 1;
   min-height: 0;
+}
+.sorting {
+  overflow-anchor: none;
+}
+.nav.dragging {
+  background: var(--tint);
+  outline: 1px dashed var(--blue);
+  outline-offset: -2px;
+  opacity: .55;
 }
 .cap {
   flex: none;

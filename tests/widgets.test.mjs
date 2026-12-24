@@ -2,7 +2,7 @@ import test from 'node:test'
 import { checkFromWidget, widgetSummary } from '../backend/widgetSummary.ts'
 import { dayKey } from '../packages/shared/model.ts'
 import assert from 'node:assert/strict'
-import { addWidget, checkWidgets, defaultWidgets, moveWidget, readCountdown } from '../packages/shared/widgets.ts'
+import { addWidget, checkWidgets, defaultWidgets, moveWidget, occupies, readCountdown } from '../packages/shared/widgets.ts'
 
 test('countdown cards receive a consistent deadline and only supported fields', () => {
   const card = { label: '专注', detail: '阅读', status: 'running', end: Date.now() + 15000, remaining: 15000 }
@@ -36,6 +36,43 @@ test('move between applications without overlapping the second row of a large wi
     lower.map((w) => w.slot),
     [1, 3, 4]
   )
+})
+test('extra-large X feed and medium timeline coexist and do not overlap other widgets', () => {
+  const id = 'x-feed:latest'
+  const layout = addWidget(addWidget(addWidget(defaultWidgets, 'app:x-feed'), id), 'reader:latest')
+  assert.deepEqual(layout.slice(-3), [
+    { id: 'app:x-feed', slot: 3 }, { id, slot: 4 }, { id: 'reader:latest', slot: 8 },
+  ])
+  for (const slot of [4, 5, 6, 7]) {
+    assert.ok(occupies(layout[3], slot))
+    assert.throws(() => checkWidgets([{ id, slot: 4 }, { id: 'app:other', slot }]))
+  }
+  assert.throws(() => checkWidgets([{ id, slot: 1 }]))
+  const moved = moveWidget(layout, id, 1)
+  assert.deepEqual(moved[0], { id, slot: 0 })
+  assert.deepEqual(checkWidgets(moved), moved)
+})
+test('extra-large reader spans both columns, moves by row and coexists with the medium reader', () => {
+  const id = 'reader:latest'
+  const layout = addWidget(addWidget(defaultWidgets, id), 'app:reader')
+  const reader = layout.find(w => w.id === id)
+  assert.equal(reader.slot, 4)
+  assert.equal(layout.find(w => w.id === 'app:reader').slot, 3)
+  for (const slot of [4, 5, 6, 7]) {
+    assert.ok(occupies(reader, slot))
+    assert.throws(() => checkWidgets([{ id: 'app:other', slot }, reader]))
+    assert.throws(() => checkWidgets([reader, { id: 'app:other', slot }]))
+  }
+  assert.throws(() => checkWidgets([{ id, slot: 1 }]))
+  assert.throws(() => checkWidgets([{ id, slot: 4094 }]))
+  const top = moveWidget(layout, id, 1)
+  assert.deepEqual(top[0], { id, slot: 0 })
+  assert.equal(top.length, layout.length)
+  assert.deepEqual(checkWidgets(top), top)
+  const swapped = moveWidget(top, 'app:reader', 3)
+  assert.deepEqual(checkWidgets(swapped), swapped)
+  assert.equal(swapped.find(w => w.id === 'app:reader').slot, 3)
+  assert.equal(swapped.find(w => w.id === id).slot % 2, 0)
 })
 test('small widgets can move within a slot and keep their alignment when displaced', () => {
   const original = addWidget(defaultWidgets, 'plan:today')
@@ -75,13 +112,45 @@ test('widget snapshots omit deleted records, document bodies and muted articles'
   const ideas = summary('ideas', { version: 1, items: [idea, { ...idea, deleted: true }, { ...idea, archived: true }] })
   assert.deepEqual(ideas.items, [{ id: 'i', title: '想法', type: '文字' }])
   const reader = summary('reader', {
-    version: 1, feeds: [{ id: 'r', name: '周刊' }], muted: 'sale，促销', items: [
-      { id: '1', title: 'Sale', feed: 'r' }, { id: '2', title: '阅读', feed: 'r', note: '批注' },
+    version: 1, feeds: [{ id: 'r', name: '周刊', star: true }], muted: 'sale，促销', items: [
+      { id: '1', title: 'Sale', feed: 'r' }, { id: '2', title: '阅读', feed: 'r', read: false, note: '批注' },
       { id: '3', title: '已读', read: true }, { id: '4', title: '今日促销' },
     ],
   })
   assert.equal(reader.unread, 1)
-  assert.deepEqual(reader.items, [{ id: '2', title: '阅读', source: '周刊' }])
+  assert.equal(reader.sources[0].name, '周刊')
+  assert.deepEqual(reader.sources[0].items.map(i => i.title), ['阅读'])
+})
+
+test('both reader widgets show only the latest visible articles from starred sources', () => {
+  const data = { version: 1, muted: '广告', feeds: [
+    { id: 's', name: '周刊', star: true, url: 'https://example.org/private', icon: 'https://example.org/logo' },
+    { id: 't', name: '简报', star: true }, { id: 'empty', name: '新订阅', star: true },
+    { id: 'other', name: '普通订阅' },
+  ], items: [
+    { id: 'hidden', feed: 's', title: '广告', time: 100 },
+    { id: 'other-story', feed: 'other', title: '普通订阅的收藏', time: 101, favorite: true },
+    { id: 'saved', feed: 'gone', title: '已取消订阅', favorite: true },
+    { id: 'news', feed: 't', title: '简报标题'.repeat(60), time: 1, read: true },
+    ...Array.from({ length: 23 }, (_, time) => ({ id: String(time), title: '标题' + time, feed: 's', time,
+      read: time === 22, note: '个人笔记', blocks: [{ kind: 'p', text: '正文' }] })),
+  ] }
+  const medium = summary('reader', data)
+  assert.equal(medium.unread, 22)
+  assert.deepEqual(medium.sources[0].items.map(i => [i.id, i.read]), [['22', true], ['21', false], ['20', false]])
+  assert.equal(medium.sources[1].items[0].title, '简报标题'.repeat(60))
+  const overview = () => widgetSummary(workspace('reader', data), 'reader', 'current', undefined, 'reader:latest')
+  const result = overview()
+  assert.deepEqual(result.sources.map(s => [s.name, s.unread, s.items.length]), [
+    ['周刊', 22, 10], ['简报', 0, 1], ['新订阅', 0, 0],
+  ])
+  assert.equal(result.sources[0].items[0].id, '22')
+  assert.equal(result.sources[1].items[0].title, '简报标题'.repeat(60))
+  assert.doesNotMatch(JSON.stringify([medium, result]), /example.org|正文|个人笔记|广告|已取消订阅|普通订阅/)
+  for (const feed of data.feeds) feed.star = false
+  assert.deepEqual(summary('reader', data), { kind: 'reader', unread: 0, sources: [] })
+  assert.deepEqual(overview().sources, [])
+  assert.equal(data.items.length, 27)
 })
 
 test('ledger widget uses the current month, excludes transfers and respects hidden amounts', () => {

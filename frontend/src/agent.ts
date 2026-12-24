@@ -5,7 +5,8 @@ import { shareDefaults } from './preferences'
 import { schedule } from '../../packages/shared/schedule'
 import { dayKey, type AppCall, type AppInfo, type Item } from '../../packages/shared/model'
 import { localPlan } from '../../packages/shared/localPlan'
-import { createHabitTool, habitArgs, habitFromArgs } from '../../packages/shared/routineDraft'
+import * as routineDraft from '../../packages/shared/routineDraft'
+import { boardFromArgs, createBoardTool } from '../../apps/whiteboard/draft'
 import {
   availableTools,
   findTasks,
@@ -18,15 +19,18 @@ import {
   type TaskChange,
 } from '../../packages/shared/planActions'
 import type {
+  ChatAttachment,
   CliModel,
   Connection,
   Conversation,
+  ReadingPreview,
   SavedMessage,
   Source,
   Turn,
 } from '../../packages/shared/agent'
 
 type Message = SavedMessage & {
+  normalized?: string
   appCall?: AppCall
   appHash?: string
   draft?: Item[]
@@ -36,12 +40,19 @@ type Message = SavedMessage & {
 }
 type Session = Omit<Conversation, 'messages'> & {
   messages: Message[]
+  lastTaskId?: string
   text: string
   files: Source[]
+  attachments: ChatAttachment[]
   running: string
-  tools: boolean
+  skill?: string
   warning: string
   followsDefault: boolean
+}
+export const sensitiveFile = /^\.env|密钥|密码|secret|credential|password/i
+export function confirmReference(name: string, ask: (action: string, message: string) => Promise<boolean>) {
+  return !sensitiveFile.test(name) ||
+    ask('添加引用', '此文件可能包含敏感信息，请核对选中内容。仍要添加吗？')
 }
 export function errorText(e: unknown) {
   return e instanceof Error
@@ -49,8 +60,17 @@ export function errorText(e: unknown) {
     : String(e)
 }
 const plain = (value: unknown) => JSON.parse(JSON.stringify(value))
+// Pinia keeps the original send action alive when Vite updates a habit validator.
+const routine = { ...routineDraft }
+if (import.meta.hot) {
+  import.meta.hot.accept('../../packages/shared/routineDraft', updated => {
+    if (updated) Object.assign(routine, updated)
+  })
+}
 export const useAgent = defineStore('agent', () => {
   const s = useHub()
+  const reading = ref<ReadingPreview>()
+  const reader = computed(() => s.activeApp?.builtin && s.active === 'reader')
   const catalogs = new Map<string, Promise<CliModel[]>>()
   function catalog(c: Connection, refresh = false): Promise<CliModel[]> {
     const key = c.kind + ':' + c.path
@@ -72,6 +92,7 @@ export const useAgent = defineStore('agent', () => {
       title: '',
       updated: 0,
       app,
+      article: app === 'reader' ? reading.value?.id : undefined,
       connection,
       messages: [],
       ...data,
@@ -79,13 +100,14 @@ export const useAgent = defineStore('agent', () => {
       followsDefault: !data,
       running: '',
       text: '',
-      tools: true,
       warning: '',
       files: [],
+      attachments: [],
     })
   }
   const loaded = ref(false)
   const list = ref<Session[]>([])
+  const general = computed(() => list.value.filter(c => c.app !== 'reader'))
   const page = ref(session('', ''))
   const side = reactive<Record<string, Session>>({})
   const selected = computed(() => (s.activeApp ? (side[s.active] ?? page.value) : page.value))
@@ -94,13 +116,9 @@ export const useAgent = defineStore('agent', () => {
     if (app?.assistant && s.rightOpen && !s.page && !s.modal && selected.value.app === app.id) return app
   })
   const connection = computed(() => s.connections.find((c) => c.id === selected.value.connection))
-  const tools = computed(() => {
-    const app = sidebar.value
-    if (!app || (app.id !== 'plan' && !(app.builtin && app.id === 'routine') && connection.value?.kind !== 'api')) return []
-    return toolsForApp(app)
-  })
-  const canSchedule = computed(() => tools.value.includes('plan_schedule_today') && selected.value.tools)
-  function modelLabel(chat: Session) {
+  const tools = computed(() => sidebar.value ? toolsForApp(sidebar.value) : [])
+  const canSchedule = computed(() => tools.value.includes('plan_schedule_today'))
+  function modelLabel(chat: Pick<Session, 'connection' | 'model'>) {
     if (!chat.connection) return '本地助手'
     const c = s.connections.find((c) => c.id === chat.connection)
     return c ? c.name + ' · ' + (chat.model || '自动选择') : '连接已失效'
@@ -112,6 +130,10 @@ export const useAgent = defineStore('agent', () => {
   const scope = () => 'awh:conversation:' + s.root
   const snapshot = () => JSON.stringify([s.find('plan')?.hash, dayKey(), s.items.plan, s.habits])
   function enter(chat: Session) {
+    if (chat.app === 'reader') {
+      if (reader.value && chat.article === reading.value?.id) side.reader = chat
+      return
+    }
     page.value = chat
     localStorage.setItem(scope(), chat.id)
     s.navigate('bot')
@@ -122,21 +144,30 @@ export const useAgent = defineStore('agent', () => {
     else enter(chat)
     return chat
   }
+  function changeConnection(chat: Session, id: string) {
+    if (chat.connection === id) return
+    if (chat.skill && chat.text.split(/\s/, 1)[0] === chat.skill)
+      chat.text = chat.text.slice(chat.skill.length).trimStart()
+    chat.skill = undefined
+    chat.connection = id
+  }
   function selectModel(id: string, model: string) {
     const chat = selected.value
     if (chat.running || (chat.messages.length && chat.connection !== id)) return
     if (id && !s.connections.some((c) => c.id === id)) return
     chat.followsDefault = false
-    chat.connection = id
+    changeConnection(chat, id)
     chat.model = model
     chat.warning = ''
     if (chat.messages.length) return save(chat)
   }
   function save(chat: Session) {
-    const { id, title, updated, app, connection, model } = chat
+    const { id, title, pinned, archived, updated, app, article, connection, model } = chat
     const messages = chat.messages.map(
-      ({ ask, answer, status, time, files, date, tool, model, change, draft, appCall }) => ({
+      ({ ask, answer, status, time, files, date, tool, model, change, draft, appCall, quote, skill }) => ({
         ask,
+        skill,
+        quote,
         model,
         time,
         files,
@@ -146,19 +177,43 @@ export const useAgent = defineStore('agent', () => {
         answer: change || draft?.length || appCall ? '未确认的草稿已失效，请重新生成。' : answer,
       })
     )
-    return call('saveChat', plain({ id, title, updated, app, connection, model, messages }))
+    return call('saveChat', plain({ id, title, pinned, archived, updated, app, article, connection, model, messages }))
   }
-  async function remove(chat: Session) {
-    if (chat.running) return
-    await call('deleteChat', chat.id)
-    list.value = list.value.filter((c) => c !== chat)
+  function leave(chat: Session, next?: Session) {
     for (const app of Object.keys(side)) if (side[app] === chat) delete side[app]
-    if (page.value === chat) page.value = list.value[0] ?? session('', s.model.id)
+    if (page.value === chat) {
+      page.value = next ?? session('', s.model.id)
+      localStorage.setItem(scope(), page.value.id)
+    }
     ensureSide()
   }
+  async function updateChat(chat: Session, change: Partial<Pick<Session, 'title' | 'pinned' | 'archived'>>, next?: Session) {
+    if (!list.value.includes(chat) || (change.archived !== undefined && chat.running)) return
+    const { title, pinned, archived } = chat
+    Object.assign(chat, change)
+    try {
+      await save(chat)
+    } catch (e) {
+      Object.assign(chat, { title, pinned, archived })
+      return s.toast('更新对话失败，' + errorText(e))
+    }
+    if (change.archived !== undefined) leave(chat, next)
+  }
+  async function remove(chat: Session, next?: Session) {
+    if (chat.running || !list.value.includes(chat)) return
+    try {
+      await call('deleteChat', chat.id)
+    } catch (e) {
+      return s.toast('删除对话失败，' + errorText(e))
+    }
+    list.value = list.value.filter((c) => c !== chat)
+    leave(chat, next)
+  }
   function ensureSide() {
-    if (loaded.value && s.activeApp && !side[s.active])
-      side[s.active] = list.value.find((c) => c.app === s.active) ?? session(s.active, s.model.id)
+    if (!loaded.value || !s.activeApp) return
+    const article = reader.value ? reading.value?.id : undefined
+    if (!side[s.active] || side[s.active].article !== article)
+      side[s.active] = list.value.find(c => !c.archived && c.app === s.active && c.article === article) ?? session(s.active, s.model.id)
   }
   async function load() {
     const saved: Conversation[] = await call('history')
@@ -176,14 +231,14 @@ export const useAgent = defineStore('agent', () => {
         }
         return session(row.app, row.connection, row)
       })
-    page.value =
-      list.value.find((c) => c.id === localStorage.getItem(scope())) ??
-      list.value[0] ??
-      session('', s.model.id)
+    const recent = general.value.filter(c => !c.archived)
+    const last = localStorage.getItem(scope())
+    page.value = recent.find(c => c.id === last) ?? recent[0] ?? session('', s.model.id)
     loaded.value = true
     ensureSide()
   }
-  watch(() => s.active, ensureSide, { flush: 'sync' })
+  watch([() => s.active, () => reading.value?.id], ensureSide, { flush: 'sync' })
+  watch(() => s.tabs.includes('reader'), open => { if (!open) reading.value = undefined })
   watch([() => s.model.id, () => s.model.model], ([id], [old]) => {
     if (!loaded.value) return
     if (id !== old) {
@@ -193,7 +248,7 @@ export const useAgent = defineStore('agent', () => {
     for (const chat of new Set([page.value, ...Object.values(side)])) {
       if (chat.connection !== old || chat.running) continue
       if (!chat.messages.length && chat.followsDefault) {
-        chat.connection = id
+        changeConnection(chat, id)
         chat.model = defaultModel(id)
       } else if (
         id !== old &&
@@ -201,6 +256,7 @@ export const useAgent = defineStore('agent', () => {
         selected.value === chat &&
         !chat.text &&
         !chat.files.length &&
+        !chat.attachments.length &&
         !s.connections.some((c) => c.id === old)
       )
         start(id)
@@ -228,11 +284,11 @@ export const useAgent = defineStore('agent', () => {
       if (!loaded.value) return
       if (!s.request) return
       const chat = s.activeApp ? selected.value : start()
-      if (fileSearch(s.request)) {
+      if (!s.activeApp && fileSearch(s.request)) {
         pendingPicker.value = true
         return
       }
-      const local = canSchedule.value && /^(帮我规划|帮我安排)今天的工作$/.test(s.request)
+      const local = !chat.connection && canSchedule.value && /^(帮我规划|帮我安排)今天的工作$/.test(s.request)
       if (!local) chat.text = s.request
       void send(chat, local).catch(s.fail)
     }
@@ -249,20 +305,24 @@ export const useAgent = defineStore('agent', () => {
     }
   )
   window.desktop.listen(({ type, payload }) => {
+    if (type === 'action' && payload.id === 'reader' && payload.type === 'reader-context' && s.find('reader')?.builtin)
+      reading.value = payload.data ?? undefined
     if (type !== 'delta') return
     const chat = list.value.find((c) => c.running === payload.id)
     const msg = chat?.messages.at(-1)
     if (msg?.status === 'pending') msg.answer += payload.chunk
   })
-  function prepare(msg: Message, action: PlanAction | AppCall, app?: AppInfo) {
+  function prepare(chat: Session, msg: Message, action: PlanAction | AppCall, app?: AppInfo) {
     const current = app && s.find(app.id)
     if (!app || !current?.enabled || !current.assistant || current.hash !== app.hash)
       throw Error('应用或接入设置已变化，请重新提问。')
     if ('tool' in action) {
       if (!toolsForApp(current).some(t => typeof t !== 'string' && t.name === action.tool))
         throw Error('应用工具不可用。')
-      if (current.builtin && current.id === 'routine' && action.tool === createHabitTool)
-        action.args = habitArgs(habitFromArgs(action.args))
+      if (current.builtin && current.id === 'routine' && action.tool === routine.createHabitTool)
+        action.args = routine.habitArgs(routine.habitFromArgs(action.args))
+      if (current.builtin && current.id === 'whiteboard' && action.tool === createBoardTool)
+        boardFromArgs(action.args)
       msg.status = 'local'
       msg.answer = ''
       msg.appCall = action
@@ -275,10 +335,15 @@ export const useAgent = defineStore('agent', () => {
     msg.status = 'local'
     msg.tool = action.name
     msg.answer = ''
+    const lastTaskId = chat.lastTaskId
+    chat.lastTaskId = undefined
     switch (action.name) {
-      case 'plan_find_tasks':
-        msg.answer = findTasks(s.items.plan, action.args)
+      case 'plan_find_tasks': {
+        const found = findTasks(s.items.plan, action.args)
+        msg.answer = found.text
+        chat.lastTaskId = found.taskId
         break
+      }
       case 'plan_schedule_today':
         msg.draft = schedule(s.tasks, s.today, new Date(), s.habits)
         msg.snapshot = snapshot()
@@ -287,7 +352,8 @@ export const useAgent = defineStore('agent', () => {
           : '今天没有需要安排的任务，或工作时段内已没有空闲时间。'
         break
       default:
-        msg.change = proposeChange(s.items.plan, action, app.hash)
+        msg.change = proposeChange(s.items.plan, action, app.hash, new Date(msg.time), lastTaskId)
+        if (msg.change.operation) msg.tool = msg.change.operation.name
     }
     if (msg.change || msg.draft?.length) msg.appHash = app.hash
   }
@@ -295,23 +361,28 @@ export const useAgent = defineStore('agent', () => {
     if (chat.running) return
     const app = sidebar.value
     if (s.activeApp && (!app || chat !== selected.value)) return
+    const preview = reader.value ? reading.value : undefined
+    if (chat.app === 'reader' && (!preview || preview.id !== chat.article)) return
     if (scheduleLocal && !canSchedule.value) return
-    const useTools = chat.tools && tools.value.length > 0
+    const useTools = tools.value.length > 0
     const plan = useTools && app?.builtin && app.id === 'plan'
     const input = scheduleLocal ? '帮我安排今天的工作' : chat.text.trim()
     if (!input) return
+    const skill = chat.skill && input.split(/\s/, 1)[0] === chat.skill ? chat.skill : undefined
     const c = s.connections.find((row) => row.id === chat.connection)
     const files = scheduleLocal ? [] : chat.files.map((f) => ({ ...f }))
+    const attachments = scheduleLocal ? [] : chat.attachments
+    const hasFiles = files.length || attachments.length
     chat.warning = ''
     let fallback: PlanAction | undefined
     try {
       if (scheduleLocal) fallback = { name: 'plan_schedule_today', args: {} }
-      else if (plan && !files.length) fallback = localPlan(input, dayKey())
+      else if (!chat.connection && plan && !hasFiles) fallback = localPlan(input, dayKey())
     } catch (e) {
       chat.warning = errorText(e)
       return
     }
-    if (!c && (!fallback || files.length)) {
+    if (!c && (!fallback || hasFiles)) {
       chat.warning = chat.connection
         ? '原连接已失效，请新建对话并选择提供商。'
         : canSchedule.value ? '请先选择模型连接，或使用本地排程。' : '请先选择模型连接。'
@@ -321,54 +392,60 @@ export const useAgent = defineStore('agent', () => {
       chat.warning = '引用图片需要支持图片输入的第三方 API，请更换连接或移除图片。'
       return
     }
-    if (files.length && c && !consent.has(c.id)) {
+    if (hasFiles && c && !consent.has(c.id)) {
       if (!confirmed) {
         chat.warning = 'confirm'
         return
       }
       consent.add(c.id)
     }
-    const local = scheduleLocal || (!files.length && c?.kind !== 'api' && fallback)
     const history = chat.messages
       .filter((m) => m.status === 'chat')
       .slice(-12)
       .map(({ ask, answer }) => ({ ask, answer }))
     const id = crypto.randomUUID()
     chat.running = id
-    const msg = reactive<Message>({ ask: input, answer: '', time: Date.now(), status: 'pending', files })
-    if (!local && chat.model) msg.model = chat.model
+    const msg = reactive<Message>({ ask: input, skill, answer: '', time: Date.now(), status: 'pending', files, quote: preview?.selection })
+    if (!fallback && chat.model) msg.model = chat.model
     chat.messages.push(msg)
     chat.updated = msg.time
     chat.title ||= input.slice(0, 32)
     if (!scheduleLocal) {
       chat.text = ''
+      chat.skill = undefined
       chat.files = files.filter((f) => f.pinned).map(f => ({ ...f }))
+      chat.attachments = []
     }
     list.value = [chat, ...list.value.filter((row) => row !== chat)]
     try {
       if (page.value === chat) localStorage.setItem(scope(), chat.id)
       await save(chat)
       if (msg.status === 'stopped') return
-      if (local && fallback) return prepare(msg, fallback, app)
+      if (fallback) return prepare(chat, msg, fallback, app)
       const turn: Turn = {
         id,
         thread: chat.id,
         model: chat.model,
         input,
+        skill: skill?.slice(1),
         active: app?.id ?? 'bot',
         appHash: app?.hash,
-        instructions: s.instructionsFor(chat.connection),
+        instructions: preview ? '' : s.instructionsFor(chat.connection),
         history,
         files,
+        attachments,
         tools: useTools,
       }
-      const reply: AssistantReply & { model?: string } = await call('assistant', chat.connection, plain(turn))
+      const reply: AssistantReply & { model?: string } = await call('assistant', chat.connection, plain(turn), preview && plain(preview))
       if (chat.running !== id || msg.status !== 'pending') return
       if (reply.model) msg.model = reply.model
-      if ('action' in reply) return prepare(msg, reply.action, app)
-      if (fallback) return prepare(msg, fallback, app)
+      if ('action' in reply) {
+        msg.normalized = reply.normalized
+        return prepare(chat, msg, reply.action, app)
+      }
       if (
-        /记下了|已(?:经)?(?:为你|帮你|为您)?(?:记下|添加|创建|安排|保存|更新|修改|记录|设置|写入|加入|登记)/.test(
+        (plan && /已(?:经)?(?:帮你|为你|为您)?(?:删除|移除|标记|取消完成|恢复为未完成|将.{1,100}(?:删除|标记|恢复为未完成))/.test(reply.text)) ||
+        !preview && /记下了|已(?:经)?(?:为你|帮你|为您)?(?:记下|添加|创建|安排|保存|更新|修改|记录|设置|写入|加入|登记)/.test(
           reply.text
         )
       ) {
@@ -383,9 +460,11 @@ export const useAgent = defineStore('agent', () => {
         msg.status = 'error'
         msg.error = errorText(e)
         msg.answer = [msg.answer, msg.error].filter(Boolean).join('\n')
-        if (!scheduleLocal && !chat.text) {
+        if (!scheduleLocal && !chat.text && !chat.attachments.length) {
           chat.text = input
+          chat.skill = skill
           chat.files = files
+          chat.attachments = attachments
         }
       }
     } finally {
@@ -424,11 +503,17 @@ export const useAgent = defineStore('agent', () => {
           msg.answer = errorText(error)
         }
       } else if (msg.change) {
-        const fields = taskFields(msg.change.fields)
-        s.items.plan = await call('confirmTask', plain({ ...msg.change, fields }))
-        s.date = msg.date = fields.date
-        msg.answer =
-          (msg.change.original ? '已在工作规划中修改' : '已添加到工作规划') + '\n' + taskLabel(fields)
+        const tasks = ('tasks' in msg.change ? msg.change.tasks : [msg.change.fields]).map(taskFields)
+        s.items.plan = await call('confirmTask', plain(msg.change))
+        chat.lastTaskId = tasks.length > 1 || msg.change.operation?.name === 'plan_delete_task'
+          ? undefined : msg.change.original?.id ?? s.items.plan.at(-1)?.id
+        s.date = msg.date = tasks[0].date
+        const result = msg.change.operation ? {
+          plan_delete_task: '已从工作规划删除',
+          plan_complete_task: '已标记为完成',
+          plan_reopen_task: '已恢复为未完成',
+        }[msg.change.operation.name] : msg.change.original ? '已在工作规划中修改' : '已添加到工作规划'
+        msg.answer = result + (tasks.length > 1 ? ' · ' + tasks.length + ' 项' : '') + '\n' + tasks.map(taskLabel).join('\n')
         msg.change = undefined
       } else if (msg.draft) {
         if (snapshot() !== msg.snapshot || !availableTools(s.find('plan')).includes('plan_schedule_today'))
@@ -452,7 +537,9 @@ export const useAgent = defineStore('agent', () => {
     updateFile,
     fileQuery,
     pendingPicker,
-    list,
+    list: computed(() => reader.value ? list.value.filter(c => c.app === 'reader' && c.article === reading.value?.id) : general.value),
+    reading,
+    reader,
     loaded,
     page,
     selected,
@@ -463,7 +550,7 @@ export const useAgent = defineStore('agent', () => {
     load,
     enter,
     start,
-    save,
+    updateChat,
     remove,
     send,
     stop,

@@ -2,6 +2,7 @@ import { chatEndpoint } from './chatEndpoint.ts'
 
 export type Provider = 'api' | 'codex' | 'claude'
 export type CliModel = { id: string; label: string; isDefault: boolean }
+export type CliSkill = { name: string; description: string }
 export type CodexProgram = { path: string; version: string; source: string }
 export function newConnection() {
   return {
@@ -40,6 +41,11 @@ export function endpoint(c: Connection) {
   return url.href
 }
 export type LibraryFile = { id: string; name: string; size: number; created: number }
+export type ChatAttachment = { name: string; text: string; image: string }
+export const attachmentImageLimit = 24 * 1024 ** 2
+export type FileLayout =
+  | { format: 'image'; image: string }
+  | { format: 'pdf' | 'docx' | 'xlsx' | 'pptx'; bytes: Uint8Array }
 export type Source = {
   // Older messages only have a display path. Never resolve those by name.
   id?: string
@@ -60,7 +66,11 @@ export function sourceName(file: Source, files: Source[]) {
   return matches.length === 1 ? name : name + ' (' + (matches.findIndex((f) => f.path === file.path) + 1) + ')'
 }
 export type HistoryPair = { ask: string; answer: string }
+export type ReadingPreview = { id: string; version: string; title: string; pictures: number; selection: string }
+export type ReadingContent = { title: string; body: string; selection: string; images: string[] }
 export type SavedMessage = HistoryPair & {
+  skill?: string
+  quote?: string
   time: number
   model?: string
   files: Source[]
@@ -70,7 +80,10 @@ export type SavedMessage = HistoryPair & {
 }
 export type Conversation = {
   id: string
+  article?: string
   title: string
+  pinned?: boolean
+  archived?: boolean
   app: string
   connection: string
   model: string
@@ -79,6 +92,8 @@ export type Conversation = {
 }
 export type Turn = {
   id: string
+  skill?: string
+  reading?: ReadingContent
   thread: string
   model: string
   input: string
@@ -86,6 +101,7 @@ export type Turn = {
   appHash?: string
   instructions: string
   files: Source[]
+  attachments?: ChatAttachment[]
   history: HistoryPair[]
   tools: boolean
 }

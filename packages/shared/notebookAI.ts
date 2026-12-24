@@ -1,0 +1,10 @@
+export const writingGroups = {
+  编辑: ['优化写作', '修复拼写与语法', '缩短内容', '扩展内容', '简化表达'],
+  语气: ['专业', '口语化', '友好', '自信', '直截了当', '学术'],
+  翻译: ['简体中文', '繁體中文', '英语', '日语', '韩语', '法语', '德语', '西班牙语', '意大利语', '葡萄牙语', '俄语', '阿拉伯语'],
+  生成: ['继续写作', '总结', '解释', '生成标题', '提取关键词'],
+  'AI 百宝箱': ['转为列表', '转为表格', '转为 Canvas', '生成 Frontmatter'],
+}
+export const complete = '触发 AI 行内补全'
+export const custom = 'AI 自定义改写'
+export type WritingRequest = { id: string; action: string; text: string; instruction?: string; suffix?: string }

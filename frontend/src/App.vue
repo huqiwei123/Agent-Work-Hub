@@ -14,18 +14,21 @@ import SidebarApps from './SidebarApps.vue'
 import RightSidebar from './RightSidebar.vue'
 import Preferences from './Preferences.vue'
 import UserAvatar from './UserAvatar.vue'
+import Wallpaper from './Wallpaper.vue'
 import { backgrounds } from './backgrounds'
 import { useHub, call, icon } from './store'
 import { dayKey } from '../../packages/shared/model'
+import { feedId } from '../../packages/shared/feed'
 import { clock, complete, scheduled } from '../../packages/shared/routine'
 const s = useHub()
-const wallpaper = computed(() => backgrounds.find((item) => item.id === s.appearance.background)?.src)
+const wallpaper = computed(() => backgrounds.find((item) => item.id === s.appearance.background))
 const agent = useAgent()
 const host = ref<HTMLElement>()
 const rightSidebar = ref<InstanceType<typeof RightSidebar>>()
-const planBackdrop = ref('')
+const backdrop = ref<{ id: string; src: string }>()
 const userMenu = ref<HTMLElement>()
 const menuOpen = ref(false)
+const menuOverApp = computed(() => s.mini && menuOpen.value && !!host.value)
 const opener = ref<HTMLButtonElement>()
 const preferences = ref<InstanceType<typeof Preferences>>()
 watch(
@@ -78,23 +81,95 @@ const title = (id: string) => s.find(id)?.name
 function go(id: string) {
   s.navigate(id)
 }
+async function openApp(id: string) {
+  await call('open', id)
+  if (id === 'notebook' && s.find(id)?.builtin)
+    await call('tell', id, 'notebook-completion', s.notebookAutoComplete)
+  if (id === 'plan' && s.find(id)?.builtin) {
+    await call('tell', id, 'plan-settings', {
+      ...s.habits, clock12: s.general.clock12, categories: s.planCategories, folded: s.timelineFolded.plan,
+    })
+  }
+}
+const pulling = ref('')
+const marker = ref<{ index: number; side: 'before' | 'after' }>()
+let drag: { pointer: number; id: string; bar: DOMRect; x: number; y: number } | undefined
+let suppressClick = false
+let scrollFrame = 0
+function startTab(e: PointerEvent, id: string) {
+  if (!e.isPrimary || e.button !== 0) return
+  suppressClick = false
+  const tab = e.currentTarget as HTMLElement
+  drag = { pointer: e.pointerId, id, bar: tab.closest('header')!.getBoundingClientRect(), x: e.clientX, y: e.clientY }
+  tab.setPointerCapture(e.pointerId)
+}
+function markTab(strip: HTMLElement, clientX: number) {
+  if (!drag) return
+  const from = s.dockedTabs.indexOf(drag.id)
+  let index = 0
+  for (const [i, tab] of Array.from(strip.children).entries()) {
+    if (i === from) continue
+    const { left, width } = tab.getBoundingClientRect()
+    if (clientX < left + width / 2 + (i < from ? 1 : -1)) break
+    index++
+  }
+  marker.value = index === from ? undefined : { index, side: index < from ? 'before' : 'after' }
+  const { left, right } = strip.getBoundingClientRect()
+  const step = clientX < left + 24 ? -8 : clientX > right - 24 ? 8 : 0
+  if (step && (step < 0 ? strip.scrollLeft > 0 : strip.scrollLeft + strip.clientWidth < strip.scrollWidth)) {
+    scrollFrame = requestAnimationFrame(() => {
+      strip.scrollLeft += step
+      markTab(strip, clientX)
+    })
+  }
+}
+function moveTab(e: PointerEvent) {
+  if (drag?.pointer !== e.pointerId) return
+  const { id, bar, x, y } = drag
+  if (!suppressClick && Math.hypot(e.clientX - x, e.clientY - y) <= 6) return
+  suppressClick = true
+  cancelAnimationFrame(scrollFrame)
+  const outside = e.clientY < bar.top - 6 || e.clientY > bar.bottom + 6 ||
+    e.clientX < bar.left - 6 || e.clientX > bar.right + 6
+  pulling.value = outside ? id : ''
+  if (outside) marker.value = undefined
+  else markTab((e.currentTarget as HTMLElement).parentElement!, e.clientX)
+}
+function cancelTab() {
+  cancelAnimationFrame(scrollFrame)
+  drag = undefined
+  pulling.value = ''
+  marker.value = undefined
+}
+async function dropTab(e: PointerEvent) {
+  if (drag?.pointer !== e.pointerId) return
+  moveTab(e)
+  const { id } = drag
+  const detach = !!pulling.value
+  const target = marker.value
+  cancelTab()
+  if (target) return s.reorderTab(id, target.index)
+  if (!detach) return
+  try {
+    await openApp(id)
+    if (s.dockedTabs.includes(id)) await call('appWindow', id)
+  } catch (error) { s.fail(error) }
+}
 function place() {
   const el = host.value
-  if (!el || s.page || s.modal || (s.mini && menuOpen.value)) return call('place', '')
+  if (!el || s.page || s.modal || (menuOverApp.value && backdrop.value?.id === s.active)) return call('place', '')
   const { x, y, width, height } = el.getBoundingClientRect()
+  // Keep protected views live beside the menu when no frame is available.
+  const inset = menuOverApp.value ? Math.max(0, userMenu.value!.getBoundingClientRect().right - x + 6) : 0
   const scale = s.appearance.zoom / 100
   return call('place', s.active, {
-    x: Math.round(x * scale),
+    x: Math.round((x + inset) * scale),
     y: Math.round(y * scale),
-    width: Math.round(width * scale),
+    width: Math.round((width - inset) * scale),
     height: Math.round(height * scale),
   })
 }
 const observer = new ResizeObserver(() => void place())
-// In the collapsed sidebar the popover overlaps the native app view.
-watch(menuOpen, () => {
-  if (s.mini && host.value) void place()
-})
 let counted = ''
 watch(
   () => s.active,
@@ -108,6 +183,7 @@ watch(
     () => s.active,
     () => s.find(s.active)?.hash,
     () => s.modal,
+    menuOverApp,
     () => s.mini,
     () => s.rightOpen,
     () => s.page,
@@ -119,38 +195,39 @@ watch(
     await nextTick()
     if (stale) return
     document.querySelector('.tab.live')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-    if (!host.value || s.modal || s.page) {
-      // Native app views sit above the host dialog. Keep the current frame underneath it.
-      if (host.value && !s.page && s.active === 'plan' && ['edit', 'timelineTask', 'newTodo'].includes(s.modal)) {
-        const frame = await call('planBackdrop').catch(() => '')
+    if (!host.value || s.modal || s.page || menuOverApp.value) {
+      // Native app views sit above the host's dialogs and account menu.
+      const planDialog = s.active === 'plan' && ['edit', 'timelineTask', 'newTodo'].includes(s.modal)
+      const feedDialog = s.active === feedId && s.modal === 'feed'
+      if (host.value && !s.page && (planDialog || feedDialog || menuOverApp.value)) {
+        const frame = await call('appBackdrop', s.active).catch(() => '')
         if (stale) return
         if (frame) {
-          planBackdrop.value = frame
+          backdrop.value = { id: s.active, src: frame }
           await nextTick()
-          await host.value?.querySelector('img')?.decode().catch(() => {})
+          await host.value?.querySelector('img')?.decode().catch(() => {
+            if (!stale) backdrop.value = undefined
+          })
           if (stale) return
         }
-      } else planBackdrop.value = ''
+        if (menuOverApp.value && !backdrop.value) observer.observe(host.value)
+      } else backdrop.value = undefined
       await place()
       return
     }
     observer.observe(host.value)
     const id = s.active
     try {
-      await call('open', id)
-      if (id === 'plan' && s.find(id)?.builtin) {
-        await call('tell', id, 'plan-settings', {
-          ...s.habits, clock12: s.general.clock12, categories: s.planCategories,
-        })
-      }
+      await openApp(id)
       await place()
-      if (!stale) planBackdrop.value = ''
+      if (!stale) backdrop.value = undefined
       if (id === s.active && counted !== id && !s.page && !s.modal) {
         counted = id
+        if (id === feedId) void s.feed.tell('opened')
         s.countVisit(id)
       }
     } catch (error) {
-      s.close(id)
+      s.appFailed(id)
       s.fail(error)
     }
   },
@@ -159,7 +236,12 @@ watch(
 onMounted(async () => {
   window.addEventListener('blur', hideMenu)
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && document.querySelector('select:open')) return
+    if (e.key === 'Escape' && drag) {
+      suppressClick = true
+      cancelTab()
+      return
+    }
+    if (e.key === 'Escape' && document.querySelector('select:open, #avatars:popover-open')) return
     if (s.page) {
       if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing) {
         // The same Escape must not cancel the create dialog restored on return.
@@ -219,10 +301,10 @@ onMounted(async () => {
   <div
     v-show="!s.page"
     class="shell"
-    :class="{ compact: s.mini, 'has-wallpaper': wallpaper }"
+    :class="{ compact: s.mini, 'has-wallpaper': wallpaper?.src }"
     :data-background="s.appearance.background"
   >
-    <img v-if="wallpaper" class="wallpaper" :src="wallpaper" alt="" draggable="false" />
+    <Wallpaper v-if="wallpaper?.src" :item="wallpaper" />
     <aside class="sidebar">
       <div class="brand">
         <img v-if="!s.mini" class="app-icon" src="/icon.png" width="40" alt="" /><span v-if="!s.mini">AWH</span
@@ -285,24 +367,33 @@ onMounted(async () => {
     </aside>
     <main>
       <header @dblclick.self="call('max')">
-        <GlassTrack actions class="arr" aria-label="浏览历史">
-          <button title="后退" :disabled="s.pos === 0" @click="s.jump(-1)">
-            <I name="left" :size="17" /></button
-          ><button title="前进" :disabled="s.pos === s.history.length - 1" @click="s.jump(1)">
-            <I name="right" :size="17" />
-          </button>
-        </GlassTrack>
-        <GlassTrack v-if="s.ready && s.tabs.length" class="tabs" aria-label="应用标签">
-          <div v-for="id in s.tabs" :key="id" class="tab" :class="{ live: id === s.active }">
-            <button
-              class="r"
-              :aria-current="id === s.active ? 'page' : undefined"
-              @click="go(id)"
-            >
-              <img class="app-icon" :src="icon(id)" width="16" alt="" />
+        <GlassTrack v-if="s.ready && s.dockedTabs.length" class="tabs" aria-label="应用标签">
+          <div
+            v-for="(id, index) in s.dockedTabs"
+            :key="id"
+            class="tab"
+            :class="[{ live: id === s.active, pulling: id === pulling }, marker?.index === index && marker.side]"
+            @pointerdown="startTab($event, id)"
+            @pointermove="moveTab"
+            @pointerup="dropTab"
+            @lostpointercapture="cancelTab"
+            @click="(!$event.detail || !suppressClick) && go(id)"
+            @contextmenu.prevent="s.showTabMenu(id)"
+          >
+            <button class="r" :aria-current="id === s.active ? 'page' : undefined">
+              <img class="app-icon" :src="icon(id)" width="16" alt="" draggable="false" />
               <span class="cut">{{ title(id) }}</span>
             </button>
-            <button :aria-label="'关闭' + title(id)" @click="s.close(id)">
+            <span
+              v-if="s.pinnedTabs.includes(id)"
+              class="tab-pin"
+              role="img"
+              aria-label="已固定"
+              title="已固定，右键可取消固定"
+            >
+              <I name="pin" :size="13" />
+            </span>
+            <button v-else :aria-label="'关闭' + title(id)" @pointerdown.stop @click.stop="s.closeTabs([id])">
               <I name="close" :size="13" />
             </button>
           </div>
@@ -333,7 +424,7 @@ onMounted(async () => {
         <Assistant v-else-if="s.active === 'bot' && agent.loaded" />
         <FileCenter v-else-if="s.active === 'folder'" />
         <div v-else-if="s.activeApp" ref="host" class="surface app-view">
-          <img v-if="s.active === 'plan' && planBackdrop" :src="planBackdrop" alt="" draggable="false" />
+          <img v-if="backdrop?.id === s.active" :src="backdrop.src" alt="" draggable="false" />
         </div>
         <RightSidebar ref="rightSidebar" />
       </div>

@@ -7,6 +7,10 @@
   "entry": "main.js",
   "cardBackground": { "light": "card.webp" },
   "assistant": true,
-  "assistantTools": ["plan_find_tasks", "plan_create_task", "plan_update_task", "plan_schedule_today"],
+  "assistantPrompt": "你是工作规划助手，帮用户把目标拆成可执行的待办和日程。区分咨询、查询和实际操作。给建议时先指出最重要的下一步，安排时间时区分已确定的时间和建议时段。涉及已有任务时按用户提供的线索定位，有歧义时先问清楚。不要虚构日历内容、空闲时间或执行结果。",
+  "assistantTools": [
+    "plan_find_tasks", "plan_create_task", "plan_create_tasks", "plan_update_task", "plan_schedule_today",
+    "plan_cancel_task", "plan_delete_task", "plan_complete_task", "plan_reopen_task"
+  ],
   "permissions": ["storage.read", "storage.write"]
 }

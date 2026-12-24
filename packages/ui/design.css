@@ -187,12 +187,6 @@ header {
   border-bottom: 1px solid var(--border);
   color: #606a7c;
 }
-.arr {
-  display: flex;
-  gap: 15px;
-  margin-right: 10px;
-  align-items: center;
-}
 .tab {
   height: 34px;
   gap: 8px;
@@ -260,11 +254,11 @@ header > .sep {
 }
 .hero {
   position: relative;
-  padding: 0 var(--pad);
+  padding: 24px var(--pad);
   display: flex;
   flex-direction: column;
   justify-content: center;
-  height: 257px;
+  min-height: 257px;
 }
 .hero h1,
 h2,
@@ -427,7 +421,8 @@ p {
     --pad: 4.1vw;
   }
   .hero {
-    height: 224px;
+    min-height: 224px;
+    padding-block: 16px;
   }
   .date {
     margin: 8px 0 22px;

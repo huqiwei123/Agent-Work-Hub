@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
-import { taskLabel, type TaskChange } from '../../packages/shared/planActions'
+import { taskLabel, type TaskChange, type TaskFields } from '../../packages/shared/planActions'
 import I from '../../packages/ui/Icon.vue'
 import DateTimeField from '../../packages/ui/DateTimeField.vue'
 import { useHub } from './store'
@@ -16,45 +16,62 @@ async function toggleEdit() {
   card.value?.querySelector('input')?.focus({ preventScroll: true })
   card.value?.scrollIntoView({ block: 'nearest' })
 }
-const task = props.change.fields
-const invalid = computed(() => !!task.end && (!task.time || task.time >= task.end))
-const conflict = computed(() => s.items.plan.find(t =>
-  !t.done && t.id !== props.change.original?.id && t.date === task.date && task.time && t.time &&
-  (t.time === task.time || (t.time < (task.end || task.time) && task.time < (t.end || t.time)))
-))
+const tasks = 'tasks' in props.change ? props.change.tasks : [props.change.fields]
+const operation = props.change.operation?.name
+const deleting = operation === 'plan_delete_task'
+const heading = operation ? {
+  plan_delete_task: '删除任务',
+  plan_complete_task: '标记完成',
+  plan_reopen_task: '取消完成',
+}[operation] : props.change.original ? '修改任务' : '新建任务'
+const confirmLabel = operation ? {
+  plan_delete_task: '确认删除',
+  plan_complete_task: '确认完成',
+  plan_reopen_task: '恢复为未完成',
+}[operation] : props.change.original ? '确认修改' : tasks.length > 1 ? '确认添加 ' + tasks.length + ' 项' : '确认添加'
+const invalidTime = (task: TaskFields) => !!task.end && (!task.time || task.time >= task.end)
+const invalid = computed(() => tasks.some(task => invalidTime(task) || !task.title.trim() || !task.date))
+const conflicts = computed(() => tasks.map(task => {
+  const overlaps = (t: TaskFields) => t !== task && t.date === task.date && task.time && t.time &&
+    (t.time === task.time || (t.time < (task.end || task.time) && task.time < (t.end || t.time)))
+  return tasks.find(overlaps) ?? s.items.plan.find(t => !t.done && t.id !== props.change.original?.id && overlaps(t))
+}))
 </script>
 
 <template>
   <form ref="card" class="chatcard proposal" aria-label="工作规划草稿" @submit.prevent="emit('confirm')">
     <div class="r">
       <I name="calendar" class="blue" :size="17" />
-      <b>工作规划 · {{ change.original ? '修改任务' : '新建任务' }}</b>
+      <b>工作规划 · {{ heading }}</b>
       <span class="sp"></span>
       <span class="pending">等待确认</span>
     </div>
-    <div v-if="change.original" class="muted">原任务　{{ taskLabel(change.original) }}</div>
-    <fieldset v-if="editing" :disabled="busy">
-      <label>任务名称<input v-model.trim="task.title" maxlength="100" required /></label>
-      <DateTimeField v-model="task.date" type="date" label="日期" required />
-      <div class="hours">
-        <DateTimeField v-model="task.time" type="time" label="开始时间" />
-        <DateTimeField v-model="task.end" type="time" label="结束时间" />
+    <div v-if="change.original && !operation" class="muted">原任务　{{ taskLabel(change.original) }}</div>
+    <template v-for="(task, i) in tasks" :key="i">
+      <fieldset v-if="editing" :disabled="busy">
+        <label>任务名称<input v-model.trim="task.title" maxlength="100" required /></label>
+        <DateTimeField v-model="task.date" type="date" label="日期" required />
+        <div class="hours">
+          <DateTimeField v-model="task.time" type="time" label="开始时间" />
+          <DateTimeField v-model="task.end" type="time" label="结束时间" />
+        </div>
+      </fieldset>
+      <div v-else class="summary">
+        <span class="day"><small>{{ Number(task.date.slice(5,7)) }} 月</small>{{ task.date.slice(8) }}</span>
+        <div><strong>{{ task.title }}</strong>
+          <div>{{ task.date }}　{{ task.time || '全天' }}{{ task.end ? '–' + task.end : '' }}</div>
+        </div>
       </div>
-    </fieldset>
-    <div v-else class="summary">
-      <span class="day"><small>{{ Number(task.date.slice(5,7)) }} 月</small>{{ task.date.slice(8) }}</span>
-      <div><strong>{{ task.title }}</strong>
-        <div>{{ task.date }}　{{ task.time || '全天' }}{{ task.end ? '–' + task.end : '' }}</div>
-      </div>
-    </div>
-    <div v-if="invalid" role="alert">结束时间须晚于开始时间，且在同一天。</div>
-    <div v-else-if="error" role="alert">{{ error }}</div>
-    <div v-else-if="conflict" class="muted">与「{{ conflict.title }}」时间重叠</div>
+      <div v-if="invalidTime(task)" role="alert">结束时间须晚于开始时间，且在同一天。</div>
+      <div v-else-if="!operation && conflicts[i]" class="muted">与「{{ conflicts[i].title }}」时间重叠</div>
+    </template>
+    <div v-if="error" role="alert">{{ error }}</div>
+    <div v-else-if="deleting" class="muted">删除后无法恢复。</div>
     <div class="actions">
       <button type="button" class="btn" :disabled="busy" @click="emit('cancel')">取消</button>
-      <button type="button" class="btn" :disabled="busy" @click="toggleEdit">{{ editing ? '预览' : '修改' }}</button>
-      <button class="btn primary" :disabled="busy || invalid || !task.title.trim() || !task.date">
-        {{ change.original ? '确认修改' : '确认添加' }}
+      <button v-if="!operation" type="button" class="btn" :disabled="busy" @click="toggleEdit">{{ editing ? '预览' : '修改' }}</button>
+      <button class="btn primary" :class="{ deleting }" :disabled="busy || invalid">
+        {{ confirmLabel }}
       </button>
     </div>
   </form>
@@ -75,6 +92,10 @@ fieldset {
 }
 fieldset label {
   display: block;
+}
+.summary ~ .summary, fieldset ~ fieldset {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
 }
 .proposal:has(fieldset) {
   padding-block: 10px;
@@ -159,6 +180,10 @@ input, .wheel-field :deep(input) {
   width: auto;
   margin-top: 0;
   padding: 0 10px;
+}
+.actions .deleting {
+  background: light-dark(#bd342d, #ba3936);
+  color: white;
 }
 [role='alert'] {
   font-size: 13px;

@@ -138,7 +138,7 @@ async function copy(text: string) {
           <p>以 <code>my-notes</code> 为例，以下路径相对于当前工作空间。应用目录中只放程序，数据库由 AWH 管理。</p>
           <pre class="tree">.awh/apps/my-notes/                 应用文件
 .awh/data/local-my-notes/data.db    应用数据</pre>
-          <p>不同工作空间的数据互相独立。备份时退出 AWH，再复制整个工作空间。只复制应用文件不会带走便签内容。</p>
+          <p>不同工作空间的数据互相独立。到「设置 → 通用 → 应用数据和配置」选择应用，导出 <code>.awhbackup</code> 备份。迁移便签时，先在新工作空间安装相同 ID 的本地应用，再导入备份。确认后会覆盖勾选应用的数据和配置，未安装的应用会跳过。</p>
         </template>
 
         <template v-else>

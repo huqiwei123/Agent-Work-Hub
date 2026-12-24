@@ -1,22 +1,27 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, shallowRef, toRaw, triggerRef, watch } from 'vue'
-import { Editor, Node, type JSONContent } from '@tiptap/core'
+import { Editor, Node, ResizableNodeView, type JSONContent } from '@tiptap/core'
 import { StarterKit } from '@tiptap/starter-kit'
 import { TaskList, TaskItem } from '@tiptap/extension-list'
 import { Highlight } from '@tiptap/extension-highlight'
 import { DragHandle } from '@tiptap/extension-drag-handle'
 import { mediaKey, type BoardReference } from '../../packages/shared/creative'
 import BoardCard from './BoardCard.vue'
+import WritingAI from './WritingAI.vue'
 import { label, newNote, type Note } from './book'
 import { cover, readPhoto } from './art'
+import { CodeBlock } from './codeBlock'
+import { marks, paragraphs } from './commands'
+import { Columns } from './columns'
 import I from './NoteIcon.vue'
 
-const props = defineProps<{ note: Note; notes: Note[]; roomFor: (src: string) => boolean }>()
+const props = defineProps<{ note: Note; notes: Note[]; roomFor: (src: string) => boolean; autoComplete: boolean }>()
 const emit = defineEmits<{
   change: [body: JSONContent]; open: [id: string]; child: [note: Note]; notify: [text: string]
 }>()
 const root = ref<HTMLElement>()
 const editor = shallowRef<Editor>()
+const ai = ref<InstanceType<typeof WritingAI>>()
 const file = ref<HTMLInputElement>()
 const picker = ref<HTMLDialogElement>()
 const search = ref('')
@@ -30,15 +35,11 @@ const menu = ref<HTMLElement>()
 const slash = ref<{ from: number; to: number; query: string; above: boolean; x: number; y: number }>()
 const index = ref(0)
 const blocks = [
-  ['paragraph', '正文', 'T'], ['h1', '大标题', 'H1'], ['h2', '标题', 'H2'], ['h3', '小标题', 'H3'],
-  ['task', '任务清单', 'tasks'], ['bullet', '无序列表', 'list'], ['number', '有序列表', '1.'],
-  ['quote', '引用', '“'], ['code', '代码块', 'code'], ['line', '分隔线', 'min'],
+  ...paragraphs, ['line', '分隔线', 'min'],
   ['page', '新建子页面', 'file'], ['card', '链接文档', 'cards'], ['image', '图片', 'image'],
   ['whiteboard', '引用白板', 'board'],
 ]
 const results = computed(() => blocks.filter(b => b.join(' ').toLowerCase().includes(slash.value?.query.toLowerCase() ?? '')))
-const marks = [['bold', '粗体', 'B'], ['italic', '斜体', 'I'], ['underline', '下划线', 'U'], ['strike', '删除线', 'S'],
-  ['highlight', '高亮', 'marker'], ['code', '行内代码', 'code']]
 
 const Card = Node.create({
   name: 'card', group: 'block', atom: true, draggable: true,
@@ -47,7 +48,7 @@ const Card = Node.create({
   renderHTML({ node }) {
     const target = props.notes.find(n => n.id === node.attrs.id)
     const image = cover(target?.cover)
-    const title = target ? label(target) : '文档已删除'
+    const title = target ? label(target) : '文档已删除或受保护'
     const attrs = { 'data-card': node.attrs.id, class: 'page-card' }
     return ['button', attrs, ...(image ? [['img', { src: image, alt: '' }]] : []),
       ['span', title], ['b', { 'aria-hidden': 'true' }, '↗']]
@@ -55,8 +56,31 @@ const Card = Node.create({
 })
 const Photo = Node.create({
   name: 'photo', group: 'block', atom: true, draggable: true,
-  addAttributes: () => ({ src: { default: '', rendered: false } }),
-  renderHTML: ({ node }) => ['img', { class: 'photo', src: cover(node.attrs.src), alt: '' }],
+  addAttributes: () => ({ src: { default: '', rendered: false }, width: { default: null } }),
+  renderHTML: ({ node }) => ['img', { class: 'photo', src: cover(node.attrs.src), alt: '', width: node.attrs.width }],
+  addNodeView: () => ({ node, editor, view, getPos }) => {
+    const img = document.createElement('img')
+    img.className = 'photo'
+    img.alt = ''
+    img.src = cover(node.attrs.src)
+    return new ResizableNodeView({
+      element: img, node, editor, getPos,
+      options: {
+        directions: ['top', 'bottom', 'left', 'right', 'top-left', 'top-right', 'bottom-left', 'bottom-right'],
+        min: { width: 48 }, preserveAspectRatio: true, className: { handle: 'photo-resize' },
+      },
+      onResize() { img.style.height = 'auto' },
+      onCommit(width) {
+        const pos = getPos()
+        if (pos !== undefined) view.dispatch(view.state.tr.setNodeAttribute(pos, 'width', width))
+      },
+      onUpdate(next) {
+        if (next.attrs.src !== node.attrs.src) return false
+        img.style.width = next.attrs.width ? next.attrs.width + 'px' : ''
+        return true
+      },
+    })
+  },
 })
 
 // Keep the live drawing outside the document and its undo history.
@@ -118,9 +142,40 @@ watch([pickingBoard, revision], async ([open], _, cleanup) => {
     if (!stale) listStatus.value = '无法读取白板'
   }
 })
-const off = window.awh.listen(({ type }) => {
+let selectionMenu = ''
+const off = window.awh.listen(({ type, payload }) => {
   if (type === 'whiteboards-changed') revision.value++
+  if (type !== 'notebook-menu' || !selectionMenu || payload.id !== selectionMenu) return
+  selectionMenu = ''
+  const e = editor.value!
+  if (payload.group === 'mark') e.chain().focus().toggleMark(payload.key).run()
+  if (payload.group === 'clear') e.chain().focus().unsetAllMarks().run()
+  if (payload.group === 'paragraph') apply(payload.key)
+  if (payload.group === 'ai') ai.value?.start(payload.key)
 })
+
+function contextMenu(event: MouseEvent) {
+  const e = editor.value!
+  const selection = window.getSelection()
+  if (!selection?.rangeCount || !selection.toString().trim()) return
+  const range = selection.getRangeAt(0)
+  if (!e.view.dom.contains(range.commonAncestorContainer)) return
+  if (event.button === 2 && !Array.from(range.getClientRects()).some(rect =>
+    event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom)) return
+  event.preventDefault()
+  // Chromium can deliver contextmenu before the editor gets selectionchange.
+  const from = e.view.posAtDOM(range.startContainer, range.startOffset)
+  const to = e.view.posAtDOM(range.endContainer, range.endOffset)
+  if (from !== e.state.selection.from || to !== e.state.selection.to)
+    e.commands.setTextSelection({ from, to })
+  slash.value = undefined
+  selectionMenu = crypto.randomUUID()
+  window.awh.request('notebook-menu', {
+    id: selectionMenu,
+    checked: marks.filter(([key]) => e.isActive(key)).map(([key]) => key),
+    disabled: marks.filter(([key]) => !e.can().toggleMark(key)).map(([key]) => key),
+  })
+}
 
 function locate(from: number, to: number, query = '') {
   const box = editor.value!.view.coordsAtPos(from)
@@ -212,10 +267,18 @@ onMounted(() => {
     element: root.value,
     content: toRaw(props.note.body),
     extensions: [
-      StarterKit.configure({ link: false, dropcursor: { color: '#5592fa', width: 2 } }),
+      StarterKit.configure({ link: false, codeBlock: false, dropcursor: { color: '#5592fa', width: 2 } }),
       TaskList, TaskItem.configure({ nested: true, a11y: { checkboxLabel: node => node.textContent || '未命名任务' } }),
-      Highlight, Card, Photo, Whiteboard,
+      Highlight, CodeBlock, Card, Photo, Whiteboard, Columns,
       DragHandle.configure({
+        nested: {
+          edgeDetection: 'none', defaultRules: false,
+          rules: [{
+            id: 'notebook-blocks',
+            evaluate: ({ node, parent }) => node.type.name !== 'columns' &&
+              (parent?.type.name === 'doc' || parent?.type.name === 'column') ? 0 : 1000,
+          }],
+        },
         render() {
           const grip = document.createElement('div')
           grip.className = 'block-grip'
@@ -229,7 +292,18 @@ onMounted(() => {
       attributes: { role: 'textbox', 'aria-multiline': 'true', 'aria-label': '笔记正文' },
       scrollThreshold: { top: 8, right: 0, bottom: 85, left: 0 },
       scrollMargin: { top: 24, right: 0, bottom: 112, left: 0 },
-      handleKeyDown: (_, event) => menuKeys(event),
+      handleKeyDown: (_, event) => ai.value?.keydown(event) || menuKeys(event),
+      handleDOMEvents: {
+        beforeinput(view, event) {
+          // Highlighting can replace the text DOM between Chromium's line-by-line edits.
+          if (event.inputType !== 'insertText' || !event.data?.includes('\n')) return false
+          const { $from, $to } = view.state.selection
+          if ($from.parent.type.name !== 'codeBlock' || !$from.sameParent($to)) return false
+          event.preventDefault()
+          view.dispatch(view.state.tr.insertText(event.data).scrollIntoView())
+          return true
+        },
+      },
       handlePaste: (_, event) => {
         const image = event.clipboardData?.files[0]
         if (!image?.type.startsWith('image/')) return false
@@ -239,17 +313,18 @@ onMounted(() => {
       handleClickOn: (_, __, node) => {
         if (node.type.name !== 'card') return false
         if (props.notes.some(n => n.id === node.attrs.id)) emit('open', node.attrs.id)
-        else emit('notify', '文档已删除')
+        else emit('notify', '文档已删除或受保护')
         return true
       },
     },
     onFocus() { active.value = true },
     onBlur() { active.value = false; slash.value = undefined },
     onUpdate({ editor: e }) {
+      selectionMenu = ''
       emit('change', e.getJSON())
       track(e)
     },
-    onSelectionUpdate() { slash.value = undefined },
+    onSelectionUpdate() { slash.value = undefined; selectionMenu = '' },
     onTransaction() { triggerRef(editor) },
   })
   document.addEventListener('scroll', dismiss, true)
@@ -269,12 +344,13 @@ defineExpose({
 </script>
 
 <template>
-  <div ref="root" class="writing" :class="{ blank: editor?.isEmpty }"></div>
+  <div ref="root" class="writing" :class="{ blank: editor?.isEmpty }" @contextmenu="contextMenu"></div>
   <Teleport v-for="[key, target] in boardViews" :key="key" :to="target.dom">
     <BoardCard :board="previews.get(target.id)" :status="previewStatus" />
   </Teleport>
   <input ref="file" hidden type="file" accept="image/png,image/jpeg,image/webp" @change="choosePhoto" />
-  <div v-if="active && editor" class="format-bar r" role="toolbar" aria-label="格式" @mousedown.prevent>
+  <div v-if="editor" v-show="active" class="format-bar r" role="toolbar" aria-label="格式" @mousedown.prevent>
+    <WritingAI ref="ai" :editor="editor" :automatic="autoComplete" :note="note" :notes="notes" @notify="emit('notify', $event)" />
     <button title="插入块" class="blue" @click="toggleMenu"><I name="plus" :size="20" /></button>
     <i />
     <button v-for="[key, name, icon] in marks" :key="key" :title="name" :aria-pressed="editor.isActive(key)"

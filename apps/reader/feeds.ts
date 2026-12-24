@@ -1,6 +1,10 @@
-import { articleBlocks, urlFor, type Block, type Highlight } from '../../packages/sdk/article.ts'
+import { articleBlocks, locateHighlights, urlFor, type Block, type Highlight } from '../../packages/sdk/article.ts'
+import { aiTopics } from './aiTopics.ts'
+import { readingTopics } from './readingTopics.ts'
 
-export type Feed = { id: string; name: string; url: string; group: string; last: number; error: string }
+export type Feed = { id: string; name: string; url: string; group: string; last: number; error: string; star?: boolean; iconUrl?: string; icon?: string }
+// Keep the first range in the original single-paragraph format.
+export type Annotation = Highlight & { id?: string; rest?: Highlight[]; note?: string; translated?: boolean }
 export interface Story {
   id: string
   feed: string
@@ -14,22 +18,27 @@ export interface Story {
   favorite: boolean
   later: boolean
   note: string
-  full?: boolean
-  highlights?: Highlight[]
+  full?: boolean | 'feed'
+  feedBlocks?: Block[]
+  chinese?: string[]
+  highlights?: Annotation[]
 }
 export type Reader = {
   feeds: Feed[]; items: Story[]; interval: number; size: number; serif: boolean
   newest: boolean; compact: boolean; muted: string
 }
-export type Parsed = { name: string; items: Story[] }
-export const recommendations = [
-  { name: '少数派', hint: '效率工具与数字生活', group: '效率', url: 'https://sspai.com/feed', color: '#d74d43' },
-  { name: 'OpenAI News', hint: 'AI 研究与产品动态', group: 'AI', url: 'https://openai.com/news/rss.xml', color: '#167b66' },
-  { name: 'GitHub Blog', hint: '开发工具和开源社区', group: '开发', url: 'https://blog.github.com/feed/', color: '#435574' },
-  { name: 'IT之家', hint: '科技资讯与硬件新品', group: '科技', url: 'https://www.ithome.com/rss/', color: '#be3e57' },
-  { name: 'Simon Willison', hint: '大模型与软件实践', group: 'AI', url: 'https://simonwillison.net/atom/everything/', color: '#7162d2' },
-  { name: 'The Verge', hint: '科技、设计与文化', group: '科技', url: 'https://www.theverge.com/rss/index.xml', color: '#3575ca' },
+export type Parsed = { name: string; items: Story[]; iconUrl?: string }
+const featured = [
+  { name: '少数派', hint: '效率工具与数字生活', group: '效率', url: 'https://sspai.com/feed', color: '#d74d43', tile: 0 },
+  { name: 'OpenAI News', hint: 'AI 研究与产品动态', group: 'AI', url: 'https://openai.com/news/rss.xml', color: '#167b66', tile: 1 },
+  { name: 'GitHub Blog', hint: '开发工具和开源社区', group: '开发', url: 'https://blog.github.com/feed/', color: '#435574', tile: 2 },
+  { name: 'IT之家', hint: '科技资讯与硬件新品', group: '科技', url: 'https://www.ithome.com/rss/', color: '#be3e57', tile: 3 },
+  { name: 'Simon Willison', hint: '大模型与软件实践', group: 'AI', url: 'https://simonwillison.net/atom/everything/', color: '#7162d2', tile: 4 },
+  { name: 'The Verge', hint: '科技、设计与文化', group: '科技', url: 'https://www.theverge.com/rss/index.xml', color: '#3575ca', tile: 5 },
 ]
+export const recommendationGroups = [{ title: '推荐订阅', feeds: featured }, ...readingTopics, ...aiTopics]
+export const recommendations = recommendationGroups.flatMap(group => group.feeds)
+export const recommendationByUrl = new Map(recommendations.map(r => [r.url, r]))
 
 export const feedUrl = (url: string) => urlFor(url.trim(), '', true)
 function xml(raw: string) {
@@ -64,6 +73,8 @@ export function parseFeed(raw: string, base: string): Parsed {
   const items: Story[] = []
   const seen = new Set<string>()
   let name = ''
+  const iconUrl = (value: unknown) => base && typeof value === 'string' ? urlFor(value.trim(), base, true) || undefined : undefined
+  let icon: string | undefined
   const timestamp = Date.now()
   function add(id: string, title: string, author: string, link: string, date: string, blocks: Block[]) {
     const url = urlFor(link, base)
@@ -81,6 +92,7 @@ export function parseFeed(raw: string, base: string): Parsed {
     const feed = JSON.parse(text)
     if (!Array.isArray(feed?.items) || typeof feed.title !== 'string') throw Error('无法识别 JSON Feed')
     name = feed.title
+    icon = iconUrl(feed.icon) || iconUrl(feed.favicon)
     for (const i of feed.items.slice(0, 180)) {
       if (!i || typeof i !== 'object') continue
       const html = typeof i.content_html === 'string' && i.content_html
@@ -94,6 +106,9 @@ export function parseFeed(raw: string, base: string): Parsed {
     const channel = atom ? root : children(root, 'channel')[0]
     if (!channel) throw Error('无法识别订阅源，请检查 RSS 或 Atom 文件')
     name = field(channel, 'title')
+    const image = children(channel, 'image')[0] || children(root, 'image')[0]
+    icon = iconUrl(field(channel, 'icon')) || iconUrl(field(channel, 'logo')) ||
+      (image && (iconUrl(field(image, 'url')) || iconUrl(image.getAttribute('href'))))
     const entries = children(root.localName === 'RDF' ? root : channel, atom ? 'entry' : 'item')
     for (const el of entries.slice(0, 180)) {
       const link = children(el, 'link').find(a => !a.getAttribute('rel') || a.getAttribute('rel') === 'alternate')
@@ -104,15 +119,26 @@ export function parseFeed(raw: string, base: string): Parsed {
         content(el, urlFor(link?.getAttribute('href') || link?.textContent?.trim() || '', base) || base))
     }
   }
-  return { name: name.trim().slice(0, 80) || (base ? new URL(base).hostname : '本地订阅'), items }
+  return { name: name.trim().slice(0, 80) || (base ? new URL(base).hostname : '本地订阅'), items, iconUrl: icon }
 }
 export function mergeFeed(data: Reader, feed: Feed, parsed: Parsed) {
+  if (feed.iconUrl !== parsed.iconUrl) {
+    feed.iconUrl = parsed.iconUrl
+    feed.icon = undefined
+  }
   const old = new Map(data.items.filter(i => i.feed === feed.id).map(i => [i.key, i]))
   const fresh: Story[] = []
   for (const item of parsed.items) {
     const existing = old.get(item.key)
     if (existing) {
-      if (!existing.full && !existing.highlights?.length && item.blocks.length) existing.blocks = item.blocks
+      if (existing.title !== item.title) existing.chinese = undefined
+      if (existing.full === true && item.blocks.length) existing.feedBlocks = item.blocks
+      if (existing.full !== true && !existing.highlights?.length && item.blocks.length &&
+          JSON.stringify(existing.blocks) !== JSON.stringify(item.blocks)) {
+        existing.blocks = item.blocks
+        existing.full = undefined
+        existing.chinese = undefined
+      }
       existing.title = item.title
       existing.author = item.author
       existing.url = item.url
@@ -122,6 +148,26 @@ export function mergeFeed(data: Reader, feed: Feed, parsed: Parsed) {
   feed.last = Date.now()
   feed.error = ''
   return fresh.length
+}
+export function cacheBytes(items: Story[]) {
+  const encoder = new TextEncoder()
+  let bytes = 0
+  for (const item of items) {
+    if (item.full === true) bytes += encoder.encode(JSON.stringify(item.blocks)).length
+    if (item.chinese) bytes += encoder.encode(JSON.stringify(item.chinese)).length
+  }
+  return bytes
+}
+export function clearCache(items: Story[]) {
+  for (const item of items) {
+    delete item.chinese
+    if (item.full !== true) continue
+    // Older downloads replaced the feed body without keeping a copy.
+    item.blocks = item.feedBlocks || []
+    delete item.feedBlocks
+    delete item.full
+    relocateAnnotations(item)
+  }
 }
 export function trimCache(items: Story[]) {
   const totals = new Map<string, number>()
@@ -135,9 +181,28 @@ export function trimCache(items: Story[]) {
     return true
   })
 }
+export function ranges(mark: Annotation) {
+  return [mark, ...(mark.rest || [])]
+}
+export function excerpt(mark: Annotation) {
+  return ranges(mark).map(part => part.text).join('\n\n')
+}
+export function relocateAnnotations(item: Story) {
+  for (const mark of item.highlights || []) {
+    if (mark.translated) continue
+    const [first, ...rest] = locateHighlights(item.blocks, ranges(mark))
+    mark.index = first.index
+    mark.start = first.start
+    if (rest.length) mark.rest = rest
+  }
+}
+export function excerptsMarkdown(item: Story) {
+  return item.highlights?.map(h => ['> ' + excerpt(h).replaceAll('\n', '\n> '), h.note]
+    .filter(Boolean).join('\n\n')).join('\n\n')
+}
 export function notesMarkdown(rows: Story[], names: Map<string, string>) {
   return rows.map(i => ['## ' + i.title, [names.get(i.feed), i.author, i.url].filter(Boolean).join(' · '),
-    ...(i.highlights || []).map(h => '> ' + h.text.replaceAll('\n', '\n> ')), i.note]
+    excerptsMarkdown(i), i.note]
     .filter(Boolean).join('\n\n')).join('\n\n---\n\n')
 }
 export function parseOpml(raw: string) {

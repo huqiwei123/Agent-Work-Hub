@@ -30,7 +30,7 @@ export function calendarDays(date: string, view: View, sunday: boolean) {
 }
 export function timeLabel(value: string, clock12: boolean) {
   if (!clock12) return value
-  const hour = +value.slice(0, 2)
+  const hour = +value.slice(0, 2) % 24
   return (hour < 12 ? '上午' : '下午') + (hour % 12 || 12) + value.slice(2)
 }
 export function timeRange(t: Item, clock12: boolean) {

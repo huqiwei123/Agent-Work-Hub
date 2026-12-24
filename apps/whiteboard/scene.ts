@@ -1,8 +1,10 @@
+import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types'
+import type { LibraryItems } from '@excalidraw/excalidraw/types'
+
 export type Point = { x: number; y: number }
 export type Box = Point & { w: number; h: number }
 export type Geometry = 'rect' | 'ellipse' | 'diamond'
 export type Shape = Geometry | 'sticky' | 'text' | 'image' | 'pen' | 'line' | 'arrow'
-export type Tool = Shape | 'select' | 'pan' | 'erase'
 export interface Element extends Box {
   id: string
   kind: Shape
@@ -17,27 +19,37 @@ export interface Element extends Box {
   src?: string
   from?: string
   to?: string
+  bend?: number
+  via?: Point[]
+  angle?: number
+  nativeText?: boolean
   points?: Point[]
   group?: string
   locked?: boolean
 }
+export interface Scene {
+  elements: readonly ExcalidrawElement[]
+  images: Record<string, string>
+  background: string
+  scrollX?: number
+  scrollY?: number
+  grid?: boolean
+  snap?: boolean
+}
 export interface Board {
+  scene?: Scene
   id: string; name: string; elements: Element[]; center: Point; zoom: number; updated: number
 }
-export type Boards = { boards: Board[]; current: string; grid: boolean; snap: boolean }
+export type Boards = { boards: Board[]; current: string; grid: boolean; snap: boolean; library?: LibraryItems }
 export const fills = ['#fff09e', '#ffceab', '#ffc8d5', '#dccffa', '#bfddff', '#acf0d9', '#ffffff', 'none']
 export const strokes = ['#334155', '#e05151', '#c26b16', '#067866', '#2773dc', '#7754ca', '#c74f8e', '#ffffff']
 export const uuid = () => crypto.randomUUID() as string
-export const clamp = (n: number, a: number, b: number) => Math.min(b, Math.max(a, n))
 export const center = (b: Box) => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 })
 export const end = (b: Box) => ({ x: b.x + b.w, y: b.y + b.h })
 export const box = (a: Point, b: Point): Box => ({
   x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y),
 })
-export function overlap(a: Box, b: Box) {
-  return a.x <= b.x + b.w && a.y <= b.y + b.h && a.x + a.w >= b.x && a.y + a.h >= b.y
-}
-export function bounds(items: Box[]): Box {
+export function bounds(items: (Box & Partial<Element>)[]): Box {
   if (!items.length) return { x: 0, y: 0, w: 0, h: 0 }
   let x = Infinity, y = Infinity, right = -Infinity, bottom = -Infinity
   for (const b of items) {
@@ -45,11 +57,21 @@ export function bounds(items: Box[]): Box {
     y = Math.min(y, b.y, b.y + b.h)
     right = Math.max(right, b.x, b.x + b.w)
     bottom = Math.max(bottom, b.y, b.y + b.h)
+    for (const p of b.via ?? []) {
+      x = Math.min(x, p.x)
+      y = Math.min(y, p.y)
+      right = Math.max(right, p.x)
+      bottom = Math.max(bottom, p.y)
+    }
+    if (b.bend) {
+      const turn = bendX(b), half = (b.text?.length || 0) * (b.size || 0) / 2
+      x = Math.min(x, turn - half)
+      right = Math.max(right, turn + half)
+    }
   }
   return { x, y, w: right - x, h: bottom - y }
 }
 export const wire = (e: Element) => e.kind === 'line' || e.kind === 'arrow'
-export const bindable = (e: Element) => !wire(e) && e.kind !== 'pen'
 export const sketchable = (e: Element) => wire(e) || ['rect', 'diamond', 'ellipse'].includes(e.kind)
 export const gridPoint = (n: number) => Math.round(n / 24) * 24
 export function alignMove(frame: Box, delta: Point, targets: Box[], zoom: number) {
@@ -105,17 +127,31 @@ export function resolveWire(el: Element, map: Map<string, Element>) {
   if (!wire(el)) return el
   const from = el.from && map.get(el.from)
   const to = el.to && map.get(el.to)
-  const a = from ? anchor(from, to ? center(to) : end(el)) : el
-  const b = to ? anchor(to, from ? center(from) : el) : end(el)
+  const bend = el.bend
+  if (bend && from && to) {
+    const side = (e: Element) => e.x + (bend > 0 ? e.w : 0)
+    return { ...el, x: side(from), y: center(from).y, w: side(to) - side(from), h: center(to).y - center(from).y }
+  }
+  const a = from ? anchor(from, el.via?.[0] ?? (to ? center(to) : end(el))) : el
+  const b = to ? anchor(to, el.via?.at(-1) ?? (from ? center(from) : el)) : end(el)
   return { ...el, x: a.x, y: a.y, w: b.x - a.x, h: b.y - a.y }
 }
 export function resolved(elements: Element[]) {
   const map = new Map(elements.map(e => [e.id, e]))
   return elements.map(e => resolveWire(e, map))
 }
+// Offset from the outermost endpoint so the return path follows both nodes.
+export function bendX({ x, w, bend = 0 }: Box & { bend?: number }) {
+  return x + (bend > 0 ? Math.max(0, w) : Math.min(0, w)) + bend
+}
+export function wirePath(el: Element) {
+  const turn = el.bend ? ' H' + bendX(el) + ' V' + end(el).y : (el.via || []).map(p => ' L' + p.x + ' ' + p.y).join('')
+  return 'M' + el.x + ' ' + el.y + turn + ' L' + end(el).x + ' ' + end(el).y
+}
 export function arrowHead(el: Element) {
-  const angle = Math.atan2(el.h, el.w)
-  const size = Math.min(12 + el.width, Math.hypot(el.w, el.h) * .6)
+  const prev = el.via?.at(-1) ?? el
+  const angle = el.bend ? (el.bend > 0 ? Math.PI : 0) : Math.atan2(end(el).y - prev.y, end(el).x - prev.x)
+  const size = Math.min(12 + el.width, (el.bend ? Math.abs(el.bend) : Math.hypot(el.w, el.h)) * .6)
   const b = end(el)
   const pt = (r: number) => [b.x - Math.cos(angle + r) * size, b.y - Math.sin(angle + r) * size].join(',')
   return pt(-.42) + ' ' + b.x + ',' + b.y + ' ' + pt(.42)
@@ -144,10 +180,6 @@ export function duplicate(items: Element[], dx: number, dy: number) {
     ...e, id: ids.get(e.id)!, x: e.x + dx, y: e.y + dy, locked: false,
     group: e.group && groups.get(e.group), from: e.from && ids.get(e.from), to: e.to && ids.get(e.to),
   }))
-}
-export function transformBox(e: Element, prev: Box, next: Box) {
-  const sx = next.w / Math.max(1, prev.w), sy = next.h / Math.max(1, prev.h)
-  return { x: next.x + (e.x - prev.x) * sx, y: next.y + (e.y - prev.y) * sy, w: e.w * sx, h: e.h * sy }
 }
 export function newBoard(name: string, template = ''): Board {
   const elements: Element[] = []
@@ -197,6 +229,8 @@ export function readBoard(json: string) {
     typeof e.text === 'string' && e.text.length <= 12000 && paint(e.fill) && paint(e.stroke) &&
     ['left', 'center', 'right'].includes(e.align) && !!e.id &&
     (wire(e) || (e.w > 0 && e.h > 0 && !e.from && !e.to)) &&
+    (e.via == null || (wire(e) && Array.isArray(e.via) && e.via.every(p => p && safeNumber(p.x) && safeNumber(p.y)))) &&
+    (e.bend == null || (wire(e) && safeNumber(e.bend))) &&
     [e.from, e.to, e.group].every(v => v == null || typeof v === 'string') &&
     [e.sketch, e.locked, e.dashed].every(v => v == null || typeof v === 'boolean') &&
     (e.kind === 'image' ? typeof e.src === 'string' && e.src.startsWith('data:image/webp;base64,') : !e.src) &&

@@ -13,6 +13,7 @@ export const appToolSchema = {
   additionalProperties: false,
   properties: {
     name: identifier,
+    preview: { const: 'mindmap' },
     description,
     parameters: {
       type: 'object',
@@ -54,7 +55,7 @@ export function validateAppCall(tools: AssistantTool[], name: string, args: unkn
 }
 
 // Only a complete, single-key envelope can become a proposal. Never interpret prose or code blocks.
-export function readCliProposal(text: string, tool: AppTool) {
+export function readEnvelope(text: string): { name: string; args: unknown } | undefined {
   if (!text.trimStart().startsWith('{')) return
   let value
   try {
@@ -62,6 +63,18 @@ export function readCliProposal(text: string, tool: AppTool) {
   } catch {
     return
   }
-  if (Object.keys(value).length === 1 && Object.hasOwn(value, tool.name))
-    return validateAppCall([tool], tool.name, value[tool.name])
+  const keys = Object.keys(value)
+  if (keys.length === 1) return { name: keys[0], args: value[keys[0]] }
+}
+
+export function appInstructions(tools: AssistantTool[]) {
+  return '根据用户的问题判断是否需要当前应用的工具。普通问题用文字回答，缺少参数时先追问。' +
+    '需要操作时选择一个工具，仅返回单键 JSON {"工具名":{参数}}，不加代码块，等待用户确认，不得声称已执行。' +
+    '本轮可用工具及参数：' + JSON.stringify(tools)
+}
+
+export function readCliProposal(text: string, tools: AssistantTool[]) {
+  const call = readEnvelope(text)
+  if (call && tools.some(t => typeof t !== 'string' && t.name === call.name))
+    return validateAppCall(tools, call.name, call.args)
 }

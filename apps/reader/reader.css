@@ -3,13 +3,10 @@
 .rail-label .line[aria-current=true] { color: var(--blue) }
 .rail-label .line small { font-weight: 400 }
 .rail-label svg, .rail-link small ~ svg { width: 14px; height: 14px }
-.source-badge {
-  flex: none; width: 21px; height: 21px; display: grid; place-items: center; color: white;
-  font-size: 13px; font-weight: 650; border-radius: 7px; box-shadow: inset 0 1px 2px #fff4;
-}
+.starred { color: light-dark(#cf7800, #ffbf55); fill: currentColor }
 .spin, .read-layout :deep(.spin) { animation: spin 1.2s linear infinite }
 @keyframes spin { to { transform: rotate(360deg) } }
-.discovery { padding: 5px var(--gutter) 32px }
+.discovery { padding: 5px var(--gutter) 32px; scrollbar-gutter: stable }
 .discover-banner {
   position: relative; overflow: hidden; border-radius: 19px; padding: clamp(23px, 3.3vw, 46px);
   background: linear-gradient(115deg, light-dark(#ffeadb,#362729), light-dark(#fff4df,#493637));
@@ -26,11 +23,16 @@
 .signal::before, .signal::after { position: absolute; content: ''; inset: -55%; border: 1px solid #ee914f52; border-radius: 50% }
 .signal::after { inset: -99%; border-color: #ee914f35 }
 .signal svg { width: 60%; height: 60%; stroke-width: 2.35 }
+.discovery section + section { margin-top: 28px }
 .discovery h3 { margin-bottom: 14px; font-size: 17px }
-.discovery-grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)) }
-.discovery-grid .tile { padding: 21px 17px; gap: 13px }
+.discovery-grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)) }
+.discovery-grid .tile {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center;
+  padding: 16px; gap: 10px 12px; overflow-wrap: anywhere;
+}
 .discovery-grid .source-badge { width: 43px; height: 43px; border-radius: 13px; font-size: 21px }
-.discovery-grid small { display: block; margin-top: 4px }
+.discovery-grid b, .discovery-grid small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
+.discovery-grid small { grid-column: 1 / -1; height: 2lh }
 .discovery-grid .icon-btn { border-radius: 50%; background: var(--soft) }
 .read-layout { display: flex; min-height: 0; border-top: 1px solid var(--border) }
 .fullscreen :deep(.desk-bar), .fullscreen :deep(.desk-nav), .fullscreen :deep(.desk-veil),

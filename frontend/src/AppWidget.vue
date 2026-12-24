@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import {
   ArrowDownLeft, ArrowUpRight, CalendarDays, Check, ChevronRight, Circle, CodeXml,
-  FileText, Image, Link2, Network, Plus, Rss, Type,
+  FileText, Image, Link2, Network, Plus, Type,
 } from 'lucide-vue-next'
 import type { WidgetSummary } from '../../backend/widgetSummary'
 import type { WidgetAction } from '../../packages/sdk/widget'
@@ -12,6 +12,7 @@ import { dayKey } from '../../packages/shared/model'
 import { widgetPreview } from './widgetPreview'
 import type { Widget } from './widgetCatalog'
 import CardIcon from './CardIcon.vue'
+import ReaderWidget from './ReaderWidget.vue'
 import { call, useHub } from './store'
 
 const props = defineProps<{ widget: Widget; preview?: boolean }>()
@@ -33,7 +34,7 @@ async function refresh() {
   if (props.preview) return
   const current = ++request
   try {
-    const result = await call('widgetSummary', id, app.hash)
+    const result = await call('widgetSummary', id, app.hash, props.widget.id)
     if (current === request) {
       state.value = result
       failed.value = false
@@ -44,7 +45,7 @@ async function refresh() {
 }
 onMounted(() => {
   if (props.preview) {
-    state.value = widgetPreview(app)
+    state.value = widgetPreview(app, props.widget.id)
     return
   }
   unsubscribe = window.desktop.listen(({ type, payload }) => {
@@ -87,7 +88,8 @@ async function copyUuid() {
 </script>
 
 <template>
-  <section class="summary" :aria-label="widget.title">
+  <ReaderWidget v-if="state?.kind === 'reader' && !failed" :state="state" :title="widget.title" :overview="widget.size === 'xlarge'" @open="open" />
+  <section v-else class="summary" :aria-label="widget.title">
     <div class="r top">
       <button class="r heading" :aria-label="'打开' + widget.title" @click="open()">
         <CardIcon :app="id" :size="25" /><b class="cut">{{ widget.title }}</b><ChevronRight />
@@ -99,10 +101,6 @@ async function copyUuid() {
           <button class="pill" title="新建笔记" aria-label="新建笔记" @click="open('new')"><Plus /></button>
         </template>
         <small v-else-if="state.kind === 'ideas'">{{ state.total }} 条灵感</small>
-        <template v-else-if="state.kind === 'reader'">
-          <span class="counter">{{ state.unread }} 未读</span>
-          <button class="pill" title="添加订阅" aria-label="添加订阅" @click="open('subscribe')"><Plus /></button>
-        </template>
         <button v-else-if="state.kind === 'devtools'" class="pill" @click="copyUuid">复制 UUID</button>
         <button v-else-if="state.kind === 'projects'" class="pill" @click="open('new', undefined, state.project)"><Plus />新任务</button>
         <button v-else-if="state.kind === 'whiteboard'" class="pill" @click="open('new')"><Plus />新白板</button>
@@ -134,21 +132,12 @@ async function copyUuid() {
         </div>
         <button v-else class="empty" @click="open('new', '文字')">记下第一条灵感</button>
       </template>
-      <template v-else-if="state.kind === 'reader'">
-        <div v-if="state.items.length" class="rows">
-          <button v-for="story in state.items" :key="story.id" :title="story.title" @click="open('read', story.id)">
-            <i v-if="state.unread" class="dot"></i>
-            <span class="sp cut">{{ story.title }}</span><small class="cut source">{{ story.source }}</small>
-          </button>
-        </div>
-        <button v-else class="empty" @click="open('discover')"><Rss />发现订阅</button>
-      </template>
       <template v-else-if="state.kind === 'whiteboard'">
         <button v-if="state.total" class="canvas" aria-label="继续编辑白板" @click="open()">
           <svg :viewBox="[state.box.x - 10, state.box.y - 10, state.box.w + 20, state.box.h + 20].join(' ')" aria-hidden="true">
             <g v-for="(el,i) in state.shapes" :key="i" :fill="el.fill" :stroke="el.stroke">
-              <line v-if="el.kind === 'line' || el.kind === 'arrow'" :x1="el.x" :y1="el.y" :x2="el.x + el.w" :y2="el.y + el.h" />
-              <path v-else-if="el.path" :d="el.path" fill="none" />
+              <path v-if="el.path" :d="el.path" fill="none" />
+              <line v-else-if="el.kind === 'line' || el.kind === 'arrow'" :x1="el.x" :y1="el.y" :x2="el.x + el.w" :y2="el.y + el.h" />
               <ellipse v-else-if="el.kind === 'ellipse'" :cx="el.x + el.w / 2" :cy="el.y + el.h / 2" :rx="el.w / 2" :ry="el.h / 2" />
               <path v-else-if="el.kind === 'diamond'" :d="'M' + el.x + ' ' + (el.y + el.h / 2) + 'l' + el.w / 2 + ' ' + -el.h / 2 + 'l' + el.w / 2 + ' ' + el.h / 2 + 'l' + -el.w / 2 + ' ' + el.h / 2 + 'Z'" />
               <rect v-else-if="el.kind !== 'text'" :x="el.x" :y="el.y" :width="el.w" :height="el.h" rx="6" />
@@ -231,7 +220,6 @@ async function copyUuid() {
 .heading { font-size: 1.12em; min-width: 0; }
 .heading svg, .board-name svg { width: 14px; color: var(--secondary); }
 small { color: var(--secondary); font-size: .87em; }
-.counter { font-size: .9em; color: var(--ink); font-weight: 600; }
 .pill, .actions button, .tool-grid button {
   display: flex;
   gap: 5px;
@@ -277,8 +265,6 @@ small { color: var(--secondary); font-size: .87em; }
 .checks { overscroll-behavior: contain; }
 .checks button { margin: 0; flex: none; min-height: 36px; }
 .checks button[aria-pressed=true] { color: var(--secondary); text-decoration: line-through; }
-.dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ink); }
-.source { max-width: 28%; }
 .canvas {
   flex: 1;
   min-height: 0;

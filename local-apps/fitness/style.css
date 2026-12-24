@@ -1,0 +1,116 @@
+:root[data-desk=fitness] { --accent: #285ee4; --bright: #8eb7ff; --gap: clamp(12px, 1.6vw, 24px) }
+.fitness { height: 100% }
+.fitness small { color: var(--muted) }
+.fitness .desk-bar { border-bottom: 1px solid var(--border); background: var(--paper); padding-inline: var(--gap) }
+.fitness .desk-bar .toggle-set { margin-left: 14px; overflow-x: auto }
+.fitness .desk-bar .toggle-set button { min-height: 33px; padding: 0 14px }
+.fitness [role=tab][aria-selected=true] { color: var(--blue); font-weight: 600 }
+.split { flex: 1; display: flex; min-height: 0; position: relative }
+.panel {
+  display: flex; flex-direction: column; flex: none; width: clamp(320px, 29vw, 405px);
+  background: var(--paper); border-left: 1px solid var(--border); min-height: 0;
+}
+.panel header, .panel footer { padding: 15px 16px }
+.panel header { border-bottom: 1px solid var(--hair) }
+.panel header h2 { font-size: 16px }
+.panel footer { border-top: 1px solid var(--border) }
+.panel footer .action.grow { flex: 1 }
+.compact-only { display: none }
+.week-bar { padding: 19px var(--gap); flex: none }
+.week-bar small { display: block; margin-top: 3px }
+.week-bar > .grow { min-width: 182px }
+.board-scroll { padding: 0 var(--gap) var(--gap) }
+.board {
+  display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: clamp(6px, .72vw, 12px);
+  min-height: 100%; min-width: 666px;
+}
+.day {
+  display: flex; flex-direction: column; padding: 7px; border-radius: 13px; gap: 9px;
+  background: var(--paper); border: 1px solid var(--border); box-shadow: var(--shadow);
+}
+.day.selected, .workout[aria-pressed=true] {
+  border-color: var(--blue); background: color-mix(in srgb, var(--blue) 6%, var(--paper));
+}
+.day-title { padding: 8px 0 14px; border-bottom: 1px solid var(--hair); text-align: center }
+.day-title time { display: block; color: var(--muted); font-size: 12px; margin-top: 4px }
+.selected .day-title, .selected .day-title time { color: var(--blue) }
+.rest {
+  flex: 1; display: flex; align-items: center; justify-content: center; flex-direction: column;
+  min-height: 100px; gap: 8px; color: var(--quiet); font-size: 12px;
+}
+.rest svg { width: 23px; height: 23px; opacity: .62 }
+.day .add {
+  display: flex; align-items: center; justify-content: center; gap: 2px; margin-top: auto; min-height: 34px;
+  font-size: 12px; border: 1px dashed color-mix(in srgb, var(--blue) 45%, transparent);
+  background: var(--tint); color: var(--blue); border-radius: 8px;
+}
+.add svg { width: 14px; height: 14px }
+.day .add:hover, .selected .add { background: var(--accent); color: white }
+.workout {
+  display: grid; border: 1px solid transparent; border-radius: 10px; padding-bottom: 7px;
+  font-size: 12px; background: var(--ground); overflow: hidden; cursor: grab;
+}
+.workout .preview { width: 100% }
+.workout strong, .workout small { padding-inline: 5px; overflow-wrap: anywhere }
+.workout strong { margin: 6px 0 3px }
+.workout small { font-size: 11px }
+.library-body { padding: var(--gap); gap: 14px }
+.tools-row .find-box { flex: 1 1 120px; margin-right: auto; max-width: 335px }
+.picker .library-body { padding: 0; gap: 12px }
+.picker .library-body > :is(.tools-row, .chips, .sources, .entries) { margin-inline: 16px }
+.picker .find-box { max-width: none; background: var(--ground) }
+.sources button { flex: 1 }
+.chips { flex: none; max-height: 23vh; align-content: flex-start }
+.chips button, .chips label span {
+  display: block; border: 1px solid var(--border); padding: 5px 10px; border-radius: 8px;
+  background: var(--paper); font-size: 12px; color: var(--muted); cursor: pointer; overflow-wrap: anywhere;
+}
+.chips label { position: relative }
+.chips input { opacity: 0; position: absolute; inset: 0 }
+.chips input:focus-visible + span { outline: 2px solid var(--blue) }
+.chips [aria-pressed=true], .chips input:checked + span, .entry[aria-pressed=true] {
+  background: var(--tint); border-color: var(--blue); color: var(--blue);
+}
+.entries { padding-right: 3px }
+.entries article { border-radius: 12px; margin-bottom: 9px; position: relative; min-width: 0 }
+.entry {
+  display: flex; align-items: center; gap: 13px; background: var(--paper); width: 100%; cursor: grab;
+  padding: 10px 14px; border-radius: inherit; border: 1px solid var(--border);
+}
+.entry:hover, .workout:hover { border-color: var(--blue) }
+.entry > svg { color: var(--quiet) }
+.entry strong, .entry small { display: block; overflow-wrap: anywhere }
+.entry small { margin-top: 4px }
+.picker .entry { cursor: pointer; font-size: 13px; padding: 7px; gap: 10px }
+.picker .preview { width: 76px }
+.check { display: grid; place-items: center; width: 19px; height: 19px; border-radius: 6px; border: 1px solid var(--border) }
+[aria-pressed=true] .check { background: var(--accent); color: white; border-color: transparent }
+.over { box-shadow: inset 0 0 0 2px var(--blue); opacity: .72 }
+.exercises { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); align-content: start }
+.library .detail { width: min(340px, 100%) }
+.exercises article { margin: 0; border-radius: 10px }
+.exercises .entry { flex-direction: column; align-items: stretch; height: 100%; gap: 0; padding: 10px }
+.exercises .preview, .library .detail .preview { width: 100%; aspect-ratio: 16 / 10; border-radius: 7px }
+.exercises .entry .grow { padding: 12px 2px 2px }
+.exercises .summary {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  margin-top: 8px; font-size: 12px; line-height: 1.55; color: var(--muted); overflow-wrap: anywhere;
+}
+.videos { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr)); align-content: start }
+.videos .entry { display: block; height: 100%; padding: 0 0 14px; overflow: hidden }
+.videos .preview { width: 100%; border-radius: 0; aspect-ratio: 16 / 9 }
+.videos .entry .grow { display: block; margin: 12px 88px 0 13px; min-height: 34px }
+.videos .entry svg { position: absolute; width: 38px; height: 38px; color: white; top: 35%; left: 50%; transform: translate(-50%, -50%); filter: drop-shadow(0 1px 5px #0009) }
+.videos article .line { position: absolute; right: 9px; bottom: 13px }
+@media (max-width: 960px) {
+  .plan .panel { position: absolute; inset: 0 0 0 auto; z-index: 2; box-shadow: -12px 0 30px #12274d1c }
+  .plan .compact-only { display: inline-flex }
+  .plan .idle { display: none }
+}
+@media (max-width: 760px) {
+  .fitness .desk-bar .toggle-set { margin: 0 }
+  .fitness .desk-bar .toggle-set button { padding: 0 8px }
+  .library .detail { position: absolute; inset: 0 0 0 auto; box-shadow: -12px 0 30px #12274d1c }
+  .library .compact-only { display: inline-flex }
+  .library .collapsed { display: none }
+}

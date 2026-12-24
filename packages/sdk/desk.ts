@@ -1,4 +1,5 @@
 import { createApp, h, reactive, ref, watch, type Component } from 'vue'
+import { writeClipboard } from './clipboard'
 import '../ui/app.css'
 import '../ui/dialog.css'
 import '../ui/desk.css'
@@ -79,21 +80,8 @@ export function openLink(url: string) {
   return window.awh.builtin('open', url).catch(fail)
 }
 export async function copyText(value: string) {
-  try {
-    await navigator.clipboard.writeText(value)
-    notify('已复制')
-  } catch {
-    const field = document.createElement('textarea')
-    field.style.cssText = 'position:fixed;left:-9999px'
-    field.value = value
-    const focused = document.activeElement as HTMLElement
-    ;(document.querySelector('dialog:modal') || document.body).append(field)
-    field.select()
-    const ok = document.execCommand('copy')
-    field.remove()
-    focused?.focus({ preventScroll: true })
-    notify(ok ? '已复制' : '无法访问剪贴板，请手动复制', !ok)
-  }
+  const ok = await writeClipboard(value)
+  notify(ok ? '已复制' : '无法访问剪贴板，请手动复制', !ok)
 }
 export async function exportAs(name: string, content: string | Uint8Array) {
   const filename = name.replace(/[\\/:*?"<>|\x00-\x1f]/g, '-').replace(/^[. ]+/, '')

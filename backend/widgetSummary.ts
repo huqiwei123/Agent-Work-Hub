@@ -1,12 +1,13 @@
+import { previewElements } from '../apps/whiteboard/preview.ts'
 import { label, type Book as Notebook } from '../apps/notebook/book.ts'
 import { titleOf, type Library } from '../apps/ideas/library.ts'
 import { visibleStories } from '../apps/reader/visible.ts'
-import type { Reader } from '../apps/reader/feeds.ts'
-import { bounds, pathFor, resolved, type Boards } from '../apps/whiteboard/scene.ts'
+import { recommendationByUrl, type Reader, type Story } from '../apps/reader/feeds.ts'
+import { bounds, pathFor, resolved, wire, wirePath, type Boards } from '../apps/whiteboard/scene.ts'
 import { completed, priorities, type Projects } from '../apps/projects/project.ts'
 import type { Preferences } from '../apps/devtools/catalog.ts'
 import { volume, type Book } from '../apps/ledger/book.ts'
-import { isChecklist } from '../packages/shared/widgets.ts'
+import { isChecklist, type WidgetId } from '../packages/shared/widgets.ts'
 import { dayKey, type Item } from '../packages/shared/model.ts'
 import { isCreativeApp } from '../packages/shared/creative.ts'
 import type { Workspace } from './workspace.ts'
@@ -33,8 +34,29 @@ export function checkFromWidget(ws: Workspace, id: string, hash: string, item: s
   return rows
 }
 
+function readerLatest(reader: Reader | undefined, limit: number) {
+  const sources = (reader?.feeds ?? []).filter(f => f.star).map(f => ({
+    id: f.id, name: f.name, group: f.group,
+    url: recommendationByUrl.has(f.url) ? f.url : '',
+    icon: f.icon?.startsWith('data:image/webp;base64,') ? f.icon : undefined,
+    unread: 0, items: [] as Pick<Story, 'id' | 'title' | 'read' | 'time'>[],
+  }))
+  const byId = new Map(sources.map(source => [source.id, source]))
+  const stories = reader && sources.length
+    ? visibleStories(reader.items.filter(i => byId.has(i.feed)), reader.muted).sort((a, b) => b.time - a.time)
+    : []
+  for (const story of stories) {
+    const source = byId.get(story.feed)!
+    if (!story.read) source.unread++
+    if (source.items.length < limit)
+      source.items.push({ id: story.id, title: story.title, read: story.read, time: story.time })
+  }
+  sources.sort((a, b) => (b.items[0]?.time ?? 0) - (a.items[0]?.time ?? 0))
+  return { kind: 'reader' as const, sources, unread: sources.reduce((n, s) => n + s.unread, 0) }
+}
+
 // Summarize in the data service. Do not transfer full documents or account histories to the board.
-export function widgetSummary(ws: Workspace, id: string, hash: string, today = dayKey()) {
+export function widgetSummary(ws: Workspace, id: string, hash: string, today = dayKey(), widget?: WidgetId) {
   const { info } = ws.app(id)
   if (info.hash !== hash) throw Error('应用已更新，请重新打开组件台')
   if (isChecklist(info)) {
@@ -60,26 +82,22 @@ export function widgetSummary(ws: Workspace, id: string, hash: string, today = d
         .map(i => ({ id: i.id, title: titleOf(i).slice(0, 120), type: i.kind }))
       return { kind: 'ideas' as const, items: latest, total: items.length }
     }
-    case 'reader': {
-      const feed = data as Reader | undefined
-      const stories = feed ? visibleStories(feed.items, feed.muted) : []
-      const unread = stories.filter(i => !i.read)
-      const items = (unread.length ? unread : stories).sort((a,b) => b.time - a.time).slice(0, 3)
-        .map(i => ({ id: i.id, title: i.title.slice(0, 160), source: feed?.feeds.find(f => f.id === i.feed)?.name || '' }))
-      return { kind: 'reader' as const, unread: unread.length, items }
-    }
+    case 'reader':
+      return readerLatest(data as Reader | undefined, widget === 'reader:latest' ? 10 : 3)
     case 'whiteboard': {
       const boards = data as Boards | undefined
       const board = boards?.boards.find(b => b.id === boards.current)
-      const elements = board?.elements ?? []
-      const shapes = resolved(elements).slice(-200).map(el => {
+      const elements = board ? previewElements(board) : []
+      const visible = resolved(elements).slice(-200)
+      const shapes = visible.map(el => {
         const { kind, x, y, w, h, fill, stroke } = el
+        if (wire(el)) return { kind, x, y, w, h, fill, stroke, path: wirePath(el), text: '' }
         const path = kind === 'pen' && el.points && el.points.length <= 300 ? pathFor(el) : ''
         const text = kind === 'image' ? '图片' : el.text.trim().split('\n')[0].slice(0, 8)
         return { kind, x, y, w, h, fill, stroke, path, text }
       })
       return { kind: 'whiteboard' as const, name: board?.name || '我的白板', total: elements.length,
-        shapes, box: bounds(shapes) }
+        shapes, box: bounds(visible) }
     }
     case 'projects': {
       const list = data as Projects | undefined

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { usePageHistory } from '../../packages/sdk/navigation'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { Copy, Eye, EyeOff, Globe, KeyRound, LockKeyhole, Pencil, Plus, RefreshCw, Search, Star, Trash2, Vault as Safe } from 'lucide-vue-next'
 import { messageOf, notify, uid } from '../../packages/sdk/desk'
@@ -22,6 +23,15 @@ const reveal = ref(false)
 const favorites = ref(false)
 const search = ref('')
 const selected = ref('')
+usePageHistory(() => box.value ? [favorites.value, selected.value] : undefined, ([starred, id]) => {
+  search.value = ''
+  favorites.value = starred
+  selected.value = id
+  reveal.value = false
+}, {
+  blocked: () => !!draft.value || busy.value || deleting.value,
+  valid: ([, id]) => !id || !!box.value?.accounts.some(a => a.id === id),
+})
 const filtered = computed(() => {
   const text = search.value.toLowerCase().trim()
   return box.value?.accounts.filter(a => (!favorites.value || a.favorite) &&

@@ -1,14 +1,27 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import type { ChatAttachment } from '../../packages/shared/agent'
 import I from '../../packages/ui/Icon.vue'
 import Portrait from '../../packages/ui/FeedPortrait.vue'
 import { call, useHub } from './store'
+import VoiceInput from './VoiceInput.vue'
+import ChatAttachments from './ChatAttachments.vue'
 
 defineProps<{ tab: string }>()
 const s = useHub()
 const a = computed(() => s.feed.preview?.author)
 const input = ref('')
+const field = ref<HTMLInputElement>()
+const dictating = ref(false)
+const attachments = ref<ChatAttachment[]>([])
+const drops = ref<InstanceType<typeof ChatAttachments>>()
+const confirming = ref(false)
+watch(() => s.feed.conversation, () => {
+  attachments.value = []
+  input.value = ''
+})
 async function send() {
+  if (dictating.value || drops.value?.busy || confirming.value) return
   if (!s.model.id) {
     s.show('model')
     return
@@ -16,6 +29,16 @@ async function send() {
   if (!input.value.trim() || s.feed.working) return
   const rows = s.feed.conversation
   const question = input.value.trim()
+  const files = attachments.value.map(file => ({ ...file }))
+  if (files.length) {
+    confirming.value = true
+    const confirmed = await drops.value?.ask('确认发送',
+      '将本次附件发送至 ' + (s.model.url || s.model.name) + '。CLI 或服务商可能保留记录。')
+    confirming.value = false
+    if (!confirmed) return
+  }
+  if (rows !== s.feed.conversation || s.feed.working) return
+  attachments.value = []
   input.value = ''
   const previous = rows.at(-1)
   const context = previous?.reply.slice(0, 8000) || ''
@@ -23,13 +46,17 @@ async function send() {
   s.feed.working = true
   try {
     rows.at(-1)!.reply = await call(
-      'model',
+      'feedChat',
       s.model.id,
-      question,
-      context ? '上次回复仅作为参考：\n' + context : ''
+      context ? '上次回复（仅供参考）\n' + context + '\n\n用户问题\n' + question : question,
+      files
     )
   } catch (e) {
     rows.at(-1)!.reply = String(e)
+    if (files.length && rows === s.feed.conversation && !input.value && !attachments.value.length) {
+      input.value = question
+      attachments.value = files
+    }
   } finally {
     if (rows === s.feed.conversation) s.feed.working = false
   }
@@ -56,9 +83,9 @@ async function send() {
       <button class="btn" @click="s.openFeed('add')">添加订阅</button></template
     >
   </section>
-  <section v-else class="feedchat">
+  <section v-else class="feedchat" v-on="drops?.events ?? {}">
     <div class="r fields">
-      <button class="sm" :disabled="s.feed.working" @click="s.feed.conversation = []">
+      <button class="sm" :disabled="s.feed.working || dictating || drops?.busy || confirming" @click="s.feed.conversation = []">
         <I name="edit" :size="15" />新对话
       </button>
       <span class="sp"></span
@@ -70,7 +97,7 @@ async function send() {
       </button>
       <section v-for="(msg, index) in s.feed.conversation" :key="index">
         <p class="question">{{ msg.question }}</p>
-        <strong><I name="spark" class="blue" /> AWH 助手</strong>
+        <strong><I name="spark" class="blue" /> X 订阅助手</strong>
         <p>{{ msg.reply || '正在生成…' }}</p>
         <button
           class="src"
@@ -82,9 +109,11 @@ async function send() {
         </button>
       </section>
     </div>
+    <ChatAttachments ref="drops" v-model="attachments" @ready="field?.focus()" />
     <form class="r fields" @submit.prevent="send">
-      <input class="sp" v-model="input" placeholder="继续提问…" aria-label="继续提问" />
-      <button class="btn primary" :disabled="s.feed.working || !input.trim()" title="发送">
+      <input v-show="!dictating" ref="field" class="sp" v-model="input" :readonly="confirming" placeholder="继续提问…" aria-label="继续提问" />
+      <VoiceInput v-if="!s.feed.working && !confirming" v-model="dictating" :field="field" />
+      <button v-show="!dictating" class="btn primary" :disabled="s.feed.working || drops?.busy || confirming || !input.trim()" title="发送">
         <I name="arrow" />
       </button>
     </form>
@@ -111,6 +140,7 @@ async function send() {
 }
 .feedchat {
   display: flex;
+  position: relative;
   flex: 1;
   min-height: 0;
   flex-direction: column;

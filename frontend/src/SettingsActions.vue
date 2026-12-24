@@ -71,7 +71,7 @@ async function folder(where: string) {
               {{ appSource(a) }} ·
               {{
                 a.permissions
-                  .map((p) => (p === 'feed.read' ? '联网读取推文和媒体' : p === 'storage.read' ? '读取应用数据' : '写入应用数据'))
+                  .map((p) => (p === 'file.export' ? '通过系统保存框导出文件' : p === 'video.import' ? '导入和播放所选本地视频' : p === 'storage.read' ? '读取应用数据' : '写入应用数据'))
                   .join('、') || '无数据权限'
               }}
             </small>

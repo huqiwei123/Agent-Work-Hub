@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { computed, onUnmounted, reactive, shallowReactive, watch } from 'vue'
+import { computed, nextTick, onUnmounted, reactive, shallowReactive, shallowRef, watch } from 'vue'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
 import I from '../../packages/ui/Icon.vue'
 import { useAgent } from './agent'
 import { isFeed } from '../../packages/shared/feed'
+import type { ReaderNotes } from '../../packages/shared/creative'
 import type { Pomodoro } from '../../packages/shared/widgets'
 import FeedSidebar from './FeedSidebar.vue'
 import PlanBacklog from './PlanBacklog.vue'
+import ReaderAnnotations from './ReaderAnnotations.vue'
 import PomodoroConfig from './PomodoroConfig.vue'
 import Assistant from './Assistant.vue'
 import { useHub } from './store'
@@ -15,12 +17,22 @@ const s = useHub()
 const agent = useAgent()
 const app = computed(() => s.activeApp)
 const timers = shallowReactive<Record<string, Pomodoro>>({})
+const notes = shallowRef<ReaderNotes>()
+watch(() => s.tabs.includes('reader'), open => { if (!open) notes.value = undefined })
 onUnmounted(window.desktop.listen(({ type, payload }) => {
   if (type === 'countdown' && payload.state.pomodoro) timers[payload.hash] = payload.state.pomodoro
+  if (type !== 'action' || payload.id !== 'reader' || !s.find('reader')?.builtin) return
+  if (payload.type === 'reader-notes') notes.value = payload.data ?? undefined
+  if (payload.type === 'reader-show-notes' && s.active === 'reader' && payload.data.articleId === notes.value?.articleId) {
+    selected.reader = 'notes'
+    s.rightOpen = true
+    if (payload.data.id) nextTick(() => document.getElementById('reader-note-' + payload.data.id)?.scrollIntoView({ block: 'nearest' }))
+  }
 }))
 const labels = {
   profile: '博主资料',
   backlog: '待安排',
+  notes: '标注',
   pomodoro: '配置',
   assistant: 'AI 助手',
 }
@@ -29,6 +41,7 @@ const tabs = computed<Tab[]>(() => {
   const result: Tab[] = []
   if (isFeed(app.value)) result.push('profile')
   else if (s.active === 'plan' && app.value?.builtin) result.push('backlog')
+  else if (s.active === 'reader' && app.value?.builtin) result.push('notes')
   else if (app.value && timers[app.value.hash]) result.push('pomodoro')
   if (app.value?.assistant) result.push('assistant')
   return result
@@ -75,8 +88,10 @@ function moveTab(event: KeyboardEvent) {
           @click="selected[s.active] = tab"
         >
           <I v-if="tab === 'assistant'" name="spark" :size="16" />
+          <I v-if="tab === 'notes'" name="edit" :size="16" />
           <I v-if="tab === 'pomodoro'" name="settings" :size="16" />
-          {{ labels[tab] }}
+          <template v-if="tab === 'assistant' && agent.tools.some(t => typeof t !== 'string' && t.preview === 'mindmap')">{{ app.name }} 智能体</template>
+          <template v-else>{{ tab === 'assistant' && app.builtin && app.id === 'reader' ? '阅读助手' : labels[tab] }}</template>
         </button>
       </GlassTrack>
     </div>
@@ -84,7 +99,7 @@ function moveTab(event: KeyboardEvent) {
       v-for="tab in tabs"
       v-show="current === tab"
       :id="'right-panel-' + tab"
-      :key="tab"
+      :key="tab === 'notes' ? 'notes-' + notes?.articleId : tab"
       role="tabpanel"
       :aria-labelledby="'right-tab-' + tab"
       :class="tab === 'assistant' ? 'conversation' : 'content scroll'"
@@ -92,6 +107,7 @@ function moveTab(event: KeyboardEvent) {
       <template v-if="s.rightOpen && current === tab">
         <FeedSidebar v-if="isFeed(app)" :tab="tab" />
         <PlanBacklog v-else-if="tab === 'backlog'" />
+        <ReaderAnnotations v-else-if="tab === 'notes'" :notes="notes" />
         <PomodoroConfig v-else-if="tab === 'pomodoro'" :key="app.hash" :id="app.id" :settings="timers[app.hash]" />
         <Assistant v-else-if="tab === 'assistant' && agent.loaded" compact />
       </template>
