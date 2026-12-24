@@ -298,9 +298,10 @@ async function selectionMenu(group, label) {
   // Inspect Electron's menu and invoke its real action without showing a native popup.
   await app.evaluate(({ Menu }) => {
     const popup = Menu.prototype.popup
+    globalThis.selectionMenu = Promise.withResolvers()
     Menu.prototype.popup = function () {
       Menu.prototype.popup = popup
-      globalThis.selectionMenu = this
+      globalThis.selectionMenu.resolve(this)
     }
   })
   const point = await view.evaluate(() => {
@@ -308,8 +309,11 @@ async function selectionMenu(group, label) {
     return { x: box.left + 5, y: box.top + box.height / 2 }
   })
   await view.mouse.click(point.x, point.y, { button: 'right' })
-  return app.evaluate((_, [group, label]) => {
-    const menu = globalThis.selectionMenu
+  return app.evaluate(async (_, [group, label]) => {
+    const { promise, reject } = globalThis.selectionMenu
+    const timer = setTimeout(() => reject(Error('选区菜单未打开')), 5000)
+    const menu = await promise
+    clearTimeout(timer)
     delete globalThis.selectionMenu
     const item = menu?.items.find(m => m.label === group)?.submenu.items.find(m => m.label === label)
     if (!item?.enabled) throw Error('菜单项不可用 ' + group + ' / ' + label)
@@ -354,8 +358,12 @@ async function writingAI() {
       kind: 'api', id: '', name: '写作测试', url, model: 'writer', key: '', primary: true, remember: false,
     }), 'http://127.0.0.1:' + server.address().port)
     await body().locator('p').first().click({ position: { x: 1, y: 10 } })
-    for (let i = 0; i < 3; i++) await view.keyboard.press('Shift+ArrowRight')
-    assert.equal(await view.evaluate(() => getSelection().toString()), '天刚亮')
+    for (let i = 0; i < 2; i++) await view.keyboard.press('Shift+ArrowRight')
+    assert.equal(await view.evaluate(() => getSelection().toString()), '天刚')
+    // Extend the selection before the editor receives the next selectionchange event.
+    await body().evaluate(el => el.addEventListener('contextmenu', () => {
+      getSelection().extend(el.querySelector('p').firstChild, 3)
+    }, { once: true, capture: true }))
     assert.equal(await selectionMenu('文本格式', '粗体'), false)
     await body().locator('strong').waitFor()
     assert.equal(await body().locator('strong').textContent(), '天刚亮')

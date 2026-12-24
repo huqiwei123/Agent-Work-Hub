@@ -157,12 +157,17 @@ const off = window.awh.listen(({ type, payload }) => {
 function contextMenu(event: MouseEvent) {
   const e = editor.value!
   const selection = window.getSelection()
-  if (e.state.selection.empty || !selection?.rangeCount || !selection.toString().trim()) return
+  if (!selection?.rangeCount || !selection.toString().trim()) return
   const range = selection.getRangeAt(0)
   if (!e.view.dom.contains(range.commonAncestorContainer)) return
   if (event.button === 2 && !Array.from(range.getClientRects()).some(rect =>
     event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom)) return
   event.preventDefault()
+  // Chromium can deliver contextmenu before the editor gets selectionchange.
+  const from = e.view.posAtDOM(range.startContainer, range.startOffset)
+  const to = e.view.posAtDOM(range.endContainer, range.endOffset)
+  if (from !== e.state.selection.from || to !== e.state.selection.to)
+    e.commands.setTextSelection({ from, to })
   slash.value = undefined
   selectionMenu = crypto.randomUUID()
   window.awh.request('notebook-menu', {
