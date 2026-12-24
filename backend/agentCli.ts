@@ -483,7 +483,7 @@ async function runCli(
         finish('无法解析 CLI 回复，请检查程序版本。')
       }
     })
-    if (codex) send(1, 'initialize', { clientInfo: { name: 'awh', version: '1.0.0' } })
+    if (codex) send(1, 'initialize', { clientInfo: { name: 'awh', version: '2.0.0' } })
     else if (listOnly || withSkills) {
       child.stdin.write(
         JSON.stringify({

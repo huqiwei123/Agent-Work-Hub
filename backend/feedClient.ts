@@ -45,7 +45,7 @@ export async function download(
     response = await fetch(url, {
       method: form ? 'POST' : 'GET',
       body: form,
-      headers: key ? { Authorization: 'Bearer ' + key } : form ? {} : { 'User-Agent': 'AgentWorkHub/1.0 (RSS Reader)' },
+      headers: key ? { Authorization: 'Bearer ' + key } : form ? {} : { 'User-Agent': 'AgentWorkHub/2.0 (RSS Reader)' },
       signal: AbortSignal.any([signal, AbortSignal.timeout(18000)]),
       redirect: 'error',
     })

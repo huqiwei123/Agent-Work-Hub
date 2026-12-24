@@ -4,7 +4,7 @@
   <p><strong>本地优先的个人智能体工作台</strong></p>
   <p>把待办拖进日历，把常用工具放在手边。需要帮忙时，让助手先拟一份计划。</p>
   <p>
-    <a href="package.json"><img src="https://img.shields.io/badge/release-1.0.0-305BEC" alt="正式版 1.0.0"></a>
+    <a href="https://github.com/huqiwei123/Agent-Work-Hub/releases/tag/v2.0.0"><img src="https://img.shields.io/badge/release-2.0.0-305BEC" alt="正式版 2.0.0"></a>
     <img src="https://img.shields.io/badge/Electron-45-334155?logo=electron" alt="Electron 45">
     <img src="https://img.shields.io/badge/Vue-3-237A57?logo=vuedotjs&amp;logoColor=white" alt="Vue 3">
     <img src="https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&amp;logoColor=white" alt="TypeScript">
@@ -25,17 +25,17 @@
   <img src="docs/images/awh-home-light.jpg" width="100%" alt="AWH 工作台。左侧时间轴正在进行「绘制首页原型」，右侧待办按紧急、重要、一般分组。">
 </picture>
 
-<p align="center"><sub>Agent Work Hub v1.0.0 · 工作台截图使用示例数据</sub></p>
+<p align="center"><sub>Agent Work Hub · 工作台截图使用示例数据</sub></p>
 
 ## 下载安装
 
-| 平台 | v1.0.0 安装包 | 安装方式 |
+| 平台 | v2.0.0 安装包 | 安装方式 |
 | --- | --- | --- |
-| Windows 64 位 | [下载 EXE](https://github.com/huqiwei123/Agent-Work-Hub/releases/download/v1.0.0/Agent-Work-Hub-1.0.0-win-x64.exe) | 运行安装程序，选择安装目录。 |
-| Mac · Apple 芯片 | [下载 ARM64 DMG](https://github.com/huqiwei123/Agent-Work-Hub/releases/download/v1.0.0/Agent-Work-Hub-1.0.0-mac-arm64.dmg) | 打开磁盘映像，把 Agent Work Hub 拖到「应用程序」。 |
-| Mac · Intel | [下载 x64 DMG](https://github.com/huqiwei123/Agent-Work-Hub/releases/download/v1.0.0/Agent-Work-Hub-1.0.0-mac-x64.dmg) | 打开磁盘映像，把 Agent Work Hub 拖到「应用程序」。 |
+| Windows 64 位 | [下载 EXE](https://github.com/huqiwei123/Agent-Work-Hub/releases/download/v2.0.0/Agent-Work-Hub-2.0.0-win-x64.exe) | 运行安装程序，选择安装目录。 |
+| Mac · Apple 芯片 | [下载 ARM64 DMG](https://github.com/huqiwei123/Agent-Work-Hub/releases/download/v2.0.0/Agent-Work-Hub-2.0.0-mac-arm64.dmg) | 打开磁盘映像，把 Agent Work Hub 拖到「应用程序」。 |
+| Mac · Intel | [下载 x64 DMG](https://github.com/huqiwei123/Agent-Work-Hub/releases/download/v2.0.0/Agent-Work-Hub-2.0.0-mac-x64.dmg) | 打开磁盘映像，把 Agent Work Hub 拖到「应用程序」。 |
 
-Mac 用户可在苹果菜单的「关于本机」中查看芯片或处理器。Windows 安装包未签名，Mac 应用使用临时签名，未经 Apple 公证，系统可能提示或阻止打开。请从 [GitHub 发布页](https://github.com/huqiwei123/Agent-Work-Hub/releases/tag/v1.0.0) 下载安装包及 SHA256SUMS.txt。
+Mac 用户可在苹果菜单的「关于本机」中查看芯片或处理器。Windows 安装包未签名，Mac 应用使用临时签名，未经 Apple 公证，系统可能提示或阻止打开。请从 [GitHub 发布页](https://github.com/huqiwei123/Agent-Work-Hub/releases/tag/v2.0.0) 下载安装包及 SHA256SUMS.txt。
 
 安装后可直接打开工作台，无需安装开发工具。首次启动默认使用系统「文档」目录下的 `AWH Workspace`。版本变化见[更新日志](CHANGELOG.md)。
 
@@ -58,7 +58,7 @@ pnpm dev
 
 ## 内置应用
 
-AWH 当前开发版包含 **13 款官方应用**，从左侧「我的应用」直接打开。点击应用名称可跳到下方的功能介绍。
+AWH v2.0.0 包含 **13 款官方应用**，从左侧「我的应用」直接打开。点击应用名称可跳到下方的功能介绍。
 
 | 应用名称 | 主要功能 | 试一试 |
 | :---: | --- | --- |
