@@ -163,7 +163,8 @@ test('public feeds sort pinned posts by publication time and only start with a d
   assert.equal(data.posts[2].read, true)
 })
 
-test('tweet translations survive sync and restart, stay local to a language and expire on edits', () => {
+test('tweet translations survive sync and restart, stay local to a language and expire on edits', t => {
+  t.mock.method(Date, 'now', () => Date.UTC(2026, 0, 1))
   const state = initial()
   const author = { id: '5', handle: 'user', name: 'User', group: 'AI' }
   state.authors.push(author)
