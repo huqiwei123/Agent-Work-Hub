@@ -146,32 +146,34 @@ async function save(task: Item, before?: string) {
             <I name="plus" :size="16" />添加待办
           </button>
         </div>
-        <section v-for="group in groups" :key="group.id" class="todo-group" :data-priority="group.id"
-          :aria-label="group.name" :class="{ receiving: drop?.group === group.id, empty: !group.tasks.length,
-            append: drop?.group === group.id && !drop.before }"
-          @dragover="moveToGroup($event, group.id)" @drop="moveToGroup($event, group.id)" @dragleave="leaveGroup">
-          <h3>
-            <button class="r" :aria-expanded="!collapsed.has(group.id)" @click="toggleGroup(group.id)">
-              {{ group.name }}<I name="down" :size="15" />
-            </button>
-          </h3>
-          <div v-for="task in collapsed.has(group.id) ? [] : group.tasks" :key="task.id"
-            class="r plan-row" :data-task-id="task.id"
-            :class="{ finished: task.done, dragging: task.id === draggedId, insert: task.id === drop?.before }"
-            :draggable="!saving" @dragstart="dragTodo($event, task)" @dragend="endDrag">
-            <button class="tick" role="checkbox" :aria-label="task.title" :aria-checked="!!task.done"
-              :disabled="saving" @click="toggle(task)">
-              <span><I v-if="task.done" name="check" :size="13" /></span>
-            </button>
-            <button class="r label sp" @click="s.edit('plan', task)">
-              <span class="cut" :title="task.title">{{ task.title }}</span>
-            </button>
-            <select v-if="!task.done" class="priority" :value="group.id" :aria-label="task.title + '的优先级'"
-              :disabled="saving" @change="setPriority(task, ($event.target as HTMLSelectElement).value as Priority)">
-              <option v-for="level in priorities" :key="level.id" :value="level.id">{{ level.name }}</option>
-            </select>
-          </div>
-        </section>
+        <div class="todo-groups scroll">
+          <section v-for="group in groups" :key="group.id" class="todo-group" :data-priority="group.id"
+            :aria-label="group.name" :class="{ receiving: drop?.group === group.id, empty: !group.tasks.length,
+              append: drop?.group === group.id && !drop.before }"
+            @dragover="moveToGroup($event, group.id)" @drop="moveToGroup($event, group.id)" @dragleave="leaveGroup">
+            <h3>
+              <button class="r" :aria-expanded="!collapsed.has(group.id)" @click="toggleGroup(group.id)">
+                {{ group.name }}<I name="down" :size="15" />
+              </button>
+            </h3>
+            <div v-for="task in collapsed.has(group.id) ? [] : group.tasks" :key="task.id"
+              class="r plan-row" :data-task-id="task.id"
+              :class="{ finished: task.done, dragging: task.id === draggedId, insert: task.id === drop?.before }"
+              :draggable="!saving" @dragstart="dragTodo($event, task)" @dragend="endDrag">
+              <button class="tick" role="checkbox" :aria-label="task.title" :aria-checked="!!task.done"
+                :disabled="saving" @click="toggle(task)">
+                <span><I v-if="task.done" name="check" :size="13" /></span>
+              </button>
+              <button class="r label sp" @click="s.edit('plan', task)">
+                <span class="cut" :title="task.title">{{ task.title }}</span>
+              </button>
+              <select v-if="!task.done" class="priority" :value="group.id" :aria-label="task.title + '的优先级'"
+                :disabled="saving" @change="setPriority(task, ($event.target as HTMLSelectElement).value as Priority)">
+                <option v-for="level in priorities" :key="level.id" :value="level.id">{{ level.name }}</option>
+              </select>
+            </div>
+          </section>
+        </div>
       </section>
     </div>
   </section>
@@ -179,7 +181,7 @@ async function save(task: Item, before?: string) {
 
 <style scoped>
 .home-plan {
-  container-type: inline-size;
+  container-type: size;
   font-variant-numeric: tabular-nums;
   --accent: var(--blue);
   --track: color-mix(in srgb, var(--blue) 4%, var(--paper));
@@ -190,19 +192,25 @@ async function save(task: Item, before?: string) {
 }
 .columns {
   display: grid;
+  height: 100%;
   grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
   gap: 7%;
   --row: clamp(48px, 5.6vh, 58px);
 }
-.agenda {
+.agenda,
+.todos {
   display: flex;
   flex-direction: column;
-  height: clamp(380px, 100vh - 354px, 780px);
+  min-height: 0;
+}
+.heading,
+.days {
+  flex: none;
+  margin-bottom: 14px;
 }
 .heading {
   gap: 10px;
   height: 28px;
-  margin-bottom: 14px;
 }
 .heading h2 {
   font-size: 17px;
@@ -214,6 +222,11 @@ async function save(task: Item, before?: string) {
   gap: 5px;
   font-size: 13px;
   color: var(--secondary);
+}
+.todo-groups {
+  margin-inline: -10px;
+  padding-inline: 10px;
+  overflow-x: hidden;
 }
 .todo-group {
   --tone: var(--muted);
@@ -275,7 +288,6 @@ async function save(task: Item, before?: string) {
 }
 .days {
   --glass-radius: 12px;
-  margin-bottom: 14px;
   padding: 3px;
   border-radius: 15px;
   user-select: none;
@@ -359,9 +371,19 @@ async function save(task: Item, before?: string) {
 .plan-row:not(:hover, :focus-within) .priority:not(:open) {
   opacity: 0;
 }
-@container (max-width: 640px) {
+@container (max-height: 220px) {
+  .heading,
+  .days {
+    margin-bottom: 6px;
+  }
+  .days button {
+    padding-block: 2px;
+  }
+}
+@container (max-width: 640px) and (min-height: 360px) {
   .columns {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1.3fr) minmax(0, 1fr);
     gap: 26px;
   }
 }

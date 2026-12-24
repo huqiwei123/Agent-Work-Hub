@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { destination, webAddress } from '../packages/shared/browser.ts'
+import { browserPreferences, destination, homepage, webAddress } from '../packages/shared/browser.ts'
 import { generatePassword, readVault, seal, unlock } from '../apps/vault/vault.ts'
 
 test('browser separates typed addresses, searches and unsupported protocols', () => {
@@ -12,6 +12,17 @@ test('browser separates typed addresses, searches and unsupported protocols', ()
     assert.equal(destination(url), undefined)
     assert.equal(webAddress(url), undefined)
   }
+})
+
+test('browser homepage accepts web addresses, never turns invalid entries into searches', () => {
+  assert.equal(homepage('   '), '')
+  assert.equal(homepage(' example.com:8443/path?q=a#top '), 'https://example.com:8443/path?q=a#top')
+  assert.equal(homepage('http://localhost:5000'), 'http://localhost:5000/')
+  for (const value of ['search words', 'about:blank', 'https://', 'file:///tmp/file', 'javascript:alert(1)',
+    'https://user:pass@example.org/', 'data:text/html,test']) assert.equal(homepage(value), undefined)
+  assert.deepEqual(browserPreferences({ homepage: 1, restore: 'true' }), { homepage: '', restore: false })
+  assert.deepEqual(browserPreferences({ homepage: 'example.org', restore: true }),
+    { homepage: 'https://example.org/', restore: true })
 })
 
 test('only authenticated vault data opens, including after a fresh unlock', async () => {

@@ -277,7 +277,7 @@
   background: var(--paper);
   margin-bottom: 7px;
 }
-.prefs .backgrounds .sample svg {
+.prefs .backgrounds .sample > svg {
   left: 7px;
   right: auto;
   bottom: 6px;
@@ -322,7 +322,7 @@
 .prefs [aria-pressed='true'] .sample {
   box-shadow: 0 0 0 2px var(--blue);
 }
-.prefs .sample svg {
+.prefs .sample > svg {
   position: absolute;
   bottom: 8px;
   right: 9px;
@@ -459,7 +459,6 @@
     header,
     .hero .date,
     .cap,
-    .arr,
     #user-menu .i,
     .btn:not(.primary, .market .titlebar *),
     .evt,

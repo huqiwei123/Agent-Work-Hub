@@ -3,22 +3,30 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { existsSync } from 'node:fs'
 import vue from '@vitejs/plugin-vue'
-import { readdir, readFile, writeFile, copyFile, mkdir, rm } from 'node:fs/promises'
+import { readdir, readFile, copyFile, cp, mkdir, rm } from 'node:fs/promises'
 import { relative, resolve, sep } from 'node:path'
-import { appHash } from '../backend/appHash.ts'
 import { cardImageName, type Manifest } from '../packages/shared/model.ts'
 
 async function bundle(src: string, outDir: string, dev: boolean, builtin = false) {
+  const whiteboard = builtin && src === resolve('apps/whiteboard')
   await build({
     configFile: false,
-    plugins: [vue()],
+    plugins: [vue(), whiteboard && {
+      name: 'offline-excalidraw-fonts',
+      // The SDK always appends a CDN fallback, even when a local asset path is set.
+      transform(code, id) {
+        if (!id.includes('/@excalidraw/excalidraw/dist/prod/') || !code.includes('ASSETS_FALLBACK_URL')) return
+        return code.replace(/`https:\/\/esm\.sh\/.*?\/dist\/prod\/`/, '"awh://app/"')
+      },
+    }],
     publicDir: false,
     logLevel: 'warn',
     define: { 'process.env.NODE_ENV': JSON.stringify('production') },
     build: {
       outDir,
       emptyOutDir: true,
-      minify: !dev,
+      minify: whiteboard || !dev,
+      rollupOptions: whiteboard ? { output: { chunkFileNames: 'chunks/[hash].js' } } : undefined,
       license: builtin && !dev ? { fileName: 'THIRD-PARTY-NOTICES.md' } : false,
       lib: {
         entry: resolve(src, 'main.ts'),
@@ -28,6 +36,7 @@ async function bundle(src: string, outDir: string, dev: boolean, builtin = false
       },
     },
   })
+  if (whiteboard) await cp('node_modules/@excalidraw/excalidraw/dist/prod/fonts', resolve(outDir, 'fonts'), { recursive: true })
 }
 
 async function buildDirectory(source: string, output: string, dev: boolean) {
@@ -57,12 +66,7 @@ async function buildDirectory(source: string, output: string, dev: boolean) {
 export async function buildApps(dev = false) {
   const root = resolve(dev ? 'build/dev' : 'build')
   await buildDirectory('apps', resolve(root, 'builtin-apps'), dev)
-  // The installer only needs the digest. Upload the separate package through the market.
   await buildDirectory('local-apps', resolve('build/local-apps'), false)
-  const x = resolve('build/local-apps/x-feed')
-  const manifest = JSON.parse(await readFile(resolve(x, 'manifest.json'), 'utf8'))
-  const hash = appHash(false, manifest, await readFile(resolve(x, 'main.js')), await readFile(resolve(x, 'styles.css')))
-  await writeFile(resolve(root, 'x-feed.sha256'), hash)
   await bundle(resolve('packages/checklist'), resolve(root, 'templates/checklist'), dev)
   await copyFile(resolve('packages/checklist/card.webp'), resolve(root, 'templates/checklist/card.webp'))
 }

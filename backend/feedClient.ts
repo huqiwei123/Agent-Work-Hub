@@ -1,6 +1,10 @@
 import {
+  cdn,
+  type Media,
+  type PublicVideos,
   official,
   profileImage,
+  publicHosts,
   timeline,
   username,
   validId,
@@ -41,7 +45,7 @@ export async function download(
     response = await fetch(url, {
       method: form ? 'POST' : 'GET',
       body: form,
-      headers: key ? { Authorization: 'Bearer ' + key } : {},
+      headers: key ? { Authorization: 'Bearer ' + key } : form ? {} : { 'User-Agent': 'AgentWorkHub/2.0 (RSS Reader)' },
       signal: AbortSignal.any([signal, AbortSignal.timeout(18000)]),
       redirect: 'error',
     })
@@ -63,6 +67,34 @@ export async function download(
     chunks.push(chunk)
   }
   return Buffer.concat(chunks).toString('utf8')
+}
+export function publicTimeline(host: string, name: string, signal: AbortSignal) {
+  if (!publicHosts.includes(host) || typeof name !== 'string') throw Error('无效的公开订阅源')
+  return download(
+    'https://' + host + '/' + username(name) + '/rss',
+    AbortSignal.any([signal, AbortSignal.timeout(8000)])
+  )
+}
+// The RSS mirrors only provide cover images for X videos. Never forward a subscription URL or key.
+export async function publicVideos(id: string, signal: AbortSignal): Promise<PublicVideos> {
+  if (!validId(id)) throw Error('无效的推文标识')
+  const raw = await download('https://api.fxtwitter.com/status/' + id,
+    AbortSignal.any([signal, AbortSignal.timeout(8000)]))
+  const { tweet } = JSON.parse(raw)
+  if (tweet?.id !== id || tweet.possibly_sensitive !== false || tweet.author?.protected !== false)
+    throw Error('无法读取公开视频')
+  const media: Media[] = []
+  for (const item of tweet.media?.videos?.slice(0, 4) || []) {
+    const image = cdn(item.thumbnail_url)
+    const video = cdn(item.url, true)
+    if (image && video && /\.mp4(?:\?|$)/i.test(video)) media.push({ image, video })
+  }
+  return {
+    media,
+    avatar: profileImage(tweet.author.avatar_url),
+    verified: tweet.author.verification?.verified === true,
+    time: Date.parse(tweet.created_at) || 0,
+  }
 }
 const fields = 'name,username,description,profile_image_url,verified,protected'
 export async function query(
@@ -99,8 +131,8 @@ export async function readPosts(
   let avatar: string | undefined
   const params: Record<string, string> = {
     'tweet.fields':
-      'created_at,author_id,attachments,referenced_tweets,public_metrics,note_tweet,possibly_sensitive',
-    expansions: 'author_id,attachments.media_keys,referenced_tweets.id,referenced_tweets.id.author_id',
+      'created_at,author_id,attachments,entities,referenced_tweets,public_metrics,note_tweet,possibly_sensitive',
+    expansions: 'author_id,attachments.media_keys,referenced_tweets.id,referenced_tweets.id.author_id,referenced_tweets.id.attachments.media_keys',
     'user.fields': fields,
     'media.fields': 'type,url,preview_image_url,variants',
     max_results: since ? '100' : '20',

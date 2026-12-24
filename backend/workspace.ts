@@ -1,3 +1,5 @@
+import { previewElements } from '../apps/whiteboard/preview.ts'
+import { optionValue } from '../packages/shared/workshop.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
   existsSync,
@@ -18,6 +20,7 @@ import { Ajv } from 'ajv'
 import {
   cardImageName, dayKey, initialItems, planTools, type AppInfo, type Item, type Manifest, type UninstallOptions,
 } from '../packages/shared/model.ts'
+import { cleanVideos, importVideo, videoTable } from './appVideo.ts'
 import { appHash } from './appHash.ts'
 import { appToolSchema, validateAppCall } from './appTools.ts'
 import { creativeApps, isCreativeApp, mediaKey, mediaPrefix, usesImages, type BoardReference } from '../packages/shared/creative.ts'
@@ -37,7 +40,21 @@ const validate = new Ajv().compile<Manifest>({
     description: { type: 'string', maxLength: 180 },
     apiVersion: { const: 1 },
     entry: { const: 'main.js' },
+    settings: {
+      type: 'array', maxItems: 32,
+      items: {
+        type: 'object', additionalProperties: false, required: ['key', 'label', 'type', 'default'],
+        properties: {
+          key: { type: 'string', pattern: '^[a-zA-Z][a-zA-Z0-9_]{0,39}$' },
+          label: { type: 'string', minLength: 1, maxLength: 60 },
+          type: { enum: ['text', 'number', 'switch', 'select', 'color', 'date', 'time'] },
+          default: {}, options: { type: 'array', maxItems: 50, uniqueItems: true,
+            items: { type: 'string', minLength: 1, maxLength: 80 } },
+        },
+      },
+    },
     assistant: { type: 'boolean' },
+    assistantPrompt: { type: 'string', maxLength: 2000, pattern: '\\S', not: { pattern: '\\u0000' } },
     assistantTools: {
       type: 'array', maxItems: 16, uniqueItems: true, items: { anyOf: [{ enum: planTools }, appToolSchema] },
     },
@@ -60,7 +77,7 @@ const validate = new Ajv().compile<Manifest>({
     permissions: {
       type: 'array',
       uniqueItems: true,
-      items: { enum: ['storage.read', 'storage.write', 'feed.read', 'source.read'] },
+      items: { enum: ['storage.read', 'storage.write', 'feed.read', 'source.read', 'video.import', 'file.export'] },
     },
   },
 })
@@ -69,7 +86,7 @@ function checked(path: string, dir = false) {
   if (s.isSymbolicLink() || !(dir ? s.isDirectory() : s.isFile())) throw Error('资源类型无效')
   return s
 }
-function directory(parent: string, child: string) {
+export function directory(parent: string, child: string) {
   const path = join(parent, child)
   if (!existsSync(path)) mkdirSync(path)
   checked(path, true)
@@ -105,7 +122,7 @@ function cardImage(location: string, file?: string) {
   const cover = readCover(location, file)
   if (cover) return 'data:image/' + cover.format + ';base64,' + cover.data.toString('base64')
 }
-function json(path: string, fallback: any) {
+export function json(path: string, fallback: any) {
   return existsSync(path)
     ? JSON.parse(
         bytes(path)
@@ -114,7 +131,7 @@ function json(path: string, fallback: any) {
       )
     : fallback
 }
-function save(path: string, value: unknown) {
+export function save(path: string, value: unknown) {
   const temp = path + '.' + crypto.randomUUID() + '.tmp'
   writeFileSync(temp, JSON.stringify(value, null, 2), { flag: 'wx' })
   renameSync(temp, path)
@@ -128,8 +145,17 @@ function readManifest(file: string, directoryName?: string, builtin = false) {
     if (error instanceof SyntaxError) throw Error('manifest.json 格式错误，请检查 JSON 语法')
     throw error
   }
+  return verifyManifest(manifest, directoryName, builtin)
+}
+export function verifyManifest(manifest: unknown, directoryName?: string, builtin = false) {
   if (!validate(manifest) || !manifest.name.trim())
     throw Error('应用清单无效，请检查 manifest.json 的字段和 API 版本')
+  const keys = new Set(['constructor', 'prototype'])
+  for (const field of manifest.settings ?? []) {
+    if (keys.has(field.key) || !field.label.trim() || !optionValue(field, field.default))
+      throw Error('应用配置的名称、类型或默认值无效')
+    keys.add(field.key)
+  }
   const names = new Set<string>(planTools)
   for (const tool of manifest.assistantTools ?? []) {
     if (typeof tool === 'string') {
@@ -139,10 +165,21 @@ function readManifest(file: string, directoryName?: string, builtin = false) {
     if (manifest.id === 'plan' || names.has(tool.name) ||
         tool.parameters.required?.some(key => !Object.hasOwn(tool.parameters.properties, key)))
       throw Error('应用工具名称或必填参数无效')
+    if (tool.preview === 'mindmap') {
+      const { properties, required } = tool.parameters
+      if (Object.keys(properties).length !== 4 ||
+          !['title', 'outline', 'structure', 'theme'].every(key => properties[key]?.type === 'string') ||
+          required?.length !== 2 || !required.includes('title') || !required.includes('outline'))
+        throw Error('导图预览需要标题、大纲、结构和配色四个字符串参数，标题和大纲必填')
+    }
     names.add(tool.name)
   }
-  if (manifest.permissions.includes('feed.read') && manifest.id !== feedId)
-    throw Error('订阅读取权限仅限经过校验的 X 应用')
+  if (!builtin && manifest.id === feedId) throw Error('X 订阅已内置，无需上传')
+  if (manifest.permissions.includes('feed.read') && !(builtin && manifest.id === feedId))
+    throw Error('订阅读取权限仅限内置 X 订阅')
+  if (manifest.permissions.includes('video.import') &&
+      (!manifest.permissions.includes('storage.read') || !manifest.permissions.includes('storage.write')))
+    throw Error('导入视频需要应用数据读写权限')
   if (manifest.permissions.includes('source.read') && !(builtin && ['reader', 'ideas'].includes(manifest.id)))
     throw Error('网页读取权限仅限内置信息订阅和灵感收集')
   if (directoryName !== undefined && manifest.id !== directoryName)
@@ -171,8 +208,21 @@ function legacyChecklist(bundle: Bundle) {
 }
 
 function dataBucket(info: AppInfo) {
-  // Keep the original X database across the move to a separately uploaded package.
-  return info.builtin || info.id === feedId ? info.id : 'local-' + info.id
+  return info.builtin ? info.id : 'local-' + info.id
+}
+
+export function storageLimit(info: AppInfo) {
+  return isCreativeApp(info) || (info.builtin && info.id === 'bookmarks') ? 32 * 1024 * 1024 : 2000000
+}
+
+export function mediaIds(content: string) {
+  return new Set(Array.from(content.matchAll(/awh:\/\/app\/media\/([a-f0-9-]{36})/g), m => m[1]))
+}
+
+export function checkImage(bytes: Uint8Array) {
+  if (!(bytes instanceof Uint8Array) || bytes.length > 6 * 1024 * 1024 ||
+      Buffer.from(bytes.subarray(0, 4)).toString() !== 'RIFF' ||
+      Buffer.from(bytes.subarray(8, 12)).toString() !== 'WEBP') throw Error('图片无效或超过 6 MB')
 }
 
 function removalTarget(base: string, name: string) {
@@ -214,9 +264,25 @@ export class Workspace {
     return join(this.config, 'enabled-apps.json')
   }
   settings(data?: unknown) {
+    checked(this.config, true)
     const file = join(this.config, 'settings.json')
     if (data && typeof data === 'object') save(file, { ...json(file, {}), ...data })
     return json(file, {})
+  }
+  localOptions(id: string, hash: string, values?: Record<string, unknown>) {
+    const { info } = this.app(id)
+    if (info.builtin || !info.settings || info.hash !== hash) throw Error('应用配置已变化，请重新打开')
+    checked(this.data, true)
+    const file = join(directory(this.data, dataBucket(info)), 'options.json')
+    const stored = json(file, {})
+    const result = Object.fromEntries(info.settings.map(field => {
+      const value = (values ?? stored)?.[field.key]
+      if (optionValue(field, value)) return [field.key, value]
+      if (values) throw Error('请检查「' + field.label + '」')
+      return [field.key, field.default]
+    }))
+    if (values) save(file, { ...stored, ...result })
+    return result
   }
   private readLayout() {
     checked(this.config, true)
@@ -244,10 +310,6 @@ export class Workspace {
       throw Error('组件背景图总量过大，请减少图片或使用较小的图片')
     save(file, layout)
     return widgets
-  }
-  private matchesFeed(hash: string) {
-    const file = join(dirname(this.builtin), 'x-feed.sha256')
-    return existsSync(file) && bytes(file).toString('utf8').trim() === hash
   }
   importApp(file: string) {
     const packaged = basename(file).toLowerCase() === 'manifest.json'
@@ -277,8 +339,6 @@ export class Workspace {
       writeFileSync(join(stage, 'manifest.json'), JSON.stringify(manifest))
       const styles = join(source, 'styles.css')
       const css = packaged && existsSync(styles) ? bytes(styles) : undefined
-      if (id === feedId && !this.matchesFeed(appHash(false, manifest, js, css ?? Buffer.alloc(0))))
-        throw Error('X 应用包校验失败，请上传与当前工作台版本匹配的应用包')
       if (css) writeFileSync(join(stage, 'styles.css'), css)
       const icon = packaged && readIcon(source)
       if (icon) writeFileSync(join(stage, 'icon.png'), icon)
@@ -312,6 +372,8 @@ export class Workspace {
       checked(base, true)
       for (const dir of readdirSync(base, { withFileTypes: true })) {
         if (!dir.isDirectory() || dir.name.startsWith('.')) continue
+        // Leave old uploaded copies on disk. Only the built-in reader owns the existing database.
+        if (!builtin && dir.name === feedId) continue
         try {
           const location = join(base, dir.name)
           checked(location, true)
@@ -323,10 +385,8 @@ export class Workspace {
           const styles = join(location, 'styles.css')
           const css = existsSync(styles) ? bytes(styles) : Buffer.alloc(0)
           const hash = appHash(builtin, manifest, js, css)
-          if (builtin && id === feedId) throw Error('X 仅支持作为本地应用上传')
           const approved = Array.isArray(enabled) && enabled.includes(id) && trust[id] === hash
-          const active = builtin || (approved && (id !== feedId || this.matchesFeed(hash)))
-          const info: AppInfo = { ...manifest, builtin, enabled: active, hash }
+          const info: AppInfo = { ...manifest, builtin, enabled: builtin || approved, hash }
           const icon = readIcon(location)
           if (icon) info.iconImage = 'data:image/png;base64,' + icon.toString('base64')
           if (manifest.cardBackground) {
@@ -342,7 +402,7 @@ export class Workspace {
     this.bundles = next
     const apps = Array.from(next.values(), (b) => b.info)
     // Keep 工作规划 first in the sidebar and app settings as built-ins are added.
-    const order = ['plan', 'routine', 'notebook', ...creativeApps, 'browser', 'vault']
+    const order = ['plan', 'routine', 'notebook', ...creativeApps, feedId, 'browser', 'bookmarks', 'vault']
     const rank = (app: AppInfo) => app.builtin && order.includes(app.id) ? order.indexOf(app.id) : order.length
     apps.sort((a, b) => rank(a) - rank(b))
     if (enabled === null) {
@@ -363,18 +423,25 @@ export class Workspace {
   planTools() {
     return availableTools(this.bundles.get('plan')?.info)
   }
-  assistantTools(id: string, hash?: string) {
-    if (id === 'bot') return []
+  assistantContext(id: string, hash?: string) {
+    if (id === 'bot') return { prompt: '', tools: [] }
     const { info } = this.app(id)
     if (info.hash !== hash || !info.assistant)
       throw Error('应用或智能体接入设置已变化，请重新打开助手。')
-    return toolsForApp(info)
+    const prompt = info.assistantPrompt?.trim() || '你是「' + info.name + '」的专属助手。围绕这个应用回答问题，仅使用本轮提供的工具。'
+    const tools = toolsForApp(info).map(tool => typeof tool === 'string' ? tool :
+      { name: tool.name, description: tool.description, parameters: tool.parameters })
+    return { prompt, tools }
+  }
+  assistantTools(id: string, hash?: string) {
+    return this.assistantContext(id, hash).tools
   }
   confirmAppTool(id: string, hash: string, call: { tool: string; args: unknown }) {
     return validateAppCall(this.assistantTools(id, hash), call.tool, call.args)
   }
   confirmTask(change: TaskChange) {
-    const name = change.original ? 'plan_update_task' : 'plan_create_task'
+    const name = 'tasks' in change ? 'plan_create_tasks' :
+      change.operation?.name ?? (change.original ? 'plan_update_task' : 'plan_create_task')
     if (!this.planTools().includes(name) || this.app('plan').info.hash !== change.hash)
       throw Error('工作规划或授权已变化，请重新生成草稿。')
     // The service handles one command at a time. Merge into the latest rows, not the chat snapshot.
@@ -411,8 +478,6 @@ export class Workspace {
   }
   enable(id: string, hash: string, value: boolean, options?: UninstallOptions) {
     const bundle = this.verifiedBundle(id, hash)
-    if (value && id === feedId && !this.matchesFeed(hash))
-      throw Error('X 应用包已变化，请移除后上传与当前工作台版本匹配的应用包')
     if ((options?.removeFiles || options?.removeData) && (value !== false || !bundle.info.enabled))
       throw Error('应用状态已变化，请重新确认卸载')
     return this.updateApp(bundle, value, options)
@@ -420,6 +485,12 @@ export class Workspace {
   private updateApp(bundle: Bundle, value: boolean, options?: UninstallOptions) {
     const { id, hash } = bundle.info
     const targets: { path: string; label: string }[] = []
+    if (options?.removeFiles || options?.removeData) {
+      const workshop = removalTarget(dirname(this.appsDir), 'workshop')
+      const backups = workshop && removalTarget(workshop, 'backup')
+      const path = backups && removalTarget(backups, id)
+      if (path) targets.push({ path, label: '工坊备份' })
+    }
     if (options?.removeFiles === true) {
       const path = removalTarget(this.appsDir, id)
       if (path) targets.push({ path, label: '应用文件' })
@@ -462,8 +533,7 @@ export class Workspace {
     const seed = this.seedPlan && info.builtin && id === 'plan'
     const reset = legacyChecklist(bundle) && existsSync(join(this.config, 'reset-' + id + '.json'))
     const initial = seed ? initialItems(id) : info.builtin || reset ? [] : null
-    const limit = isCreativeApp(info) ? 32 * 1024 * 1024 : 2000000
-    const result = this.accessState(dataBucket(info), write, write ? value : initial, limit, usesImages(info))
+    const result = this.accessState(dataBucket(info), write, write ? value : initial, storageLimit(info), usesImages(info), info.permissions.includes('video.import'))
     if (seed) this.seedPlan = false
     return result
   }
@@ -496,24 +566,55 @@ export class Workspace {
     if (data?.version !== 1 || !Array.isArray(data.boards)) throw Error('无法识别白板数据')
     const boards = (data as Boards).boards
     if (ids === null) return boards.sort((a, b) => b.updated - a.updated)
-      .map(({ id, name, elements }) => ({ id, name, count: elements.length }))
+      .map(b => ({ id: b.id, name: b.name, count: (b.scene?.elements ?? b.elements).length }))
     const selected = new Set(ids)
-    return boards.filter(b => selected.has(b.id)).map(({ id, name, elements }) =>
-      ({ id, name, count: elements.length, elements }))
+    return boards.filter(b => selected.has(b.id)).map(b => {
+      const elements = previewElements(b)
+      return { id: b.id, name: b.name, count: elements.length, elements }
+    })
   }
-  private database(bucket: string, readOnly = false) {
+  stageData() {
+    checked(dirname(this.data), true)
+    checked(this.data, true)
+    return mkdtempSync(join(this.data, '.import-'))
+  }
+  dataFile(id: string, create: boolean) {
+    const bucket = dataBucket(this.app(id).info)
+    if (!create && !existsSync(join(this.data, bucket, 'data.db'))) return
+    return this.databasePath(bucket)
+  }
+  private databasePath(bucket: string) {
+    checked(dirname(this.data), true)
     checked(this.data, true)
     const folder = directory(this.data, bucket)
     const path = join(folder, 'data.db')
     if (existsSync(path)) checked(path)
-    return new DatabaseSync(path, { readOnly })
+    return path
+  }
+  private database(bucket: string, readOnly = false) {
+    return new DatabaseSync(this.databasePath(bucket), { readOnly })
+  }
+  private videoDatabase(id: string, hash: string) {
+    const { info } = this.app(id)
+    if (info.hash !== hash || !info.permissions.includes('video.import')) throw Error('没有视频权限')
+    return this.database(dataBucket(info))
+  }
+  importVideo(id: string, hash: string, path: string) {
+    return importVideo(this.videoDatabase(id, hash), path, () => this.app(id).info.hash === hash)
+  }
+  videoChunk(id: string, hash: string, key: string, part: number) {
+    if (!mediaKey.test(key) || !Number.isSafeInteger(part) || part < 0) return
+    const db = this.videoDatabase(id, hash)
+    try {
+      return db.prepare('SELECT mime, size, bytes FROM videos WHERE id=? AND part=?').get(key, part)
+    } finally {
+      db.close()
+    }
   }
   addImage(id: string, bytes: Uint8Array) {
     const { info } = this.app(id)
     if (!usesImages(info) || !info.permissions.includes('storage.write')) throw Error('不允许保存图片')
-    if (!(bytes instanceof Uint8Array) || bytes.length > 6 * 1024 * 1024 ||
-        Buffer.from(bytes.subarray(0, 4)).toString() !== 'RIFF' ||
-        Buffer.from(bytes.subarray(8, 12)).toString() !== 'WEBP') throw Error('图片无效或超过 6 MB')
+    checkImage(bytes)
     const db = this.database(dataBucket(info))
     try {
       const key = crypto.randomUUID()
@@ -535,16 +636,18 @@ export class Workspace {
     }
   }
   // Reads initialize a missing row but never overwrite a saved one.
-  private accessState(bucket: string, write: boolean, data: unknown, limit = 2000000, images = false) {
+  private accessState(bucket: string, write: boolean, data: unknown, limit = 2000000, images = false, videos = false) {
     const db = this.database(bucket)
     try {
+      if (videos) db.exec('PRAGMA auto_vacuum=FULL; ' + videoTable)
       db.exec('CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY, content TEXT NOT NULL)')
       if (!write) {
         const item = db.prepare('SELECT content FROM state WHERE id=1').get()
+        if (videos) cleanVideos(db, String(item?.content))
         if (images) {
           db.exec('CREATE TABLE IF NOT EXISTS images (id TEXT PRIMARY KEY, bytes BLOB NOT NULL)')
           // Retain assets for undo while editing, reclaim orphans on the next open.
-          const used = new Set(Array.from(String(item?.content).matchAll(/awh:\/\/app\/media\/([a-f0-9-]{36})/g), m => m[1]))
+          const used = mediaIds(String(item?.content))
           const remove = db.prepare('DELETE FROM images WHERE id = ?')
           for (const row of db.prepare('SELECT id FROM images').all())
             if (!used.has(String(row.id))) remove.run(row.id)
@@ -553,7 +656,16 @@ export class Workspace {
       }
       const content = JSON.stringify(data)
       if (!content || content.length > limit) throw Error('应用数据为空或超过容量限制')
+      if (bucket === 'notebook') db.exec('PRAGMA secure_delete=ON')
+      if (videos) db.exec('BEGIN')
       db.prepare('INSERT OR REPLACE INTO state VALUES (1, ?)').run(content)
+      if (videos) {
+        cleanVideos(db, content)
+        db.exec('COMMIT')
+      }
+      // Reclaim the reader's first batch of free pages and shrink on subsequent clears.
+      if (bucket === 'reader' && db.prepare('PRAGMA freelist_count').get()?.freelist_count)
+        db.exec('PRAGMA auto_vacuum = FULL; VACUUM')
       return data
     } finally {
       db.close()

@@ -40,20 +40,23 @@ export const useHub = defineStore('hub', () => {
     root = ref('')
   const active = ref('home'),
     tabs = ref(['plan']),
+    detached = ref(new Set<string>()),
+    dockedTabs = computed(() => tabs.value.filter(id => !detached.value.has(id))),
+    pinnedTabs = shallowRef<string[]>([]),
     modal = ref(''),
     planOpen = ref(false),
+    readerOpen = ref(false),
     otherOpen = ref(false),
     mini = ref(false)
   const rightOpen = computed({
-    get: () => active.value === 'plan' ? planOpen.value : otherOpen.value,
+    get: () => active.value === 'plan' ? planOpen.value : active.value === 'reader' ? readerOpen.value : otherOpen.value,
     set(open: boolean) {
       if (active.value === 'plan') planOpen.value = open
+      else if (active.value === 'reader') readerOpen.value = open
       else otherOpen.value = open
     },
   })
-  const history = ref(['home']),
-    pos = ref(0),
-    status = ref(''),
+  const status = ref(''),
     ready = ref(false)
   const page = ref<Page>(),
     configAppId = ref(''),
@@ -86,6 +89,19 @@ export const useHub = defineStore('hub', () => {
   async function saveSettings(patch: Record<string, unknown>) {
     await call('settings', JSON.parse(JSON.stringify(patch)))
   }
+  async function importAppData(ids: string[]) {
+    try {
+      const config = await call('importAppData', ids)
+      if (config.planCategories) planCategories.value = config.planCategories
+      if (ids.includes(feedId)) feed.reset()
+    } finally {
+      for (const id of ids) {
+        if (id === feedId) void call('open', id, 'background').catch(fail)
+        if (pinnedTimers.value.has(id))
+          void call('open', id).then(() => call('tell', id, 'countdown', 'sync')).catch(fail)
+      }
+    }
+  }
   const widgets = ref<Placement[]>([])
   const widgetBackgrounds = ref<WidgetBackgrounds>({})
   const widgetError = ref('')
@@ -107,10 +123,15 @@ export const useHub = defineStore('hub', () => {
     routines = shallowRef<Habit[]>([]),
     items = ref<Record<string, Item[]>>({ plan: [] })
   const date = ref(today.value),
-    timelineFolded = ref(false),
+    timelineFolded = ref({ home: false, plan: false }),
+    notebookAutoComplete = ref(false),
     selection = ref<AppInfo>(),
     draft = ref<Item>(),
     editId = ref('plan')
+  function setTimelineFolded(view: 'home' | 'plan', folded: boolean) {
+    timelineFolded.value[view] = folded
+    void saveSettings({ timelineFolded: timelineFolded.value }).catch(fail)
+  }
   const query = ref(''),
     request = ref(''),
     token = ref(0),
@@ -146,6 +167,23 @@ export const useHub = defineStore('hub', () => {
   )
   const find = (id: string) => apps.value.find((a) => a.id === id)
   const enabled = (id: string) => !!find(id)?.enabled
+  const sidebarOrder = shallowRef<string[]>([])
+  const sidebarApps = computed(() => {
+    const order = new Map(sidebarOrder.value.map((id, index) => [id, index]))
+    const rank = (app: AppInfo) => order.get(app.id) ?? order.size
+    return loaded.value.toSorted((a, b) => rank(a) - rank(b))
+  })
+  async function saveSidebarOrder(apps: AppInfo[]) {
+    const previous = sidebarOrder.value
+    const next = apps.map(app => app.id)
+    sidebarOrder.value = next
+    try {
+      await saveSettings({ sidebarOrder: next })
+    } catch (error) {
+      if (sidebarOrder.value === next) sidebarOrder.value = previous
+      fail(error)
+    }
+  }
   const favoriteIds = ref<string[]>([])
   const favorites = computed(() =>
     favoriteIds.value.map(find).filter((app): app is AppInfo => !!app?.enabled)
@@ -197,13 +235,15 @@ export const useHub = defineStore('hub', () => {
     root.value = c.root
     tabs.value = tabs.value.filter(enabled)
     if (!pages.includes(active.value) && !enabled(active.value)) navigate('market')
+    if (pinnedTabs.value.some(id => !enabled(id)))
+      await savePinnedTabs(pinnedTabs.value.filter(enabled))
     await Promise.all([...Object.keys(items.value), 'routine'].map(refresh))
     const reader = find(feedId)
     if (!isFeed(reader)) {
       feed.reset()
       if (modal.value === 'feed') modal.value = ''
     } else if (!isFeed(previousFeed) || reader?.hash !== previousFeed?.hash) {
-      await call('open', feedId).catch(fail)
+      await call('open', feedId, 'background').catch(fail)
     }
   }
   async function init() {
@@ -216,10 +256,17 @@ export const useHub = defineStore('hub', () => {
     agent.value = values(agentDefaults, settings.agent)
     habits.value = values(habitsDefaults, settings.habits)
     alerts.value = values(alertDefaults, settings.alerts)
+    timelineFolded.value = values(timelineFolded.value, settings.timelineFolded)
+    notebookAutoComplete.value = settings.notebookAutoComplete === true
     if (Array.isArray(settings.planCategories))
       planCategories.value = settings.planCategories.filter((c: PlanCategory) =>
         typeof c?.id === 'string' && typeof c.name === 'string' && c.name.trim())
+    if (Array.isArray(settings.pinnedTabs))
+      pinnedTabs.value = [...new Set<string>(settings.pinnedTabs)]
     await applyCatalog(await call('scan'))
+    tabs.value = [...tabs.value.filter(id => !pinnedTabs.value.includes(id)), ...pinnedTabs.value]
+    if (Array.isArray(settings.sidebarOrder))
+      sidebarOrder.value = [...new Set<string>(settings.sidebarOrder.filter(enabled))]
     if (Array.isArray(settings.favorites))
       favoriteIds.value = [...new Set<string>(settings.favorites.filter(enabled))]
     connections.value = await call('connections')
@@ -240,10 +287,10 @@ export const useHub = defineStore('hub', () => {
       const previous = localStorage.getItem('awh:last:' + root.value)
       if (previous && (pages.includes(previous) || enabled(previous))) navigate(previous)
     }
-    otherOpen.value = prefs.assistant
+    readerOpen.value = otherOpen.value = prefs.assistant
     ready.value = true
   }
-  function navigate(id: string, remember = true) {
+  function navigate(id: string) {
     if (!pages.includes(id)) {
       if (!enabled(id)) {
         navigate('market')
@@ -252,8 +299,11 @@ export const useHub = defineStore('hub', () => {
       if (!tabs.value.includes(id)) tabs.value.push(id)
     }
     modal.value = ''
-    if (id === feedId && active.value !== id && isFeed(find(id))) void feed.tell('opened')
-    if (active.value === feedId && id !== feedId && isFeed(find(feedId))) void feed.tell('hidden')
+    if (detached.value.has(id)) {
+      void call('appWindow', id).catch(fail)
+      return
+    }
+    if (active.value === feedId && id !== feedId && !detached.value.has(feedId) && isFeed(find(feedId))) void feed.tell('hidden')
     active.value = id
     if (root.value) {
       try {
@@ -262,24 +312,58 @@ export const useHub = defineStore('hub', () => {
         toast('本机存储空间不足，无法记住上次打开的页面')
       }
     }
-    if (remember && id !== history.value[pos.value]) {
-      history.value.splice(pos.value + 1, Infinity, id)
-      pos.value++
+  }
+  function reorderTab(id: string, index: number) {
+    const order = dockedTabs.value.slice()
+    const from = order.indexOf(id)
+    if (from < 0 || from === index) return
+    order.splice(from, 1)
+    order.splice(index, 0, id)
+    // Detached windows retain their slots when they return.
+    let i = 0
+    tabs.value = tabs.value.map(tab => detached.value.has(tab) ? tab : order[i++])
+    const pinned = tabs.value.filter(tab => pinnedTabs.value.includes(tab))
+    if (pinned.some((tab, i) => tab !== pinnedTabs.value[i])) void savePinnedTabs(pinned)
+  }
+  async function savePinnedTabs(next: string[]) {
+    const previous = pinnedTabs.value
+    pinnedTabs.value = next
+    try {
+      await saveSettings({ pinnedTabs: next })
+    } catch (error) {
+      if (pinnedTabs.value === next) pinnedTabs.value = previous.filter(enabled)
+      fail(error)
     }
   }
-  function jump(n: number) {
-    const next = pos.value + n
-    if (history.value[next]) {
-      pos.value = next
-      navigate(history.value[next], false)
+  function showTabMenu(id: string) {
+    const closable = dockedTabs.value.filter(tab => !pinnedTabs.value.includes(tab))
+    void call('tabMenu', id, {
+      pinned: pinnedTabs.value.includes(id),
+      others: closable.some(tab => tab !== id),
+      all: closable.length > 0,
+    }).catch(fail)
+  }
+  function neighbor(remaining: string[]) {
+    const before = tabs.value.slice(0, tabs.value.indexOf(active.value))
+    return before.findLast(id => remaining.includes(id)) ?? remaining[0] ?? 'home'
+  }
+  function closeTabs(ids: string[], keep?: string) {
+    const closing = ids.filter(id =>
+      id !== keep && dockedTabs.value.includes(id) && !pinnedTabs.value.includes(id)
+    )
+    if (!closing.length) return
+    const remaining = tabs.value.filter(id => !closing.includes(id))
+    if (closing.includes(active.value)) {
+      navigate(keep ?? neighbor(remaining.filter(id => !detached.value.has(id))))
+    }
+    tabs.value = remaining
+    for (const id of closing) {
+      if (!isFeed(find(id)) && !pinnedTimers.value.has(id)) void call('close', id)
     }
   }
-  function close(id: string) {
-    if (pages.includes(id)) return
-    const index = tabs.value.indexOf(id)
-    if (index >= 0) tabs.value.splice(index, 1)
-    if (active.value === id) navigate(tabs.value[Math.max(index - 1, 0)] ?? 'home')
-    if (!isFeed(find(id)) && !pinnedTimers.value.has(id)) void call('close', id)
+  function appFailed(id: string) {
+    if (active.value === id && pinnedTabs.value.includes(id)) navigate('home')
+    closeTabs([id])
   }
   async function openFeed(type: string, payload?: string) {
     if (!isFeed(find(feedId))) return
@@ -306,6 +390,7 @@ export const useHub = defineStore('hub', () => {
     if (catalog.failed.length) toast('未能完整删除' + catalog.failed.join('和') + '，请检查应用目录')
     else toast(removeData ? '已从市场移除并删除应用数据' : '已从市场移除，应用数据已保留')
     await saveFavorites(favorites.value).catch(fail)
+    if (sidebarOrder.value.includes(app.id)) await saveSidebarOrder(sidebarApps.value)
   }
   function configureApp(id: string) {
     if (!enabled(id)) return
@@ -321,6 +406,7 @@ export const useHub = defineStore('hub', () => {
     else if (options.removeFiles) toast(options.removeData ? '已卸载并删除应用文件和数据' : '已删除应用文件，数据已保留')
     else toast(options.removeData ? '已卸载并删除应用数据' : '已卸载，应用文件和数据已保留')
     if (a.enabled) await saveFavorites(favorites.value).catch(fail)
+    if (sidebarOrder.value.length) await saveSidebarOrder(sidebarApps.value)
   }
   function edit(id: string, row?: Partial<Item>, mode: 'edit' | 'timelineTask' | 'newTodo' = 'edit') {
     if (!enabled(id)) {
@@ -366,22 +452,53 @@ export const useHub = defineStore('hub', () => {
   window.desktop.listen(async ({ type, payload }) => {
     try {
       if (type === 'catalog') await applyCatalog(payload)
+      if (type === 'app-window') {
+        const { id } = payload
+        if (payload.detached) {
+          detached.value.add(id)
+          if (active.value === id) navigate(neighbor(dockedTabs.value))
+        } else {
+          detached.value.delete(id)
+          if (!payload.closed && !page.value && !modal.value && tabs.value.includes(id)) navigate(id)
+        }
+      }
       if (type === 'changed') await refresh(payload)
       if (type === 'error') toast(payload)
+      if (type === 'tab-command' && tabs.value.includes(payload.id)) {
+        const { id, command } = payload
+        if (command === 'pin' || command === 'unpin') {
+          const next = tabs.value.filter(tab => tab === id ? command === 'pin' : pinnedTabs.value.includes(tab))
+          await savePinnedTabs(next)
+        }
+        if (command === 'others') closeTabs(tabs.value, id)
+        if (command === 'all') closeTabs(tabs.value)
+      }
       if (type === 'failure') {
-        close(payload)
+        appFailed(payload)
         toast('应用停止响应，请重新打开')
       }
       if (type === 'shortcut') keyboard(payload)
+      if (type === 'open-browser' && (active.value === payload || (!modal.value && detached.value.has(payload))) && !page.value && find('browser')?.builtin)
+        navigate('browser')
       if (type === 'action') {
         const { id, type: action, data } = payload
-        if (id === 'browser' && action === 'open-vault' && active.value === id && find('vault')?.builtin)
+        if (id === 'reader' && action === 'reader-settings-closed' && find(id)?.builtin &&
+            !tabs.value.includes(id) && !(page.value === 'apps' && configAppId.value === id))
+          await call('close', id)
+        if (detached.value.has(id) && (modal.value || page.value) &&
+            ['edit', 'newTodo', 'timelineTask', 'open-bookmarks', 'open-vault', 'open-whiteboard'].includes(action))
+          return toast('请先完成主窗口中的操作')
+        const visible = active.value === id || detached.value.has(id)
+        if (id === 'browser' && action === 'open-vault' && visible && find('vault')?.builtin)
           navigate('vault')
-        if (id === 'notebook' && action === 'open-whiteboard' && active.value === id && activeApp.value?.builtin &&
+        if (id === 'browser' && action === 'open-bookmarks' && visible && find('bookmarks')?.builtin)
+          navigate('bookmarks')
+        if (id === 'notebook' && action === 'open-whiteboard' && visible && find(id)?.builtin &&
             find('whiteboard')?.builtin && typeof data === 'string') {
           navigate('whiteboard')
           await call('open', 'whiteboard')
-          if (active.value === 'whiteboard') await call('tell', 'whiteboard', 'widget-open', { action: 'board', id: data })
+          if (active.value === 'whiteboard' || detached.value.has('whiteboard'))
+            await call('tell', 'whiteboard', 'widget-open', { action: 'board', id: data })
         }
         if (id === feedId && isFeed(find(id))) {
           if (action === 'feed-preview') feed.preview.value = data
@@ -404,9 +521,10 @@ export const useHub = defineStore('hub', () => {
           return
         }
         if (action === 'edit') edit(id, data)
+        if (id === 'plan' && action === 'plan-folded' && typeof data === 'boolean') setTimelineFolded('plan', data)
         if (id === 'plan' && (action === 'newTodo' || action === 'timelineTask')) edit(id, data, action)
-        if (action === 'assistant' && id === 'plan' && active.value === id) ask('帮我安排今天的工作')
-        if (action === 'assistant' && id === 'routine' && active.value === id) ask()
+        if (action === 'assistant' && active.value === id && activeApp.value?.assistant)
+          ask(activeApp.value.builtin && id === 'plan' ? '帮我安排今天的工作' : '')
       }
     } catch (e) {
       fail(e)
@@ -433,22 +551,25 @@ export const useHub = defineStore('hub', () => {
     saveUsage,
     countVisit,
     saveSettings,
+    importAppData,
     apps,
     issues,
     root,
     active,
     tabs,
+    dockedTabs,
+    pinnedTabs,
     modal,
     rightOpen,
     mini,
-    history,
-    pos,
     user,
     status,
     ready,
     today,
     date,
     timelineFolded,
+    notebookAutoComplete,
+    setTimelineFolded,
     items,
     selection,
     draft,
@@ -459,6 +580,8 @@ export const useHub = defineStore('hub', () => {
     request,
     token,
     loaded,
+    sidebarApps,
+    saveSidebarOrder,
     favorites,
     saveFavorites,
     activeApp,
@@ -476,8 +599,10 @@ export const useHub = defineStore('hub', () => {
     applyCatalog,
     init,
     navigate,
-    jump,
-    close,
+    reorderTab,
+    showTabMenu,
+    closeTabs,
+    appFailed,
     manage,
     removeApp,
     toggleApp,

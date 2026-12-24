@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { usePageHistory } from '../../packages/sdk/navigation'
 import { onWidget } from '../../packages/sdk/widget'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
@@ -93,6 +94,12 @@ function reset() {
   filters.value = false
   limit.value = 100
 }
+usePageHistory(() => [view.value, month.value, walletId.value, category.value], ([target, date, account, group]) => {
+  navigate(target, account)
+  month.value = date
+  category.value = group
+  filters.value = !!group
+}, { valid: ([, , id, group]) => (!id || data.accounts.some(a => a.id === id)) && (!group || byCategory.value.has(group)) })
 function navigate(target: string, account = '') {
   reset()
   view.value = target

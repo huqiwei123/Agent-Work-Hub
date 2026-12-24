@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { avatarInitial, presets } from './avatars'
+import { avatarInitial, avatarPreset } from './avatars'
 
 const props = defineProps<{ name: string; avatar: string }>()
-const preset = computed(() => presets.get(props.avatar))
+const preset = computed(() => avatarPreset(props.avatar))
 </script>
 <template>
-  <span v-if="preset" aria-hidden="true" class="avatar preset" :data-preset="preset.id">
-    <img src="/avatars.png" :style="{ transform: preset.position }" alt="" draggable="false" />
+  <span v-if="preset" aria-hidden="true" class="avatar preset" :data-preset="avatar">
+    <img :src="preset.src" :style="preset.position" alt="" draggable="false" />
   </span>
   <img
     v-else-if="avatar.startsWith('data:image/png;base64,')"
@@ -25,9 +25,6 @@ const preset = computed(() => presets.get(props.avatar))
 }
 .preset img {
   position: absolute;
-  top: 0;
-  left: 0;
   width: 400%;
-  height: 400%;
 }
 </style>

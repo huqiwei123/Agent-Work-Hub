@@ -1,4 +1,4 @@
-import { safeStorage, shell } from 'electron'
+import { safeStorage } from 'electron'
 import { createHash, randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
@@ -8,13 +8,15 @@ import {
   download,
   findAuthor,
   following,
+  publicTimeline,
+  publicVideos,
   readPosts,
   type Connection,
 } from './feedClient'
 import { official, redirectURI, validId, type FeedSource } from '../packages/shared/feed'
 
 const hash = (s: string) => createHash('sha256').update(s).digest('base64url')
-async function connectAccount(client: string, signal: AbortSignal) {
+async function connectAccount(client: string, signal: AbortSignal, open: (url: string) => Promise<void>) {
   if (!/^[\w-]{8,256}$/.test(client)) throw Error('请输入 X 开发者应用的公开 Client ID')
   const state = randomBytes(32).toString('base64url')
   const verifier = randomBytes(48).toString('base64url')
@@ -48,7 +50,7 @@ async function connectAccount(client: string, signal: AbortSignal) {
         'Content-Type': 'text/plain; charset=utf-8',
         'Cache-Control': 'no-store',
       })
-      res.end(code ? '授权完成，请返回 AWH。' : '已取消授权。')
+      res.end(code ? '授权完成，正在读取关注列表。' : '已取消授权。')
       if (code) resolve(code)
       else reject(Error('已取消授权'))
       stop()
@@ -67,7 +69,7 @@ async function connectAccount(client: string, signal: AbortSignal) {
       reject(Error('无法监听授权回调端口 53687'))
     })
     server.listen(53687, '127.0.0.1', () => {
-      shell.openExternal('https://x.com/i/oauth2/authorize?' + params).catch(abort)
+      open('https://x.com/i/oauth2/authorize?' + params).catch(abort)
     })
   })
   const token = await download(
@@ -103,14 +105,13 @@ export class FeedAccess {
   constructor(device: string, root: string) {
     this.file = join(device, 'x-feed-' + hash(root) + '.json')
   }
-  reset(remove = false) {
+  reset() {
     this.controller.abort()
     this.controller = new AbortController()
     this.cancel()
     this.loaded = false
     this.live.clear()
     this.stored = {}
-    if (remove) rmSync(this.file, { force: true })
   }
   cancel() {
     this.auth?.abort()
@@ -163,12 +164,19 @@ export class FeedAccess {
     else this.set(id, c, remember)
     return { kind, id }
   }
-  async authorize(client: string) {
+  async authorize(client: string, open: (url: string, auth: AbortController) => Promise<void>) {
     this.cancel()
-    this.auth = new AbortController()
-    return connectAccount(client, this.auth.signal)
+    const auth = this.auth = new AbortController()
+    try {
+      return await connectAccount(client, auth.signal, url => open(url, auth))
+    } finally {
+      auth.abort()
+      if (this.auth === auth) this.auth = undefined
+    }
   }
-  async read(action: string, data: any) {
+  async read(action: string, data: any, open: (url: string) => Promise<void>) {
+    if (action === 'public-videos') return publicVideos(data?.id, this.controller.signal)
+    if (action === 'public') return publicTimeline(data?.host, data?.name, this.controller.signal)
     this.load()
     const api = this.live.get('api')
     const signal = this.controller.signal
@@ -179,9 +187,9 @@ export class FeedAccess {
       return this.set('api')
     }
     if (action === 'open') {
-      if (validId(data?.id)) return shell.openExternal('https://x.com/i/status/' + data.id)
+      if (validId(data?.id)) return open('https://x.com/i/status/' + data.id)
       if (typeof data?.handle === 'string' && /^\w{1,15}$/.test(data.handle))
-        return shell.openExternal('https://x.com/' + data.handle)
+        return open('https://x.com/' + data.handle)
     }
     if (action === 'rss' || action === 'forget') {
       const c = this.live.get(data?.id)

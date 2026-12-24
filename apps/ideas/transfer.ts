@@ -34,7 +34,7 @@ export async function readLibrary(file: File, library: Library) {
       items.push({
         ...newIdea(i.kind, map.get(i.folder) || '', i.color),
         id: typeof i.id === 'string' && /^[a-z0-9-]{36}$/.test(i.id) ? i.id : uid(),
-        body: i.body, title: i.title, image, url: i.url, snapshot: i.snapshot, tags: i.tags, created: i.created,
+        body: i.body, title: i.title, image, url: i.url, snapshot: i.snapshot, description: i.description, tags: i.tags, created: i.created,
         updated: i.updated, archived: !!i.archived, favorite: !!i.favorite, deleted: !!i.deleted,
       })
     }

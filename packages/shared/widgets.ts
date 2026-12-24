@@ -6,9 +6,9 @@ export function isChecklist(app: AppInfo) {
     app.permissions.includes('storage.read') && app.permissions.includes('storage.write')
 }
 
-// Each slot is two base grid units wide. A large widget spans two rows.
+// The board has two slots per row. Extra-large widgets fill two entire rows.
 export type WidgetId = 'plan:today' | 'plan:month' | 'plan:agenda' |
-  'routine:progress' | 'routine:today' | 'routine:week' | `app:${string}`
+  'routine:progress' | 'routine:today' | 'routine:week' | 'reader:latest' | 'x-feed:latest' | `app:${string}`
 export type WidgetBackgrounds = Partial<Record<WidgetId, string>>
 export const alignments = ['start', 'center', 'end'] as const
 export type Placement = { id: WidgetId; slot: number; align?: (typeof alignments)[number] }
@@ -50,21 +50,28 @@ export const defaultWidgets: Placement[] = [
 ]
 
 export function height(id: WidgetId) {
-  return id === 'plan:agenda' || id === 'routine:week' ? 2 : 1
+  return id === 'plan:agenda' || id === 'routine:week' || columns(id) === 2 ? 2 : 1
+}
+
+export function columns(id: WidgetId) {
+  return id === 'reader:latest' || id === 'x-feed:latest' ? 2 : 1
 }
 
 export function occupies(widget: Placement, slot: number) {
+  if (columns(widget.id) === 2) return slot >= widget.slot && slot < widget.slot + 4
   return widget.slot === slot || (height(widget.id) === 2 && widget.slot + 2 === slot)
 }
 
 function fits(layout: Placement[], { id, slot }: Placement) {
+  if (columns(id) === 2)
+    return slot % 2 === 0 && slot <= 4092 && !layout.some(w => w.slot < slot + 4 && w.slot + (height(w.id) - 1) * 2 >= slot)
   return !layout.some((w) => occupies(w, slot) || (height(id) === 2 && occupies(w, slot + 2)))
 }
 
 function validId(id: unknown): id is WidgetId {
   return (
     typeof id === 'string' &&
-    /^(plan:(today|month|agenda)|routine:(progress|today|week)|app:[a-z][a-z0-9.-]{0,62}[a-z0-9])$/.test(id)
+    /^(plan:(today|month|agenda)|routine:(progress|today|week)|(reader|x-feed):latest|app:[a-z][a-z0-9.-]{0,62}[a-z0-9])$/.test(id)
   )
 }
 
@@ -104,15 +111,22 @@ export function checkWidgets(input: unknown): Placement[] {
   return result.sort((a, b) => a.slot - b.slot)
 }
 
+function firstFree(layout: Placement[], id: WidgetId) {
+  for (let slot = 0; slot <= 4095; slot += columns(id)) {
+    if (fits(layout, { id, slot })) return slot
+  }
+  throw Error('组件台已满')
+}
+
 export function addWidget(layout: Placement[], id: WidgetId) {
-  let slot = 0
-  while (!fits(layout, { id, slot })) slot++
+  const slot = firstFree(layout, id)
   return checkWidgets([...layout, { id, slot }])
 }
 
 export function moveWidget(layout: Placement[], id: WidgetId, slot: number, align?: Placement['align']) {
   const from = layout.find((w) => w.id === id)
   if (!from || slot < 0 || slot > 4095) return layout
+  if (columns(id) === 2) slot = Math.min(4092, slot - slot % 2)
   if (from.slot === slot && (!align || align === from.align)) return layout
   const placed: Placement[] = [{ id, slot, align: align ?? from.align }]
   const others = layout.filter((w) => w !== from)
@@ -121,10 +135,7 @@ export function moveWidget(layout: Placement[], id: WidgetId, slot: number, alig
   placed.push(...others.filter((w) => !displaced.includes(w)))
   for (const w of displaced) {
     const replacement = { ...w, slot: from.slot }
-    if (!fits(placed, replacement)) {
-      replacement.slot = 0
-      while (!fits(placed, replacement)) replacement.slot++
-    }
+    if (!fits(placed, replacement)) replacement.slot = firstFree(placed, w.id)
     placed.push(replacement)
   }
   return checkWidgets(placed)

@@ -1,0 +1,24 @@
+.star-source { cursor: grab }
+.star-source img { -webkit-user-drag: none; pointer-events: none }
+/* Keep just the heading in reach when the subscription list scrolls. */
+.star-drop { display: contents }
+.star-drop.star-dragging > :first-child {
+  position: sticky;
+  top: 4px;
+  bottom: 4px;
+  z-index: 1;
+  margin-inline: 0;
+  padding: 0 10px;
+  border-radius: 8px;
+  border-color: transparent;
+  background: var(--drop-color, var(--chrome, var(--bar)));
+  box-shadow: 0 0 0 6px var(--chrome, var(--bar));
+  outline: 1px dashed var(--blue);
+  outline-offset: -1px;
+  color: var(--blue);
+  transition: none;
+}
+.star-drop.star-over > :first-child {
+  outline-style: solid;
+  --drop-color: color-mix(in srgb, var(--blue) 14%, var(--chrome, var(--bar)));
+}

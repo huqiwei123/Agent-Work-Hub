@@ -1,18 +1,22 @@
 <script setup lang="ts">
+import { usePageHistory } from '../../packages/sdk/navigation'
+import { useStarDrag } from '../../packages/ui/starDrag'
 import { onWidget } from '../../packages/sdk/widget'
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch, watchPostEffect } from 'vue'
 import {
   ArrowDownWideNarrow, Bookmark, BookOpen, CalendarClock, Check, CheckCheck, ChevronDown, ChevronRight,
-  CircleAlert, Compass, Download, FileUp, Inbox, Mail, MessageSquareText, Pencil, Plus, RefreshCw, Rss,
-  Search, Settings2, Upload, X,
+  CircleAlert, Compass, FileUp, Inbox, Mail, MessageSquareText, Pencil, Plus, RefreshCw, Rss,
+  Search, Star, Upload, X,
 } from 'lucide-vue-next'
-import { confirmAction, copyOf, editingText, exportAs, fail, messageOf, notify, openLink, pickFiles, readText, shortDate, uid } from '../../packages/sdk/desk'
+import { confirmAction, copyOf, editingText, fail, messageOf, notify, openLink, pickFiles, readText, shortDate, status, uid } from '../../packages/sdk/desk'
+import { extractArticle } from '../../packages/sdk/article'
 import Desk from '../../packages/ui/Desk.vue'
 import DeskDialog from '../../packages/ui/DeskDialog.vue'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
 import ReadingPane from './ReadingPane.vue'
+import SourceBadge from './SourceBadge.vue'
 import { visibleStories } from './visible'
-import { discover, feedUrl, mergeFeed, notesMarkdown, opml, parseFeed, parseOpml, recommendations, trimCache, type Feed, type Parsed, type Reader, type Story } from './feeds'
+import { cacheBytes, clearCache, discover, excerpt, feedUrl, mergeFeed, notesMarkdown, opml, parseFeed, parseOpml, recommendationByUrl, recommendationGroups, recommendations, relocateAnnotations, trimCache, type Feed, type Parsed, type Reader, type Story } from './feeds'
 
 const { data } = defineProps<{ data: Reader }>()
 const sections = { '全部文章': Inbox, '未读': Mail, '稍后阅读': CalendarClock, '我的收藏': Bookmark, '有批注': MessageSquareText }
@@ -23,8 +27,9 @@ const query = ref('')
 const search = ref<HTMLInputElement>()
 const list = ref<HTMLElement>()
 const limit = ref(80)
-const settings = ref(false)
+const offset = ref(0)
 const pending = ref<Feed>()
+const choosingStar = ref(false)
 const draft = ref<Parsed>()
 const mode = ref('网址')
 const raw = ref('')
@@ -32,6 +37,7 @@ const error = ref('')
 const busy = ref(false)
 const syncing = ref(new Set<string>())
 const collapsed = ref(new Set<string>())
+const { starSource, starTarget } = useStarDrag(() => collapsed.value.delete('特别关注'))
 const batch = ref<Feed[]>([])
 const unreadOnly = ref(false)
 const feed = computed(() => data.feeds.find(f => f.id === section.value))
@@ -47,15 +53,34 @@ const grouped = computed(() => {
   return map
 })
 const groups = computed(() => [...grouped.value.keys()].sort())
+const starred = computed(() => data.feeds.filter(f => f.star))
+const navGroups = computed(() => {
+  const rows = groups.value.map(g => ({ key: 'group:' + g, name: g || '未分组', feeds: grouped.value.get(g)! }))
+  if (data.feeds.length) rows.unshift({ key: '特别关注', name: '特别关注', feeds: starred.value })
+  return rows
+})
 const byId = computed(() => new Map(data.feeds.map(f => [f.id, f])))
+const subscribed = computed(() => new Map(data.feeds.map(f => [f.url, f.id])))
+const discovery = computed(() => {
+  const text = query.value.trim().toLowerCase()
+  if (!text) return recommendationGroups
+  const words = text.split(/\s+/)
+  return recommendationGroups.map(({ title, feeds }) => ({
+    title,
+    feeds: feeds.filter(r => {
+      const description = [title, r.group, r.name, r.hint].join(' ').toLowerCase()
+      return words.every(word => description.includes(word))
+    }),
+  })).filter(group => group.feeds.length)
+})
 const annotated = computed(() => data.items.filter(i => i.note || i.highlights?.length))
 const visible = computed(() => visibleStories(data.items, data.muted))
 const sourceNames = computed(() => new Map(data.feeds.map(f => [f.id, f.name])))
-const badge = (f: Feed) => recommendations.find(r => r.url === f.url)?.color || ['#4591be','#d08b43','#6c78c3','#1f9c83','#ce6791'][f.name.charCodeAt(0) % 5]
 const matches = (s: Story, type: string) => {
   switch (type) {
     case '全部文章': return true
     case '未读': return !s.read
+    case '特别关注': return byId.value.get(s.feed)?.star
     case '稍后阅读': return s.later
     case '我的收藏': return s.favorite
     case '有批注': return !!(s.note || s.highlights?.length)
@@ -74,6 +99,7 @@ const counts = computed(() => {
     add('全部文章')
     add(s.feed)
     const source = byId.value.get(s.feed)
+    if (source?.star) add('特别关注')
     if (source) add('group:' + source.group)
   }
   return map
@@ -81,9 +107,11 @@ const counts = computed(() => {
 const filtered = computed(() => {
   const text = query.value.trim().toLowerCase()
   const rows = visible.value.filter(i => {
-    if (i.id !== active.value && (!matches(i, section.value) || (unreadOnly.value && i.read))) return false
+    if (i.id === active.value) return true
+    if (!matches(i, section.value) || (unreadOnly.value && i.read)) return false
     return !text || [i.title, i.author, i.note, sourceNames.value.get(i.feed) || ''].some(s => s.toLowerCase().includes(text)) ||
-      i.blocks.some(b => b.text.toLowerCase().includes(text)) || i.highlights?.some(h => h.text.toLowerCase().includes(text))
+      i.blocks.some(b => b.text.toLowerCase().includes(text)) ||
+      i.highlights?.some(h => excerpt(h).toLowerCase().includes(text) || h.note?.toLowerCase().includes(text))
   })
   return rows.sort((a, b) => data.newest ? b.time - a.time : a.time - b.time)
 })
@@ -92,14 +120,40 @@ watch(selected, story => {
   if (!story) fullscreen.value = false
 })
 watch(fullscreen, value => window.awh.request('reader-fullscreen', value))
+const translations = reactive(new Map<string, string>())
 onUnmounted(window.awh.listen(({ type }) => {
   if (type === 'exit-fullscreen') fullscreen.value = false
 }))
+function stopTranslation(story: Story) {
+  const id = translations.get(story.id)
+  if (!id) return
+  translations.delete(story.id)
+  void window.awh.builtin('readerTranslate', { cancel: id }).catch(() => {})
+}
+async function translate(story: Story, texts: string[]) {
+  if (story.chinese || translations.has(story.id)) return
+  const id = uid()
+  translations.set(story.id, id)
+  const current = () => translations.get(story.id) === id
+  const unwatch = watch([() => story.title, () => story.blocks, () => data.items.includes(story)], () => {
+    if (current()) stopTranslation(story)
+  }, { flush: 'sync' })
+  try {
+    const rows = await window.awh.builtin('readerTranslate', { id, title: story.title, texts })
+    if (current()) story.chinese = rows
+  } catch (e) {
+    if (current()) notify('《' + story.title + '》' + messageOf(e), true)
+  } finally {
+    unwatch()
+    if (current()) translations.delete(story.id)
+  }
+}
 const index = computed(() => filtered.value.findIndex(i => i.id === active.value))
 const pendingCount = computed(() => filtered.value.filter(i => !i.read).length)
 const latest = computed(() => Math.max(0, ...data.feeds.map(f => f.last)))
 const sources = computed(() => {
   if (feed.value) return feed.value.url ? [feed.value] : []
+  if (section.value === '特别关注') return starred.value.filter(f => f.url)
   return data.feeds.filter(f => f.url && (group.value === undefined || f.group === group.value))
 })
 function time(ts: number) {
@@ -111,16 +165,101 @@ function navigate(key: string) {
   unreadOnly.value = false
   section.value = key
   limit.value = 80
+  offset.value = 0
   list.value?.scrollTo(0, 0)
 }
 watch([query, unreadOnly], () => {
   active.value = ''
   limit.value = 80
+  offset.value = 0
   list.value?.scrollTo(0, 0)
+}, { flush: 'sync' })
+usePageHistory(() => [section.value, active.value, query.value, unreadOnly.value, limit.value, offset.value],
+  ([key, id, text, unread, count, top]) => {
+    section.value = key
+    query.value = text
+    unreadOnly.value = unread
+    active.value = id
+    limit.value = count
+    offset.value = top
+    nextTick(() => list.value?.scrollTo(0, top))
+  }, {
+    samePage: (a, b) => a[0] === b[0] && a[1] === b[1],
+    valid: ([key, id]) => (Object.hasOwn(sections, key) || key === '发现订阅' || byId.value.has(key) ||
+      (key.startsWith('group:') && grouped.value.has(key.slice(6))) || (key === '特别关注' && starred.value.length > 0)) &&
+      (!id || visible.value.some(i => i.id === id && (key !== '特别关注' || byId.value.get(i.feed)?.star))),
+  })
+const loadingArticles = ref(new Set<string>())
+const cacheSize = computed(() => cacheBytes(data.items))
+const settingsOpen = ref(false)
+watchPostEffect(() => {
+  if (!settingsOpen.value || status.saving) return
+  const { size, serif, compact, interval, muted } = data
+  window.awh.request('reader-settings', {
+    preferences: { size, serif, compact, interval, muted },
+    bytes: cacheSize.value, legacy: data.items.some(i => i.full === true && !i.feedBlocks),
+    translating: translations.size > 0, notes: !!annotated.value.length,
+    feeds: data.feeds.some(f => f.url), error: status.saveError,
+  })
 })
-function read(story: Story) {
+onUnmounted(window.awh.listen(async ({ type, payload }) => {
+  if (type !== 'reader-settings') return
+  switch (payload.action) {
+    case 'open': settingsOpen.value = true; break
+    case 'close':
+      settingsOpen.value = false
+      await nextTick()
+      if (!status.saving) window.awh.request('reader-settings-closed')
+      else watch(() => status.saving, () => window.awh.request('reader-settings-closed'), { once: true })
+      break
+    case 'update': {
+      const { size, serif, compact, interval, muted } = payload.value
+      Object.assign(data, { size, serif, compact, interval, muted })
+      break
+    }
+    case 'clear':
+      if (selected.value?.full === true || loadingArticles.value.has(active.value)) active.value = ''
+      loadingArticles.value = new Set()
+      for (const item of data.items) stopTranslation(item)
+      clearCache(data.items)
+      break
+    case 'import': importText(payload.value); break
+    case 'notes':
+    case 'opml':
+      try {
+        const file = payload.action === 'notes'
+          ? { name: '阅读摘录.md', content: notesMarkdown(annotated.value, sourceNames.value) }
+          : { name: '信息订阅.opml', content: opml(data.feeds) }
+        if (await window.awh.builtin('export', file)) window.awh.request('reader-export', '已导出')
+      } catch (e) { window.awh.request('reader-export', messageOf(e)) }
+  }
+}))
+async function read(story: Story) {
   active.value = story.id
   story.read = true
+  const { id, url } = story
+  const requests = loadingArticles.value
+  if (story.full || !url.startsWith('https://') || requests.has(id) || translations.has(id)) return
+  requests.add(id)
+  try {
+    const raw = await window.awh.builtin('source', url)
+    if (requests !== loadingArticles.value || story.url !== url) return
+    const doc = new DOMParser().parseFromString(raw.text, 'text/html')
+    const blocks = extractArticle(doc, raw.url)
+    const length = (rows: Story['blocks']) => rows.reduce((n, b) => n + (b.src ? 0 : b.text.length), 0)
+    const size = length(blocks)
+    const previous = length(story.blocks)
+    if (!blocks.length || size < previous) return
+    if (size > previous || blocks.filter(b => b.src).length > story.blocks.filter(b => b.src).length) {
+      story.feedBlocks = story.blocks
+      story.blocks = blocks
+      relocateAnnotations(story)
+      story.chinese = undefined
+      story.full = true
+    } else story.full = 'feed'
+  } catch {
+    // Keep the feed content available offline and retry on the next open.
+  } finally { requests.delete(id) }
 }
 async function step(delta: number) {
   const at = index.value < 0 ? 0 : index.value + delta
@@ -154,6 +293,22 @@ async function load(url: string) {
   }
   return { url, parsed: parseFeed(result.text, result.url) }
 }
+async function cacheIcon(f: Feed) {
+  const url = f.iconUrl
+  if (!url || f.icon || recommendationByUrl.get(f.url)?.tile !== undefined) return
+  try {
+    const image = new Image()
+    image.src = await window.awh.builtin('picture', url)
+    await image.decode()
+    if (url !== f.iconUrl || Math.min(image.naturalWidth, image.naturalHeight) < 8) return
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 64
+    const scale = 64 / Math.max(image.naturalWidth, image.naturalHeight)
+    const w = image.naturalWidth * scale, h = image.naturalHeight * scale
+    canvas.getContext('2d')!.drawImage(image, (64 - w) / 2, (64 - h) / 2, w, h)
+    f.icon = canvas.toDataURL('image/webp', .9)
+  } catch { /* Keep the generated badge when an icon is unavailable. */ }
+}
 async function save() {
   const f = pending.value
   if (!f || busy.value) return
@@ -178,12 +333,14 @@ async function save() {
       f.name = f.name.trim() || draft.value.name
       f.group = f.group.trim()
       mergeFeed(data, f, draft.value)
+      void cacheIcon(f)
       data.feeds.push(f)
       data.items = trimCache(data.items)
     } else {
       const original = data.feeds.find(i => i.id === f.id)!
       original.group = f.group.trim()
       original.name = f.name.trim() || original.name
+      original.star = f.star
     }
     pending.value = undefined
     navigate(f.id)
@@ -210,6 +367,7 @@ async function sync(list: Feed[], silent = false) {
         const { parsed } = await load(f.url)
         if (!data.feeds.some(i => i.id === f.id)) continue
         fresh += mergeFeed(data, f, parsed)
+        void cacheIcon(f)
         data.items = trimCache(data.items)
       } catch (e) {
         f.error = messageOf(e)
@@ -226,7 +384,11 @@ async function fromFile() {
   const [file] = await pickFiles('.opml,.xml,.atom,.rss,.json')
   if (!file) return
   try {
-    const str = await readText(file, 5)
+    importText(await readText(file, 5))
+  } catch (e) { fail(e) }
+}
+function importText(str: string) {
+  try {
     if (/<opml\b/i.test(str)) {
       const known = new Set(data.feeds.map(f => f.url))
       batch.value = parseOpml(str).filter(f => !known.has(f.url))
@@ -270,8 +432,18 @@ onUnmounted(() => { clearInterval(timer); window.removeEventListener('keydown', 
 onWidget(({ action, id }) => {
   if (action === 'subscribe') return edit()
   if (action === 'discover') return navigate('发现订阅')
-  navigate('全部文章')
+  if (action === 'starred') {
+    if (starred.value.length) return navigate('特别关注')
+    if (data.feeds.length) {
+      choosingStar.value = true
+      return
+    }
+    navigate('发现订阅')
+    return notify('添加订阅时勾选「特别关注」即可在组件台查看最新文章')
+  }
+  if (action === 'feed' && id && byId.value.has(id)) return navigate(id)
   const story = visible.value.find(i => i.id === id)
+  navigate(action === 'feed-story' && story && byId.value.has(story.feed) ? story.feed : '全部文章')
   if (story) nextTick(() => read(story))
 })
 </script>
@@ -282,21 +454,27 @@ onWidget(({ action, id }) => {
       <button v-for="(icon, name) in sections" :key="name" class="rail-link" :aria-current="section === name"
         @click="navigate(name); collapse()"><component :is="icon" />{{ name }}<small>{{ counts.get(name) || '' }}</small></button>
       <button class="rail-link" :aria-current="section === '发现订阅'" @click="navigate('发现订阅'); collapse()"><Compass />发现订阅</button>
-      <div v-for="g in groups" :key="g">
-        <div class="rail-label">
-          <button class="line grow cut" :aria-current="group === g" @click="navigate('group:' + g); collapse()">
-            <span class="cut">{{ g || '未分组' }}</span><small>{{ counts.get('group:' + g) || '' }}</small>
+      <div v-for="g in navGroups" :key="g.key" v-bind="g.key === '特别关注' ? starTarget : {}">
+        <button v-if="!g.feeds.length" class="rail-link" @click="choosingStar = true">
+          <Star class="starred" />特别关注<small>拖到这里</small>
+        </button>
+        <div v-else class="rail-label">
+          <button class="line grow cut" :aria-current="section === g.key" @click="navigate(g.key); collapse()">
+            <Star v-if="g.key === '特别关注'" class="starred" />
+            <span class="cut">{{ g.name }}</span><small>{{ counts.get(g.key) || '' }}</small>
           </button>
-          <button class="icon-btn small" :aria-expanded="!collapsed.has(g)" :title="collapsed.has(g) ? '展开分组' : '收起分组'"
-            @click="collapsed.has(g) ? collapsed.delete(g) : collapsed.add(g)">
-            <ChevronRight v-if="collapsed.has(g)" /><ChevronDown v-else />
+          <button class="icon-btn small" :aria-expanded="!collapsed.has(g.key)" :title="collapsed.has(g.key) ? '展开分组' : '收起分组'"
+            @click="collapsed.has(g.key) ? collapsed.delete(g.key) : collapsed.add(g.key)">
+            <ChevronRight v-if="collapsed.has(g.key)" /><ChevronDown v-else />
           </button>
         </div>
-        <template v-if="!collapsed.has(g)">
-          <button v-for="f in grouped.get(g)" :key="f.id" class="rail-link"
+        <template v-if="!collapsed.has(g.key)">
+          <button v-for="f in g.feeds" :key="f.id" class="rail-link"
+            v-bind="g.key === '特别关注' ? {} : starSource(f)"
             :title="f.error || f.name" :aria-current="section === f.id" @click="navigate(f.id); collapse()">
-            <span class="source-badge" :style="{ background: badge(f) }">{{ f.name[0].toUpperCase() }}</span>
+            <SourceBadge :source="f" />
             <span class="cut">{{ f.name }}</span><small>{{ counts.get(f.id) || '' }}</small>
+            <Star v-if="f.star && g.key !== '特别关注'" class="starred" aria-label="已特别关注" />
             <RefreshCw v-if="syncing.has(f.id)" class="spin" /><CircleAlert v-else-if="f.error" class="warn" />
           </button>
         </template>
@@ -308,37 +486,41 @@ onWidget(({ action, id }) => {
           <RefreshCw :class="{ spin: syncing.size }" />
         </button>
         <small class="subtle grow cut">{{ syncing.size ? '正在同步' : latest ? time(latest) + ' 更新' : '尚未同步' }}</small>
-        <button title="阅读与同步设置" class="icon-btn" @click="settings = true"><Settings2 /></button>
       </div>
     </template>
     <template #header>
       <h1 class="cut">{{ title }}</h1>
+      <button v-if="feed" class="icon-btn" :title="feed.star ? '取消特别关注' : '特别关注'" :aria-pressed="!!feed.star"
+        @click="feed.star = !feed.star"><Star :class="{ starred: feed.star }" /></button>
       <button v-if="feed" class="icon-btn" title="管理订阅源" @click="edit(feed)"><Pencil /></button>
       <span class="grow" />
+      <label class="find-box"><Search /><input ref="search" v-model="query" type="search" :placeholder="section === '发现订阅' ? '搜索订阅源或主题' : '搜索文章与批注'" /></label>
       <template v-if="section !== '发现订阅'">
-        <label class="find-box"><Search /><input ref="search" v-model="query" type="search" placeholder="搜索文章与批注" /></label>
         <button class="icon-btn" title="标记全部已读" :disabled="!pendingCount" @click="markRead"><CheckCheck /></button>
-        <button class="icon-btn" title="刷新 (R)" :disabled="!!syncing.size || !sources.length" @click="sync(sources)"><RefreshCw :class="{ spin: syncing.size }" /></button>
+        <button v-if="section !== '我的收藏'" class="icon-btn" title="刷新 (R)" :disabled="!!syncing.size || !sources.length" @click="sync(sources)"><RefreshCw :class="{ spin: syncing.size }" /></button>
       </template>
       <button v-else class="action" @click="fromFile"><FileUp />导入 OPML 或订阅文件</button>
-      <button class="icon-btn" title="阅读设置" @click="settings = true"><Settings2 /></button>
     </template>
-    <div v-if="section === '发现订阅'" class="discovery scroll grow">
-      <div class="discover-banner">
+    <div v-if="section === '发现订阅'" ref="list" class="discovery scroll grow" @scroll.passive="offset = list!.scrollTop">
+      <div v-if="!query.trim()" class="discover-banner">
         <div class="signal" aria-hidden="true"><Rss /></div>
         <h2>把感兴趣的内容，放到一起读</h2>
-        <p>从下方选一个来源，或粘贴网站与 RSS、Atom、JSON Feed 地址。</p>
+        <p>从 {{ recommendations.length }} 个订阅源中选择，或粘贴网站、RSS、Atom 或 JSON Feed 地址。</p>
         <button class="action solid" @click="edit()"><Plus />添加订阅</button>
       </div>
-      <h3>推荐订阅</h3>
-      <div class="discovery-grid">
-        <div v-for="r in recommendations" :key="r.url" class="line tile">
-          <span class="source-badge" :style="{ background: r.color }">{{ r.name[0] }}</span>
-          <div class="grow"><b>{{ r.name }}</b><small class="subtle">{{ r.hint }}</small></div>
-          <button v-if="data.feeds.some(f => f.url === r.url)" class="icon-btn accent" title="已订阅" @click="navigate(data.feeds.find(f => f.url === r.url)!.id)"><Check /></button>
-          <button v-else class="icon-btn" :title="'订阅 ' + r.name" @click="recommend(r)"><Plus /></button>
+      <section v-for="topic in discovery" :key="topic.title">
+        <h3>{{ topic.title }} <small class="subtle">{{ topic.feeds.length }}</small></h3>
+        <div class="discovery-grid">
+          <div v-for="r in topic.feeds" :key="r.url" class="tile">
+            <SourceBadge :source="r" />
+            <b :title="r.name">{{ r.name }}</b>
+            <button v-if="subscribed.has(r.url)" class="icon-btn accent" title="已订阅" @click="navigate(subscribed.get(r.url)!)"><Check /></button>
+            <button v-else class="icon-btn" :title="'订阅 ' + r.name" @click="recommend(r)"><Plus /></button>
+            <small class="subtle" :title="r.hint">{{ r.hint }}</small>
+          </div>
         </div>
-      </div>
+      </section>
+      <p v-if="!discovery.length" class="subtle">未找到匹配的订阅源</p>
     </div>
     <template v-else>
       <div v-if="feed?.error" class="feed-error line"><CircleAlert />{{ feed.error }}<span class="grow" /><button @click="sync([feed])">重试</button></div>
@@ -354,12 +536,14 @@ onWidget(({ action, id }) => {
               <ArrowDownWideNarrow :style="{ transform: data.newest ? '' : 'scaleY(-1)' }" />
             </button>
           </div>
-          <div ref="list" class="scroll grow stream">
+          <div ref="list" class="scroll grow stream" @scroll.passive="offset = list!.scrollTop">
             <button v-for="s in filtered.slice(0, limit)" :key="s.id" class="story"
               :class="{ seen: s.read }" :aria-current="s.id === active" @click="read(s)">
               <div class="line tight">
                 <span v-if="!s.read" class="mini-dot" />
                 <small class="grow cut">{{ sourceNames.get(s.feed) || '已取消订阅' }}</small>
+                <small v-if="translations.has(s.id)" class="accent">翻译中</small>
+                <small v-else-if="s.chinese">已翻译</small>
                 <Bookmark v-if="s.favorite" /><CalendarClock v-if="s.later" /><MessageSquareText v-if="s.note || s.highlights?.length" />
                 <time>{{ time(s.time) }}</time>
               </div>
@@ -370,12 +554,14 @@ onWidget(({ action, id }) => {
             <div v-if="!filtered.length" class="blank-slate">
               <Inbox /><h3>{{ query ? '没有匹配的文章' : '暂无文章' }}</h3>
               <button v-if="query" class="action" @click="query = ''">清空搜索</button>
-              <button v-else-if="sources.length" class="action" :disabled="!!syncing.size" @click="sync(sources)">刷新订阅</button>
-              <button v-else class="action" @click="navigate('发现订阅')">发现订阅</button>
+              <button v-else-if="!sources.length" class="action" @click="navigate('发现订阅')">发现订阅</button>
+              <button v-else-if="section !== '我的收藏'" class="action" :disabled="!!syncing.size" @click="sync(sources)">刷新订阅</button>
             </div>
           </div>
         </section>
         <ReadingPane v-if="selected" v-model:fullscreen="fullscreen" :data="data" :item="selected" :prev="index > 0" :next="index < filtered.length - 1"
+          :loading="loadingArticles.has(selected.id)"
+          :translating="translations.has(selected.id)" @translate="translate(selected, $event)" @stop="stopTranslation(selected)"
           @step="step" @back="active = ''" />
         <div v-else class="blank-slate paper">
           <BookOpen /><h3>{{ pendingCount ? pendingCount + ' 篇未读文章' : '选择一篇文章开始阅读' }}</h3>
@@ -385,6 +571,12 @@ onWidget(({ action, id }) => {
       </div>
     </template>
   </Desk>
+  <DeskDialog v-if="choosingStar" title="选择要特别关注的订阅源" @close="choosingStar = false">
+    <button v-for="f in data.feeds" :key="f.id" type="button" class="rail-link"
+      @click="f.star = true; choosingStar = false; navigate(f.id)">
+      <SourceBadge :source="f" /><span class="cut">{{ f.name }}</span><small>{{ f.group }}</small><Star />
+    </button>
+  </DeskDialog>
   <DeskDialog v-if="pending" :title="isNew ? '添加订阅' : '管理订阅源'" :submit="busy ? '正在获取…' : isNew ? '订阅' : '保存'" :disabled="busy"
     @close="pending = undefined" @submit="save">
     <GlassTrack v-if="isNew" class="toggle-set source-type">
@@ -397,6 +589,9 @@ onWidget(({ action, id }) => {
     <label class="field"><span>分组</span><input v-model="pending.group" maxlength="36" list="reader-groups" placeholder="未分组" />
       <datalist id="reader-groups"><option v-for="g in groups" :key="g" :value="g" /></datalist>
     </label>
+    <label class="line"><input v-model="pending.star" type="checkbox" role="switch" aria-label="特别关注" />
+      特别关注<small class="subtle">在组件台显示此来源的最新文章</small>
+    </label>
     <p v-if="error" role="alert" class="warn">{{ error }}</p>
     <template #footer>
       <button v-if="!isNew" type="button" class="warn" @click="remove(pending)">取消订阅</button>
@@ -408,28 +603,6 @@ onWidget(({ action, id }) => {
       <div class="grow"><b>{{ f.name }}</b><p class="cut subtle">{{ f.url }}</p></div>
       <button type="button" class="icon-btn" title="移出导入列表" @click="batch = batch.filter(i => i.id !== f.id)"><X /></button>
     </div>
-  </DeskDialog>
-  <DeskDialog v-if="settings" title="阅读与同步" @close="settings = false">
-    <div class="line"><b class="grow">正文字号</b><input v-model.number="data.size" type="range" min="13" max="25" aria-label="正文字号" />{{ data.size }} px</div>
-    <div class="line"><b class="grow">字体</b>
-      <GlassTrack class="toggle-set">
-        <button type="button" :aria-pressed="!data.serif" @click="data.serif = false">无衬线</button>
-        <button type="button" :aria-pressed="data.serif" @click="data.serif = true">衬线</button>
-      </GlassTrack>
-    </div>
-    <label class="line"><b class="grow">紧凑文章列表</b><input v-model="data.compact" type="checkbox" /></label>
-    <label class="line"><b class="grow">应用打开时刷新</b>
-      <select v-model.number="data.interval"><option :value="0">手动</option>
-        <option v-for="n in [15, 30, 60, 180]" :key="n" :value="n">每 {{ n }} 分钟</option>
-      </select>
-    </label>
-    <label class="field"><span>隐藏包含这些词的标题</span><input v-model="data.muted" placeholder="多个关键词用逗号分隔" /></label>
-    <div class="line wrap">
-      <button type="button" class="action" @click="settings = false; fromFile()"><Upload />导入订阅</button>
-      <button type="button" class="action" :disabled="!annotated.length" @click="exportAs('阅读摘录.md', notesMarkdown(annotated, sourceNames))"><Download />导出批注与摘录</button>
-      <button type="button" class="action" :disabled="!data.feeds.some(f => f.url)" @click="exportAs('信息订阅.opml', opml(data.feeds))"><Download />导出 OPML</button>
-    </div>
-    <small class="subtle">每个源最多缓存 180 篇普通文章。收藏、稍后阅读和批注单独保留。</small>
   </DeskDialog>
 </template>
 

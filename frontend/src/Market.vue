@@ -4,12 +4,26 @@ import type { Catalog } from '../../packages/shared/model'
 import { appSource, call, useHub } from './store'
 import { cardPhoto, resetCard, tiltCard } from './cardEffects'
 import CardIcon from './CardIcon.vue'
+import Workshop from './Workshop.vue'
 import I from '../../packages/ui/Icon.vue'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
 const s = useHub(),
   filter = ref('全部应用'),
   q = ref('')
 const uploading = ref(false)
+const mode = ref<'create' | 'edit'>()
+async function imported(id: string, install: boolean) {
+  mode.value = undefined
+  filter.value = '本地应用'
+  q.value = ''
+  await nextTick()
+  const card = results.value?.querySelector('[data-app="' + id + '"]')
+  card?.scrollIntoView({ block: 'nearest' })
+  card?.querySelector('button')?.focus({ preventScroll: true })
+  const app = s.find(id)
+  if (install && app && !app.enabled) s.manage(app)
+  else s.toast('已添加到本地应用，请确认安装')
+}
 const results = ref<HTMLElement>()
 const list = computed(() =>
   s.apps.filter(
@@ -34,13 +48,7 @@ async function upload() {
     const result: { id: string; catalog: Catalog } | null = await call('importApp')
     if (!result) return
     await s.applyCatalog(result.catalog)
-    filter.value = '本地应用'
-    q.value = ''
-    await nextTick()
-    const card = results.value?.querySelector('[data-app="' + result.id + '"]')
-    card?.scrollIntoView({ block: 'nearest' })
-    card?.querySelector('button')?.focus({ preventScroll: true })
-    s.toast('已添加到本地应用，请确认安装')
+    await imported(result.id, false)
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     s.toast(message.replace(/^Error invoking remote method 'host': Error: /, ''))
@@ -50,7 +58,8 @@ async function upload() {
 }
 </script>
 <template>
-  <div class="content market surface">
+  <Workshop v-if="mode" :mode="mode" @back="mode = undefined" @imported="imported" />
+  <div v-else class="content market surface">
     <div class="r titlebar">
       <h1>应用市场</h1>
       <div class="sp"></div>
@@ -62,11 +71,14 @@ async function upload() {
     </div>
     <div class="meet">
       <img class="art" src="/artwork.svg" alt="" />
-      <h2>{{ s.model.id ? '用 AI 创建专属应用' : '创建专属应用' }}</h2>
-      <p>从本地清单模板开始，配置 AI 后可按描述生成事项。</p>
-      <button class="btn primary" @click="s.show('create')">
-        <I name="spark" :size="16" />创建应用
-      </button>
+      <h2>用 AI 打造专属应用</h2>
+      <p>描述你的想法，让 AI 为你创建或改进应用。</p>
+      <div class="r workshop-actions">
+        <button class="btn primary" @click="mode = 'create'">
+          <I name="spark" :size="16" />创建应用
+        </button>
+        <button class="btn primary" @click="mode = 'edit'"><I name="edit" :size="16" />修改应用</button>
+      </div>
     </div>
     <div class="switch">
       <GlassTrack class="segments" aria-label="应用筛选">
@@ -138,6 +150,8 @@ async function upload() {
 </template>
 
 <style scoped>
+.workshop-actions { position: relative; gap: 10px }
+.workshop-actions .btn { height: 35px }
 .market {
   display: flex;
   flex-direction: column;

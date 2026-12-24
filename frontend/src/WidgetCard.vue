@@ -26,7 +26,7 @@ const background = computed(() => backgrounds.find((b) => b.id === s.appearance.
     <span class="card-sheen" aria-hidden="true"></span>
     <PlanWidget v-if="widget.id.startsWith('plan:')" :size="widget.size" />
     <RoutineWidget v-else-if="widget.id.startsWith('routine:')" :size="widget.size" :preview="preview" />
-    <FeedWidget v-else-if="widget.id === 'app:x-feed' && isFeed(s.find(widget.app))" :preview="preview" />
+    <FeedWidget v-else-if="isFeed(s.find(widget.app))" :overview="widget.size === 'xlarge'" :preview="preview" />
     <CountdownWidget
       v-else-if="widget.countdown"
       :key="s.find(widget.app)?.hash"
@@ -61,6 +61,10 @@ const background = computed(() => backgrounds.find((b) => b.id === s.appearance.
 }
 .frost.large {
   --pitch: 3deg;
+}
+.frost.xlarge {
+  --pitch: 1.5deg;
+  --yaw: -1deg;
 }
 .widget-photo {
   position: absolute;

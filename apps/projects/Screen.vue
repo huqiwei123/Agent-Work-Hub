@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { usePageHistory } from '../../packages/sdk/navigation'
 import { onWidget } from '../../packages/sdk/widget'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import Papa from 'papaparse'
@@ -86,6 +87,12 @@ function clear() {
   query.value = filter.value = owner.value = priority.value = tag.value = milestone.value = ''
   archived.value = false
 }
+usePageHistory(() => [data.current, data.view, milestone.value, filter.value], ([id, view, goal, status]) => {
+  if (data.current !== id) open(id)
+  data.view = view
+  milestone.value = goal
+  filter.value = status
+}, { valid: ([id]) => data.projects.some(p => p.id === id) })
 function open(id: string) {
   data.current = id
   projectTab.value = quick.value = ''

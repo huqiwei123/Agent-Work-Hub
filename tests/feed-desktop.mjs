@@ -1,11 +1,13 @@
 import { _electron as electron } from 'playwright-core'
 import { createRequire } from 'node:module'
+import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
 import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs'
 import { resolve, join } from 'node:path'
 import assert from 'node:assert/strict'
 mkdirSync('test-results', { recursive: true })
 const root = mkdtempSync(resolve('test-results/feed-'))
+const partition = 'persist:browser-' + createHash('sha256').update(root).digest('hex')
 writeFileSync(join(root, 'workspace.txt'), root)
 const token = 'AWH-TEST-TOKEN'
 const avatars = 'https://pbs.twimg.com/profile_images/123/'
@@ -17,14 +19,32 @@ let newer = false,
 const errors = [],
   requests = [],
   messages = []
+const translation = Promise.withResolvers()
+async function withTimeout(promise) {
+  const timeout = AbortSignal.timeout(6000)
+  await Promise.race([promise, new Promise((_, reject) =>
+    timeout.addEventListener('abort', () => reject(timeout.reason), { once: true }))])
+}
+const started = Promise.withResolvers()
+const cancelStarted = Promise.withResolvers()
+const cancelled = Promise.withResolvers()
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost')
   requests.push(url)
   if (url.pathname === '/chat/completions') {
     let body = ''
     for await (const chunk of req) body += chunk
-    messages.push(JSON.parse(body))
-    res.end(JSON.stringify({ choices: [{ message: { content: '模型回复 ' + messages.length } }] }))
+    const n = messages.push(JSON.parse(body))
+    if (n === 1) {
+      started.resolve()
+      await translation.promise
+    }
+    if (n === 6) {
+      res.on('close', cancelled.resolve)
+      cancelStarted.resolve()
+      return
+    }
+    res.end(JSON.stringify({ choices: [{ message: { content: '模型回复 ' + n } }] }))
     return
   }
   if (url.pathname === '/invalid') {
@@ -65,7 +85,7 @@ const server = createServer(async (req, res) => {
           {
             id: '200',
             author_id: '42',
-            text: '昨天的录音',
+            text: '昨天的录音\n' + '雨点落在窗台上，远处传来电车的声音。'.repeat(20) + '录音结束。',
             created_at: new Date(Date.now() - 86400000).toISOString(),
           },
         ]
@@ -91,15 +111,66 @@ async function start() {
     env: { ...process.env, AWH_TEST_ROOT: root },
     timeout: 16000,
   })
+  await app.evaluate(({ shell, session }, partition) => {
+    session.fromPartition(partition).protocol.handle('https', request => {
+      const url = new URL(request.url)
+      if (url.hostname !== 'x.com') return new Response('', { status: 404 })
+      return new Response('<title>' + url.pathname + '</title>', { headers: { 'Content-Type': 'text/html' } })
+    })
+    const original = globalThis.fetch
+    const ids = new Map()
+    globalThis.rssCalls = []
+    globalThis.opened = []
+    shell.openExternal = async address => { globalThis.opened.push(address) }
+    globalThis.fetch = async (address, options) => {
+      const url = new URL(address)
+      if (url.hostname === '127.0.0.1') return original(address, options)
+      if (url.href === 'https://api.fxtwitter.com/status/333' && !options.headers.Authorization)
+        return Response.json({ tweet: {
+          id: '333', author: { protected: false, verification: { verified: true } }, possibly_sensitive: false,
+          media: { videos: ['other', 'skate'].map(name => ({
+            thumbnail_url: 'https://pbs.twimg.com/amplify_video_thumb/77/img/' + name + '.jpg',
+            url: 'https://video.twimg.com/' + name + '.mp4',
+          })) },
+        } })
+      if (!['teapawt.org', 'nitter.netbub.com'].includes(url.hostname) || options.headers.Authorization)
+        throw Error('Unexpected network request')
+      const handle = url.pathname.split('/')[1]
+      globalThis.rssCalls.push(address)
+      if (handle === globalThis.offline) return new Response('unavailable', { status: 503 })
+      if (handle === 'karpathy' && url.hostname === 'teapawt.org')
+        return new Response('<rss><channel><title>Other / @other</title></channel></rss>')
+      if (!ids.has(handle)) ids.set(handle, 1000 + ids.size)
+      const id = ids.get(handle)
+      const recent = new Date(Date.now() - (handle === 'karpathy' ? 3600000 : 172800000))
+      const link = url.origin + '/' + handle + '/status/'
+      const extra = handle === 'karpathy'
+        ? '<img src="https://pbs.twimg.com/media/one.jpg"/><img src="https://pbs.twimg.com/media/two.jpg"/>' +
+          '<hr/><b>Link</b><br><a href="https://example.com/"><img src="https://pbs.twimg.com/card_img/1"/><b>Low Sun</b></a>' +
+          '<hr/><blockquote><b>Other (@other)</b><p><p>引用内容 https://' + url.hostname + '/t.co/example<br>\n<br>\n' +
+          '第二段 <a href="https://example.com/path">example.com/…</a></p>' +
+          '<a href="' + url.origin + '/other/status/333#m"><br>Video<br>' +
+          '<img src="https://pbs.twimg.com/amplify_video_thumb/77/img/skate.jpg"/></a></p><footer><cite><a href="' +
+          url.origin + '/other/status/333#m">引用链接</a></cite></footer></blockquote>' : ''
+      return new Response('<rss><channel><title>' + handle + ' / @' + handle + '</title>' +
+        '<image><url>https://pbs.twimg.com/profile_images/123/' + handle + '_normal.jpg</url></image>' +
+        '<item><link>' + link + id + '#m</link><pubDate>' + recent.toUTCString() +
+        '</pubDate><description><![CDATA[<p>公开推文 ' + handle + '</p>' + extra + ']]></description></item>' +
+        '<item><link>' + link + '9' + id + '</link><title>R to @other: 一条回复</title><pubDate>' +
+        recent.toUTCString() + '</pubDate><description>一条回复</description></item>' +
+        '<item><link>' + url.origin + '/wrong/status/888</link><title>错误博主</title><pubDate>' +
+        recent.toUTCString() + '</pubDate></item></channel></rss>')
+    }
+  }, partition)
   // Use the app icon as deterministic image bytes. No test should depend on the remote CDN.
   await app.context().route('https://pbs.twimg.com/**', (route) => {
     const request = route.request()
-    assert.ok(request.url().startsWith(avatars))
+    assert.match(request.url(), /^https:\/\/pbs\.twimg\.com\/(profile_images|amplify_video_thumb|media)\//)
     assert.equal(request.headers().authorization, undefined)
     assert.equal(request.headers().referer, undefined)
     if (request.url().endsWith('field_200x200.jpg')) return route.abort()
     return route.fulfill({
-      path: 'local-apps/x-feed/icon.png',
+      path: 'apps/x-feed/icon.png',
       contentType: 'image/png',
       headers: { 'Access-Control-Allow-Origin': '*' },
     })
@@ -112,15 +183,13 @@ async function start() {
   await page.locator('.hero').waitFor()
 }
 async function enter() {
-  await sidebar('X')
-  await page.locator('.tab.live').getByText('X', { exact: true }).waitFor()
-  reader = app
-    .context()
-    .pages()
-    .find((p) => p.url().startsWith('awh:'))
+  await sidebar('X 订阅')
+  await page.locator('.tab.live').getByText('X 订阅', { exact: true }).waitFor()
+  reader = app.context().pages().find(p => p.url().startsWith('awh:')) ??
+    await app.context().waitForEvent('page')
   assert.ok(reader)
   reader.setDefaultTimeout(6000)
-  await reader.locator('.x-welcome,.x-app').waitFor()
+  await reader.locator('.x-app').waitFor()
 }
 const snap = async (name) =>
   reader.screenshot({ path: 'test-results/x-' + name + '.png', scale: 'css' })
@@ -141,29 +210,117 @@ const menu = async (name) => {
 }
 try {
   await start()
-  assert.equal(await page.locator('.appList').getByText('X', { exact: true }).count(), 0)
-  await sidebar('应用市场')
-  await page.locator('.market .product').first().waitFor()
-  assert.equal(await card().count(), 0)
-  const upload = async () => {
-    await app.evaluate(({ dialog }, file) => {
-      const original = dialog.showOpenDialog
-      dialog.showOpenDialog = async () => {
-        dialog.showOpenDialog = original
-        return { canceled: false, filePaths: [file] }
-      }
-    }, resolve('build/local-apps/x-feed/manifest.json'))
-    await button(page, '上传应用').click()
-    await card().getByText('本地应用', { exact: true }).waitFor()
+  assert.equal(await page.locator('.appList').getByText('X 订阅', { exact: true }).count(), 1)
+  let pref = page.locator('.prefs')
+  async function settings() {
+    await sidebar('应用市场')
+    await button(card(), '配置').click()
+    await pref.getByRole('heading', { name: '同步与阅读' }).waitFor()
   }
-  await upload()
-  await button(card(), '安装').click()
-  await page.getByText(/联网读取已配置的推文/).waitFor()
-  await button(page, '确认安装').click()
-  await button(card(), '移除').waitFor()
+  await settings()
+  assert.equal(await pref.getByLabel('刷新间隔', { exact: false }).inputValue(), '60')
+  assert.equal(await page.locator('.tab').getByText('X 订阅').count(), 0)
+  assert.deepEqual(await app.evaluate(() => globalThis.rssCalls), [])
+  await page.keyboard.press('Escape')
   await enter()
-  await snap('welcome')
-  await reader.getByText('RSS 订阅源', { exact: true }).click()
+  await reader.getByText('公开推文 karpathy', { exact: true }).waitFor()
+  await reader.locator('[title=刷新]:enabled').waitFor()
+  assert.equal(await reader.locator('article').count(), 15)
+  assert.equal(await reader.getByText('一条回复').count(), 0)
+  assert.equal(await reader.getByText('错误博主').count(), 0)
+  assert.equal(await reader.locator('.x-groups [aria-expanded]').count(), 4)
+  assert.equal(await reader.getByText('同步设置').count(), 0)
+  await checkAvatar(reader.locator('article'), 'karpathy_200x200.jpg')
+  const first = reader.locator('article').first()
+  const quote = first.locator('.x-quote')
+  const player = quote.locator('video[controls]')
+  await player.waitFor()
+  assert.equal(await player.getAttribute('src'), 'https://video.twimg.com/skate.mp4')
+  assert.equal(await first.locator('.images').count(), 2)
+  const thumbnails = first.getByTitle('图片预览')
+  assert.equal(await thumbnails.count(), 2)
+  await thumbnails.first().click()
+  const preview = reader.locator('dialog.x-lightbox img')
+  await preview.evaluate(img => img.decode())
+  const original = await preview.boundingBox()
+  await preview.dblclick()
+  const enlarged = await preview.boundingBox()
+  assert.ok(enlarged.width > original.width)
+  await reader.mouse.down()
+  await reader.mouse.move(6, 6, { steps: 5 })
+  await reader.mouse.up()
+  const moved = await preview.boundingBox()
+  assert.ok(moved.x < enlarged.x && moved.y < enlarged.y)
+  await reader.getByTitle('下一张', { exact: true }).click()
+  await preview.evaluate(img => img.decode())
+  assert.deepEqual(await preview.boundingBox(), original)
+  await reader.getByTitle('放大', { exact: true }).click()
+  assert.ok((await preview.boundingBox()).width > original.width)
+  await reader.getByTitle('适合窗口', { exact: true }).click()
+  assert.deepEqual(await preview.boundingBox(), original)
+  await preview.hover()
+  await reader.mouse.wheel(0, -100)
+  await reader.waitForFunction(width => document.querySelector('.x-lightbox img').getBoundingClientRect().width > width, original.width)
+  await reader.mouse.click(6, 6)
+  await preview.waitFor({ state: 'hidden' })
+  assert.equal(await quote.locator('.verified').count(), 1)
+  assert.equal(await first.locator('.tweet-text').innerText(), '公开推文 karpathy')
+  assert.match(await quote.innerText(), /引用内容 https:\/\/t\.co\/example\n\n第二段/)
+  assert.equal(await quote.locator('a').getAttribute('href'), 'https://example.com/path')
+  await player.dispatchEvent('error')
+  await quote.getByText('在 X 播放 ↗').waitFor()
+  const more = reader.locator('article').first().getByTitle('更多操作')
+  const menuPanel = reader.locator('.tweet-menu:popover-open')
+  await more.click()
+  const readToggle = menuPanel.getByRole('button')
+  await readToggle.hover()
+  assert.deepEqual(await readToggle.allInnerTexts(), ['标为已读'])
+  assert.equal(await readToggle.evaluate(el => getComputedStyle(el).textDecorationLine), 'none')
+  const anchor = await more.boundingBox()
+  const panelBox = await menuPanel.boundingBox()
+  assert.ok(panelBox.y >= anchor.y + anchor.height && panelBox.y < anchor.y + anchor.height + 10)
+  assert.ok(Math.abs(panelBox.x + panelBox.width - anchor.x - anchor.width) < 1)
+  await readToggle.click()
+  await more.click()
+  assert.deepEqual(await readToggle.allInnerTexts(), ['标为未读'])
+  await readToggle.click()
+  let [browser] = await Promise.all([
+    app.context().waitForEvent('page'), quote.locator('strong').click(),
+  ])
+  browser.setDefaultTimeout(6000)
+  await page.locator('.tab.live').getByText('浏览器', { exact: true }).waitFor()
+  await browser.getByRole('tab', { name: '/i/status/333', selected: true }).waitFor()
+  assert.equal(await browser.getByRole('tab').count(), 1)
+  assert.deepEqual(await app.evaluate(() => globalThis.opened), [])
+  assert.equal(await app.evaluate(() => globalThis.rssCalls.length), 16)
+  await sidebar('X 订阅')
+  await reader.locator('[title=刷新]:enabled').waitFor()
+  await menu('近 24 小时')
+  assert.equal(await reader.locator('article').count(), 1)
+  await menu('LLM')
+  assert.equal(await reader.locator('article').count(), 4)
+  await menu('全部动态')
+  await snap('public')
+  await app.evaluate(() => { globalThis.offline = 'karpathy' })
+  await reader.getByTitle('刷新', { exact: true }).click()
+  await reader.getByRole('alert').getByText(/karpathy/).waitFor()
+  await reader.getByText('公开推文 karpathy', { exact: true }).waitFor()
+  const attempts = await app.evaluate(() => { globalThis.offline = ''; return globalThis.rssCalls.length })
+  await button(reader, '重试').click()
+  await reader.getByRole('alert').waitFor({ state: 'detached' })
+  await reader.locator('[title=刷新]:enabled').waitFor()
+  assert.equal(await app.evaluate(() => globalThis.rssCalls.length), attempts + 2)
+  await menu('添加订阅')
+  await reader.getByPlaceholder(/输入 @用户名/).fill('@KARPATHY')
+  await button(reader, '查找').click()
+  await reader.getByText('已订阅这位博主').waitFor()
+  await reader.getByPlaceholder(/输入 @用户名/).fill('x.com/research_test')
+  await button(reader, '查找').click()
+  await checkAvatar(reader.locator('dialog'), 'research_test_200x200.jpg')
+  await button(reader, '确认订阅').click()
+  await reader.getByText('公开推文 research_test', { exact: true }).waitFor()
+  await menu('添加订阅')
+  await button(reader, '使用 RSS 地址').click()
   await page.locator('.modal input[type=url]').fill(url + '/invalid')
   await button(page, '添加订阅').click()
   await page.getByText(/订阅源中没有/).waitFor()
@@ -173,18 +330,17 @@ try {
   await page.getByText('已识别 1 条推文').waitFor()
   await button(page, '添加订阅').click()
   await reader.getByText('清晨的海边', { exact: true }).waitFor()
-  assert.equal(await reader.locator('article .images img').count(), 0)
+  assert.equal(await reader.locator('article').filter({ hasText: '清晨的海边' }).locator('.images img').count(), 0)
   await checkAvatar(reader.locator('article'), 'field_normal.jpg')
   await checkAvatar(reader.locator('.x-rail'), 'field_normal.jpg')
   rssAvatar = 'updated_normal.jpg'
   await reader.getByTitle('刷新', { exact: true }).click()
   await checkAvatar(reader.locator('article'), 'updated_200x200.jpg')
-  assert.equal(await reader.locator('article').count(), 1)
-  await reader.getByTitle('收藏', { exact: true }).click()
-  await reader.getByTitle('翻译', { exact: true }).click()
+  assert.equal(await reader.locator('article').count(), 17)
+  await reader.getByTitle('收藏', { exact: true }).first().click()
+  await reader.getByTitle('翻译', { exact: true }).first().click()
   await page.getByText('尚未连接模型').waitFor()
   await button(page, '连接模型').click()
-  const pref = page.locator('.prefs')
   await pref.getByLabel('地址类型').selectOption({ label: '完整地址' })
   await pref.getByLabel('完整请求地址').fill(url + '/chat/completions')
   await pref.getByLabel('模型名称').fill('test-model')
@@ -192,24 +348,52 @@ try {
   await pref.locator('fieldset:enabled .primary:disabled').waitFor()
   await page.keyboard.press('Escape')
   await pref.waitFor({ state: 'hidden' })
-  await reader.getByTitle('翻译', { exact: true }).click()
+  const timeline = reader.locator('.x-scroll')
+  const translate = reader.getByTitle('翻译', { exact: true }).first()
+  const backdrop = page.locator('.app-view > img')
+  await timeline.evaluate(el => { el.scrollTop = 45 })
+  await translate.click()
   await page.locator('.excerpt').getByText('清晨的海边').waitFor()
+  await backdrop.evaluate(img => img.decode())
+  assert.deepEqual(await backdrop.boundingBox(), await page.locator('.app-view').boundingBox())
+  await button(page.locator('.modal'), '取消').click()
+  await backdrop.waitFor({ state: 'detached' })
+  assert.equal(await timeline.evaluate(el => el.scrollTop), 45)
   assert.equal(messages.length, 0)
+  await translate.click()
+  await backdrop.waitFor()
   await button(page.locator('.modal'), '翻译').click()
-  await reader.getByText('模型回复 1').waitFor()
+  await backdrop.waitFor({ state: 'detached' })
+  await reader.getByText('翻译中…').waitFor()
+  assert.ok(await translate.isDisabled())
+  assert.equal(await timeline.evaluate(el => el.scrollTop), 45)
+  await withTimeout(started.promise)
+  const other = reader.locator('article').filter({ hasText: '公开推文 karpathy' })
+  await other.getByTitle('翻译', { exact: true }).click()
+  await page.locator('.modal select').selectOption('日本語')
+  await button(page.locator('.modal'), '翻译').click()
+  await other.getByText('模型回复 2').waitFor()
+  assert.match(messages[1].messages[0].content, /日本語/)
+  await reader.getByText('翻译中…').waitFor()
+  await snap('translation')
   assert.equal(messages[0].tools, undefined)
   assert.equal(messages[0].model, 'test-model')
   assert.match(messages[0].messages[0].content, /仅返回翻译/)
   assert.deepEqual(messages[0].messages[1], { role: 'user', content: '清晨的海边' })
-  await menu('同步设置')
-  await button(reader, '管理数据源').click()
-  await reader.getByText('第三方服务', { exact: true }).click()
-  await page.locator('.modal input[type=url]').fill(url + '/2')
-  await page.locator('.modal input[type=password]').fill(token)
-  await button(page, '测试连接').click()
-  await page.getByText('连接成功').waitFor()
-  await button(page, '连接').click()
+  await settings()
+  const size = pref.getByLabel('推文译文缓存大小')
+  assert.match(await size.innerText(), /^[1-9]\d* B$/)
+  await pref.getByLabel('选择 API 服务').selectOption('custom')
+  await pref.locator('.api-form input[type=url]').fill(url + '/2')
+  await pref.locator('.api-form input[type=password]').fill(token)
+  await button(pref, '测试连接').click()
+  await pref.getByText('连接成功').waitFor()
+  await button(pref, '连接').click()
+  await button(pref, '断开 API').waitFor()
+  await page.keyboard.press('Escape')
+  await enter()
   await menu('添加订阅')
+  await button(reader.locator('dialog'), '兼容服务').click()
   await reader.getByPlaceholder(/输入 @用户名/).fill('@orbit_lab')
   await button(reader, '查找').click()
   await reader.getByText('声音实验室').waitFor()
@@ -229,15 +413,14 @@ try {
   await reader.getByText(/A day in sound/).waitFor()
   await snap('timeline')
   // Stub X in the isolated main process. Exercise the browser callback and real PKCE exchange logic.
-  await app.evaluate(({ shell }) => {
+  await app.evaluate(() => {
     const original = globalThis.fetch
-    const open = shell.openExternal
     globalThis.restoreX = () => {
       globalThis.fetch = original
-      shell.openExternal = open
+      delete globalThis.authorize
     }
     let challenge = ''
-    shell.openExternal = async (address) => {
+    globalThis.authorize = async (address) => {
       const target = new URL(address)
       if (target.origin !== 'https://x.com' || target.pathname !== '/i/oauth2/authorize')
         throw Error('Unexpected authorization target')
@@ -247,7 +430,7 @@ try {
       const invalid = await original(callback)
       if (invalid.status !== 400) throw Error('Missing OAuth state accepted')
       callback.searchParams.set('state', target.searchParams.get('state'))
-      await original(callback)
+      return callback.href
     }
     globalThis.fetch = async (address, options) => {
       const u = new URL(address)
@@ -277,11 +460,36 @@ try {
       throw Error('Unexpected endpoint')
     }
   })
-  await menu('添加订阅')
-  await button(reader.locator('dialog'), '导入关注').click()
-  await page.getByLabel('原生应用 Client ID').fill('exampleclient')
-  await button(page, '前往 X 授权').click()
+  async function authorize() {
+    await menu('添加订阅')
+    await button(reader.locator('dialog'), '导入关注').click()
+    await page.getByLabel('原生应用 Client ID').fill('exampleclient')
+    await button(page, '前往 X 授权').click()
+    await browser.getByRole('tab', { name: '/i/oauth2/authorize', selected: true }).waitFor()
+    assert.equal(await browser.getByRole('tab').count(), 2)
+  }
+  await authorize()
+  await button(browser, '关闭标签页 /i/oauth2/authorize').click()
+  await page.locator('.tab.live').getByText('X 订阅', { exact: true }).waitFor()
+  await page.evaluate(() => window.desktop.call('settings', { browser: { restore: true } }))
+  await authorize()
+  await Promise.all([browser.waitForEvent('close'), page.locator('[aria-label=关闭浏览器]').click()])
+  const storage = await app.evaluate(({ session }, id) => session.fromPartition(id).storagePath, partition)
+  assert.deepEqual(JSON.parse(readFileSync(join(storage, 'awh-tabs.json'))).urls, ['https://x.com/i/status/333'])
+  await page.locator('.tab.live').getByText('X 订阅', { exact: true }).waitFor()
+  ;[browser] = await Promise.all([app.context().waitForEvent('page'), sidebar('浏览器')])
+  browser.setDefaultTimeout(6000)
+  await browser.getByRole('tab', { name: '/i/status/333', selected: true }).waitFor()
+  await sidebar('X 订阅')
+  await authorize()
+  const address = await browser.getByLabel('地址栏').inputValue()
+  const callback = await app.evaluate((_, url) => globalThis.authorize(url), address)
+  const authPage = app.context().pages().find(p => p.url() === address)
+  await authPage.evaluate(url => { location.href = url }, callback)
+  await page.locator('.tab.live').getByText('X 订阅', { exact: true }).waitFor()
   await reader.getByText('选择要订阅的博主').waitFor()
+  assert.equal(await browser.getByRole('tab').count(), 1)
+  assert.deepEqual(await app.evaluate(() => globalThis.opened), [])
   assert.equal(await reader.locator('.x-people input').count(), 2)
   assert.equal(await reader.locator('.x-people input:disabled').count(), 1)
   await reader.locator('.x-people input:enabled').check()
@@ -292,9 +500,23 @@ try {
     delete globalThis.restoreX
   })
   await reader.locator('[title=刷新]:enabled').waitFor()
+  await button(page, '关闭X 订阅').click()
+  await page.locator('.tab').getByText('X 订阅').waitFor({ state: 'detached' })
+  translation.resolve()
+  await reader.waitForFunction(async () => (await window.awh.read()).posts.find(p => p.id === '100')?.translations?.texts.简体中文 === '模型回复 1')
+  await enter()
+  const field = reader.locator('article[data-id="100"]')
+  await field.getByText('模型回复 1').waitFor()
+  await button(field, '隐藏译文').click()
+  await button(field, '显示译文').click()
+  await field.getByText('模型回复 1').waitFor()
+  assert.equal(messages.length, 2)
   await reader.getByTitle('AI 解读', { exact: true }).first().click()
   await button(page, '确认发送').click()
-  await page.locator('#right-panel-assistant').getByText('模型回复 2').waitFor()
+  await page.locator('#right-panel-assistant').getByText('模型回复 3').waitFor()
+  assert.match(messages[2].messages[0].content, /你是 X 订阅助手/)
+  assert.equal(messages[2].tools, undefined)
+  assert.doesNotMatch(messages[0].messages[0].content, /X 订阅助手/)
   await reader.locator('.x-rail').waitFor({ state: 'hidden' })
   await snap('narrow')
   const panel = page.locator('#right-panel-assistant')
@@ -307,18 +529,37 @@ try {
   await button(panel, '今日摘要').waitFor()
   await panel.getByLabel('继续提问').fill('测试切换连接')
   await panel.getByTitle('发送').click()
-  await panel.getByText('模型回复 3').waitFor()
-  assert.deepEqual(messages[2].messages, [{ role: 'user', content: '测试切换连接' }])
+  await panel.getByText('模型回复 4').waitFor()
+  assert.deepEqual(messages[3].messages, [messages[2].messages[0], { role: 'user', content: '测试切换连接' }])
+  assert.equal(messages[3].tools, undefined)
+  await panel.locator('.feedchat').evaluate(el => {
+    const dataTransfer = new DataTransfer()
+    dataTransfer.items.add(new File(['本轮对比资料'], '额外内容.md'))
+    dataTransfer.items.add(new File([Uint8Array.from(atob('iVBORw0KGgo='), c => c.charCodeAt(0))], '对照.png'))
+    el.dispatchEvent(new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }))
+  })
+  await panel.locator('.attachment img').waitFor()
+  await panel.getByLabel('继续提问').fill('请对比')
+  await panel.getByTitle('发送').click()
+  await button(panel, '确认发送').click()
+  await panel.getByText('模型回复 5').waitFor()
+  assert.equal(messages[4].tools, undefined)
+  const [note, picture] = messages[4].messages.at(-1).content
+  assert.match(note.text, /本轮对比资料/)
+  assert.match(picture.image_url.url, /^data:image\/png;base64,/)
+  assert.equal(await panel.locator('.attachment').count(), 0)
   assert.ok(await reader.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
-  await reader.getByTitle('博主资料', { exact: true }).first().click()
+  // Returning from authorization refreshes the feed and can reorder the posts.
+  await reader.locator('article').filter({ hasText: 'A day in sound' }).getByTitle('博主资料', { exact: true }).click()
   await page.locator('#right-panel-profile').getByText('声音实验室').waitFor()
   assert.deepEqual(await page.locator('#right-sidebar [role=tab]').allInnerTexts(), ['博主资料', 'AI 助手'])
   await checkAvatar(page.locator('#right-panel-profile'), 'orbit_200x200.jpg')
   await page.locator('header [aria-controls="right-sidebar"]').click()
   await reader.locator('.x-rail').waitFor()
-  await menu('同步设置')
-  await button(reader, '通知').click()
-  await reader.getByRole('switch', { name: '允许通知' }).check()
+  await settings()
+  await pref.getByRole('switch', { name: '允许通知' }).check()
+  await page.keyboard.press('Escape')
+  await enter()
   await menu('全部动态')
   await reader.getByTitle('刷新', { exact: true }).click()
   await reader.locator('[title=刷新]:enabled').waitFor()
@@ -339,6 +580,10 @@ try {
   await reader.getByPlaceholder('搜索本地推文或博主').fill('海浪')
   assert.equal(await reader.locator('article').count(), 1)
   await reader.getByTitle('返回', { exact: true }).click()
+  await page.evaluate(() => window.desktop.call('navigate', 'x-feed', 1))
+  assert.equal(await reader.getByPlaceholder('搜索本地推文或博主').inputValue(), '海浪')
+  await reader.getByTitle('返回', { exact: true }).click()
+  await reader.getByTitle('搜索', { exact: true }).waitFor()
   await menu('未读')
   await button(reader, '全部标为已读').click()
   await button(reader.locator('dialog'), '全部标为已读').click()
@@ -348,20 +593,132 @@ try {
   await page.evaluate(() => window.desktop.call('theme', 'dark', true))
   await reader.locator('html[data-awh-theme=dark]').waitFor()
   await snap('dark')
+  await menu('全部动态')
+  await reader.locator('article').filter({ hasText: '公开推文 karpathy' }).getByTitle('更多操作').click()
+  await button(reader.locator('.tweet-menu:popover-open'), '标为未读').click()
   await sidebar('应用市场')
   await button(card(), '配置').click()
-  await button(pref, '同步设置').waitFor()
+  await pref.getByRole('heading', { name: '同步与阅读' }).waitFor()
   assert.equal(await pref.getByRole('heading', { name: '组件台' }).count(), 0)
   assert.equal(await pref.getByText('已授权', { exact: true }).count(), 0)
   await page.keyboard.press('Escape')
   await sidebar('组件台')
   await button(page, '添加组件').click()
   const picker = page.getByRole('dialog', { name: '添加组件' })
+  await button(picker, 'X 订阅').click()
+  assert.equal(await picker.getByRole('checkbox').count(), 2)
+  assert.equal(await picker.getByText('超大号').count(), 1)
+  assert.equal(await picker.getByText('刚刚发布的消息').count(), 0)
   await picker.getByRole('checkbox', { name: '最新动态' }).check()
+  await picker.getByRole('checkbox', { name: 'X 订阅动态' }).check()
   await button(picker, '添加').click()
-  await checkAvatar(page.locator('.feed-tile'), 'orbit_200x200.jpg')
-  await page.locator('.feed-tile').getByText('刚刚发布的消息').click()
+  const medium = page.locator('[data-widget="app:x-feed"]')
+  const overview = page.locator('[data-widget="x-feed:latest"]')
+  await checkAvatar(medium, 'orbit_200x200.jpg')
+  await checkAvatar(overview, 'orbit_200x200.jpg')
+  for (const widget of [medium, overview]) {
+    assert.equal(await widget.locator('.panel').getAttribute('aria-label'), 'Orbit Research')
+    assert.equal(await button(widget, '下一个订阅源').count(), 0)
+    assert.equal(await widget.getByText(/条未读|公开推文|清晨的海边/).count(), 0)
+    const long = widget.getByText(/昨天的录音.*录音结束。/s)
+    await long.waitFor()
+    assert.ok(await long.evaluate(el => el.scrollHeight <= el.clientHeight + 1 && getComputedStyle(el).webkitLineClamp === 'none'))
+    assert.ok(await widget.locator('.stories').evaluate(el => el.scrollWidth <= el.clientWidth))
+  }
+
+  async function setStar(handle, enabled) {
+    await reader.locator('.x-user').filter({ hasText: '@' + handle }).getByTitle('编辑订阅').click()
+    const editor = reader.locator('dialog')
+    await editor.getByRole('switch', { name: '特别关注', exact: true }).setChecked(enabled)
+    await button(editor, '保存').click()
+  }
+  await sidebar('X 订阅')
+  await menu('管理订阅')
+  await setStar('orbit_lab', false)
+  await sidebar('组件台')
+  await button(overview, '设置特别关注').waitFor()
+  await button(medium, '设置特别关注').click()
+  await reader.locator('.x-user').first().waitFor()
+  const source = reader.locator('.x-indent').filter({ hasText: /karpathy/i })
+  const stars = reader.locator('.x-rail .star-drop')
+  await source.dragTo(stars.getByText('拖到这里'))
+  await stars.locator('.x-nav').filter({ hasText: /karpathy/i }).waitFor()
+  await source.dragTo(stars.locator('.x-cap'))
+  assert.equal(await stars.locator('.x-nav').count(), 1)
+  assert.equal(await source.count(), 1)
+  await reader.waitForFunction(async () => (await window.awh.read()).authors.some(a =>
+    a.handle === 'karpathy' && a.star && !a.alert && a.group === 'LLM'))
+  for (const handle of ['orbit_lab', 'hwchase17', 'simonw', 'DrJimFan']) await setStar(handle, true)
+  await sidebar('组件台')
+  await overview.getByText('1 条未读').waitFor()
+  for (const widget of [medium, overview]) {
+    await widget.getByText('刚刚发布的消息').waitFor()
+    await button(widget, '下一个订阅源').click()
+    await checkAvatar(widget, 'karpathy_200x200.jpg')
+    assert.equal(await widget.locator('.panel').count(), 1)
+    assert.equal(await widget.locator('.stories button').count(), 1)
+    assert.match(await widget.locator('.quote').innerText(), /引用内容[\s\S]*第二段/)
+    assert.doesNotMatch(await widget.innerText(), /刚刚发布的消息/)
+    await button(widget, '上一个订阅源').click()
+  }
+  const wide = await overview.boundingBox()
+  const compact = await medium.boundingBox()
+  assert.ok(wide.width > 2 * compact.width && wide.height > 2 * compact.height)
+  await overview.scrollIntoViewIfNeeded()
+  await overview.screenshot({ path: 'test-results/x-overview.png', scale: 'css' })
+  await button(overview, '下一个订阅源').click()
+  await overview.locator('.source').click()
+  await reader.locator('.x-profile').filter({ hasText: /karpathy/i }).waitFor()
+  await sidebar('组件台')
+  await button(overview, '下一个订阅源').click()
+  await overview.getByText('公开推文 karpathy', { exact: true }).click()
   await reader.getByText('推文详情', { exact: true }).waitFor()
+  assert.equal(await reader.locator('article.detail .tweet-text').innerText(), '公开推文 karpathy')
+  await sidebar('组件台')
+  await medium.getByText('刚刚发布的消息').click()
+  await reader.getByText('推文详情', { exact: true }).waitFor()
+
+  const beforeDiscovery = await app.evaluate(() => globalThis.rssCalls.length)
+  await menu('发现订阅')
+  await reader.getByTitle('已订阅 @karpathy').waitFor()
+  const icon = reader.locator('.account').filter({ hasText: '@thsottiaux' }).locator('.x-avatar')
+  const position = await icon.evaluate(async el => {
+    const style = getComputedStyle(el)
+    const image = new Image()
+    image.src = style.backgroundImage.slice(5, -2)
+    await image.decode()
+    if (image.naturalWidth !== 1536 || image.naturalHeight !== 1536) throw Error('头像图集尺寸不匹配')
+    return style.backgroundPosition
+  })
+  await snap('discovery')
+  const topic = reader.getByLabel('筛选主题')
+  const discover = reader.getByPlaceholder('搜索博主、@用户名或主题')
+  await topic.selectOption('具身智能')
+  await discover.fill('Codex @THSOTTIAUX')
+  await reader.getByText('未找到匹配的博主').waitFor()
+  await topic.selectOption('Harness 工程')
+  const subscribe = reader.getByTitle('订阅 @thsottiaux', { exact: true })
+  await subscribe.click()
+  const form = reader.locator('dialog')
+  assert.equal(await form.locator('.x-avatar').evaluate(el => getComputedStyle(el).backgroundPosition), position)
+  assert.equal(await form.getByLabel('订阅分组').inputValue(), 'Harness 工程')
+  await button(form, '取消').click()
+  assert.equal(await reader.evaluate(async () => (await window.awh.read()).groups.some(g => g.name === 'Harness 工程')), false)
+  assert.equal(await app.evaluate(() => globalThis.rssCalls.length), beforeDiscovery)
+  await subscribe.click()
+  await form.getByRole('switch', { name: '特别关注' }).check()
+  await button(form, '确认订阅').click()
+  await reader.getByTitle('已订阅 @thsottiaux').waitFor()
+  assert.equal(await subscribe.count(), 0)
+  await reader.waitForFunction(async () => {
+    const { authors, groups } = await window.awh.read()
+    const matches = authors.filter(a => a.handle.toLowerCase() === 'thsottiaux')
+    return matches.length === 1 && matches[0].star && matches[0].synced && matches[0].group === 'Harness 工程' &&
+      groups.filter(g => g.name === 'Harness 工程').length === 1
+  })
+  await checkAvatar(reader.locator('.account'), 'thsottiaux_200x200.jpg')
+  await reader.getByTitle('已订阅 @thsottiaux').click()
+  await reader.locator('article').filter({ hasText: '公开推文 thsottiaux' }).waitFor()
   await app.close()
   const db = join(root, '.awh', 'data', 'x-feed', 'data.db')
   assert.ok(existsSync(db))
@@ -369,6 +726,7 @@ try {
     assert.equal(readFileSync(db).includes(secret), false)
   const before = requests.length
   await start()
+  pref = page.locator('.prefs')
   await enter()
   await reader
     .getByText(/清晨的海边/)
@@ -377,33 +735,55 @@ try {
   await reader.getByRole('alert').waitFor()
   await checkAvatar(reader.locator('article'), 'updated_200x200.jpg')
   assert.equal(requests.length, before)
+  await reader.locator('article').filter({ hasText: '公开推文 thsottiaux' }).waitFor()
+  await reader.locator('article[data-id="100"]').getByText('模型回复 1').waitFor()
+  await reader.locator('article').filter({ hasText: '公开推文 karpathy' }).getByText('模型回复 2').waitFor()
+  await settings()
+  await pref.getByLabel('翻译语言').selectOption('English')
+  await page.keyboard.press('Escape')
+  await enter()
+  const cachedPost = reader.locator('article[data-id="100"]')
+  await cachedPost.getByTitle('翻译', { exact: true }).click()
+  await page.locator('.modal select').selectOption('简体中文')
+  await button(page.locator('.modal'), '显示译文').click()
+  await cachedPost.getByText('模型回复 1').waitFor()
+  assert.equal(messages.length, 5)
+  await reader.locator('article[data-id="202"]').getByTitle('翻译', { exact: true }).click()
+  await button(page.locator('.modal'), '翻译').click()
+  await reader.getByText('翻译中…').waitFor()
+  await withTimeout(cancelStarted.promise)
+  await settings()
+  const cache = page.locator('.prefs').getByLabel('推文译文缓存大小')
+  await page.screenshot({ path: 'test-results/x-translation-cache.png', scale: 'css' })
+  const previous = await cache.innerText()
+  assert.match(previous, /^[1-9]\d* B$/)
+  const clear = button(page, '清除所有缓存')
+  await clear.click()
+  const confirm = page.getByRole('dialog', { name: '确认清除' })
+  await confirm.getByText(/正在进行的翻译将停止/).waitFor()
+  await button(confirm, '取消').click()
+  assert.equal(await cache.innerText(), previous)
+  await clear.click()
+  await button(confirm, '确认清除').click()
+  await cache.filter({ hasText: /^0 B$/ }).waitFor()
+  assert.ok(await clear.isDisabled())
+  await withTimeout(cancelled.promise)
+  await reader.waitForFunction(async () => (await window.awh.read()).posts.every(p => !p.translations))
+  const saved = await reader.evaluate(async () => (await window.awh.read()).posts.find(p => p.id === '100'))
+  assert.ok(saved.read && saved.saved && saved.text === '清晨的海边')
+  await page.keyboard.press('Escape')
+  await enter()
+  assert.equal(await reader.locator('.x-translation').count(), 0)
   await menu('管理订阅')
   await reader.locator('.x-user').filter({ hasText: 'Field Notes' }).getByTitle('取消订阅').click()
   await button(reader.locator('dialog'), '取消订阅').click()
   await menu('我的收藏')
   await reader.getByText('清晨的海边').waitFor()
   await sidebar('应用市场')
-  await button(card(), '卸载').click()
-  await button(page, '确认卸载').click()
-  await button(card(), '安装').waitFor()
-  assert.ok(reader.isClosed())
-  await button(card(), '移除').click()
-  await button(page, '确认移除').click()
-  await card().waitFor({ state: 'detached' })
+  assert.deepEqual(await card().getByRole('button').allInnerTexts(), ['打开', '配置'])
   assert.ok(!existsSync(join(root, '.awh', 'apps', 'x-feed')))
   assert.ok(existsSync(db))
-  await upload()
-  await button(card(), '安装').click()
-  await button(page, '确认安装').click()
-  await enter()
-  await menu('我的收藏')
-  await reader.getByText('清晨的海边').waitFor()
-  await sidebar('应用市场')
-  await button(card(), '移除').click()
-  await button(page, '确认移除').click()
-  await card().waitFor({ state: 'detached' })
-  assert.ok(reader.isClosed())
-  assert.ok(existsSync(db))
+  assert.deepEqual(await app.evaluate(() => globalThis.rssCalls), [])
   assert.deepEqual(errors, [])
   console.log('X desktop passed')
 } catch (e) {
@@ -420,6 +800,7 @@ try {
   )
   throw e
 } finally {
+  translation.resolve()
   await app?.close()
   server.close()
 }

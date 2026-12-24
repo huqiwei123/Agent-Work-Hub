@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { weekdays, type Item } from '../../packages/shared/model'
 import { clock, minutes } from '../../packages/shared/planActions'
-import { adjustTask, layoutDay, newSlot, type TimedTask } from '../../packages/shared/timeline'
+import { adjustTask, layoutDay, newSlot, timelineScale, type TimedTask } from '../../packages/shared/timeline'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
 import I from '../../packages/ui/Icon.vue'
 import { timeLabel, timeRange, type Settings } from './calendar'
@@ -12,6 +12,7 @@ const p = defineProps<{
   dragging?: { task: Item; grab: number }
 }>()
 const date = defineModel<string>({ required: true })
+const folded = defineModel<boolean>('folded', { required: true })
 const emit = defineEmits<{
   start: [event: DragEvent, task: Item, grab: number]
   update: [task: Item]
@@ -27,6 +28,21 @@ const columns = computed(() => p.days.map(day => {
   const tasks = p.items.filter((t): t is TimedTask => t.date === day && !!t.time)
   return { day, blocks: layoutDay(tasks), label: weekdays[(new Date(day + 'T12:00:00').getDay() + 6) % 7] }
 }))
+// All visible days share one scale. Keep it stable while a task is being dragged.
+const axis = computed(() => timelineScale(columns.value.flatMap(c => c.blocks), undefined, folded.value))
+const hours = computed(() => axis.value.rows.filter(row => !row.folded))
+const gaps = computed(() => axis.value.rows.filter(row => row.folded))
+const toggleLabel = computed(() => folded.value ? '展开空闲时段' : '折叠空闲时段')
+async function toggleGaps(event: MouseEvent) {
+  const el = viewport.value!
+  const y = event.detail ? event.clientY : el.getBoundingClientRect().top + el.clientHeight / 2
+  const offset = y - grid.value!.getBoundingClientRect().top
+  const anchor = axis.value.minuteAt(offset)
+  const scroll = el.scrollTop
+  folded.value = !folded.value
+  await nextTick()
+  el.scrollTop = scroll + axis.value.yAt(anchor) - offset
+}
 const hues = ['#5797ff', '#36c4b1', '#a284ef']
 function tone(task: TimedTask) {
   if (task.done) return '#91a2b8'
@@ -35,8 +51,9 @@ function tone(task: TimedTask) {
   return hues[index % hues.length]
 }
 function position(task: TimedTask) {
-  const start = minutes(task.time)
-  return { top: start + 'px', height: Math.max(30, task.end ? minutes(task.end) - start : 0) - 2 + 'px' }
+  const top = axis.value.yAt(minutes(task.time))
+  const height = task.end ? axis.value.yAt(minutes(task.end)) - top : 0
+  return { top: top + 'px', height: Math.max(30, height) - 2 + 'px' }
 }
 function focusHours() {
   const el = viewport.value!
@@ -44,7 +61,7 @@ function focusHours() {
   let start = Math.min(minutes(p.settings.start), first)
   if (p.days.includes(p.today) && minute.value < minutes(p.settings.end) && minute.value > start)
     start = Math.max(start, minute.value - el.clientHeight * .68)
-  el.scrollTop = Math.floor(start / 60) * 60
+  el.scrollTop = axis.value.yAt(Math.floor(start / 60) * 60)
   const chosen = el.querySelector<HTMLElement>('[aria-pressed="true"]')
   if (chosen) el.scrollLeft = chosen.offsetLeft - (el.clientWidth - chosen.offsetWidth) / 2
 }
@@ -58,7 +75,7 @@ onMounted(() => initialSize.observe(viewport.value!))
 onUnmounted(() => initialSize.disconnect())
 watch([() => p.days[0], () => p.days.length, () => p.settings.start], focusHours, { flush: 'post' })
 function at(e: MouseEvent) {
-  return e.clientY - grid.value!.getBoundingClientRect().top
+  return axis.value.minuteAt(e.clientY - grid.value!.getBoundingClientRect().top)
 }
 function create(e: MouseEvent, day: string) {
   date.value = day
@@ -106,7 +123,7 @@ watch([() => p.dragging, () => p.items], reset)
 </script>
 
 <template>
-  <div ref="viewport" class="time-grid" :class="{ resizing: resize }" tabindex="-1"
+  <div ref="viewport" class="time-grid" :class="{ resizing: resize, dragging }" tabindex="-1"
     role="region" aria-label="日程时间轴" @dragover.prevent @dragleave="!viewport?.contains($event.relatedTarget as Node | null) && reset()"
     @pointermove="stretch" @pointerup="finish" @pointercancel="reset" @lostpointercapture.self="reset"
     @keydown.esc="reset" @blur.self="reset">
@@ -120,10 +137,14 @@ watch([() => p.dragging, () => p.items], reset)
           </button>
         </GlassTrack>
       </div>
-      <div ref="grid" class="grid">
-        <div class="ruler">
-          <div v-for="i in 24" :key="i"><span>{{ timeLabel(clock((i - 1) * 60), settings.clock12) }}</span></div>
-        </div>
+      <div ref="grid" class="grid" :style="{ height: axis.yAt(1440) + 'px' }">
+        <button class="ruler" :aria-label="toggleLabel" :title="'双击' + toggleLabel"
+          @dblclick="toggleGaps" @click="$event.detail === 0 && toggleGaps($event)">
+          <span v-for="row in hours" :key="row.start" :style="{ top: row.top + 'px' }">
+            {{ timeLabel(clock(row.start), settings.clock12) }}
+          </span>
+        </button>
+        <div v-for="row in hours" :key="row.start" class="hour" :style="{ top: row.top + 'px' }" />
         <div v-for="c in columns" :key="c.day" class="column" :class="{ chosen: c.day === date }"
           :data-date="c.day" @dblclick.self="create($event, c.day)"
           @dragover="move($event, c.day)" @drop="move($event, c.day)">
@@ -142,12 +163,17 @@ watch([() => p.dragging, () => p.items], reset)
             <span class="edge top" @pointerdown.prevent="begin($event, task, 'time')" />
             <span class="edge bottom" @pointerdown.prevent="begin($event, task, 'end')" />
           </div>
-          <div v-if="c.day === today" class="now" :style="{ top: minute + 'px' }" />
+          <div v-if="c.day === today" class="now" :style="{ top: axis.yAt(minute) + 'px' }" />
           <div v-if="preview?.date === c.day" class="block preview" :style="position(preview)">
             <strong>{{ timeRange(preview, settings.clock12) }}</strong>
             <span class="cut">{{ preview.title }}</span>
           </div>
         </div>
+        <button v-for="row in gaps" :key="row.start" class="r gap" :title="'双击' + toggleLabel"
+          :style="{ top: row.top + 'px', height: row.height + 'px' }"
+          @dblclick="toggleGaps" @click="$event.detail === 0 && toggleGaps($event)">
+          <span>{{ timeLabel(clock(row.start), settings.clock12) }} – {{ timeLabel(clock(row.end), settings.clock12) }}</span>
+        </button>
       </div>
     </div>
   </div>
@@ -208,32 +234,55 @@ watch([() => p.dragging, () => p.items], reset)
   color: #152338;
 }
 .grid {
+  position: relative;
   display: grid;
   grid-template-columns: var(--gutter) repeat(var(--days), minmax(0, 1fr));
-  height: 1440px;
   margin: 20px 0 28px;
-  background: repeating-linear-gradient(to bottom, var(--line) 0 1px, transparent 1px 60px)
-    right top / calc(100% - var(--gutter)) 100% no-repeat;
   border-bottom: 1px solid var(--line);
 }
+.hour, .gap {
+  position: absolute;
+  inset-inline: var(--gutter) 0;
+}
+.hour {
+  border-top: 1px solid var(--line);
+  pointer-events: none;
+}
+.gap, .ruler {
+  cursor: ns-resize;
+  color: var(--muted);
+  font-size: 12px;
+}
+.gap {
+  justify-content: center;
+  gap: 10px;
+}
+.gap::before, .gap::after {
+  content: '';
+  flex: 1;
+  border-top: 1px dashed var(--border);
+}
+.gap span {
+  padding: 2px 8px;
+  background: var(--head);
+  border-radius: 6px;
+}
+.dragging .gap { pointer-events: none }
 .ruler {
   position: sticky;
   left: 0;
   z-index: 4;
   background: var(--head);
   backdrop-filter: blur(12px);
-  pointer-events: none;
-}
-.ruler div {
-  height: 60px;
-  font-size: 12px;
-  color: var(--muted);
 }
 .ruler span {
-  display: inline-block;
+  position: absolute;
+  left: 0;
+  white-space: nowrap;
   padding: 1px 6px 1px 1px;
   transform: translateY(-50%);
 }
+.ruler span:hover, .gap:hover { color: var(--blue) }
 .column {
   position: relative;
   border-left: 1px solid var(--line);

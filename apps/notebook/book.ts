@@ -1,3 +1,4 @@
+import type { Sealed } from '../../packages/shared/sealed'
 import type { JSONContent } from '@tiptap/core'
 
 export type Note = {
@@ -14,7 +15,7 @@ export type Note = {
   deleted?: boolean
   changed: number
 }
-export type Book = { notes: Note[]; folders: string[]; current: string }
+export type Book = { notes: Note[]; folders: string[]; current: string; encrypted?: Sealed }
 
 export function newNote(folder = '', day?: string): Note {
   return {

@@ -201,6 +201,10 @@ async function add() {
   grid-column: 2;
   grid-row: span 2;
 }
+.option:has(.xlarge) {
+  grid-column: 1 / -1;
+  width: 100%;
+}
 .option:has(input:focus-visible) {
   outline: 2px solid var(--blue);
   outline-offset: 6px;
@@ -233,6 +237,10 @@ async function add() {
 }
 .option:only-child .large {
   height: 400px;
+}
+.option .preview .xlarge {
+  height: 450px;
+  zoom: .7;
 }
 .caption {
   margin: 12px 4px 0;

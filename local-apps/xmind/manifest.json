@@ -1,0 +1,28 @@
+{
+  "id": "xmind",
+  "name": "XMind",
+  "description": "编辑思维导图、时间轴和鱼骨图，用 AI 把想法变成可编辑的分支。",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "main.js",
+  "assistant": true,
+  "assistantPrompt": "你是 XMind 智能体，擅长梳理信息并绘制思维导图。用户想绘制、生成、整理成图时调用 xmind_create，一次生成完整的可编辑草稿。根据用户给出的主题和材料，提炼简短的中心主题和互不重复的分支，通常展开两到三层，每层按逻辑排序。按用户指定的结构和配色生成。未指定时，发散构思用思维导图，因果分析用鱼骨图，按时间推进用时间轴，汇报层级用组织结构图，分类归纳用括号图或树形图。时间轴的一级分支为依次排列的阶段，鱼骨图以问题为中心、一级分支为原因类别。用户要求修改本次草稿时重新输出完整草稿。仅根据提供的材料归纳时不要虚构事实。缺少主题先提问，普通问题直接回答。无法读取已有导图，不要声称已写入，用户确认后才新建工作表。",
+  "assistantTools": [{
+    "name": "xmind_create",
+    "preview": "mindmap",
+    "description": "新建可编辑的思维导图工作表。由 XMind 按缩进自动布局，确认前只预览。参数合计最多4096字符。",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "description": "中心主题，1到80字。" },
+        "outline": { "type": "string", "description": "只列分支，不重复中心主题。每行一个主题，一级不缩进，每下一级缩进两个半角空格，不跳级。最多150行、8层、每行80字。示例：目标用户\n  学生\n  教师\n核心功能\n  整理笔记" },
+        "structure": { "type": "string", "description": "仅填思维导图、逻辑图、左向逻辑图、组织结构图、树形图、括号图、时间轴、鱼骨图中的一种。默认思维导图，左右展开。" },
+        "theme": { "type": "string", "description": "仅填缤纷、海洋、森林、日落、紫藤、墨色中的一种。默认缤纷。" }
+      },
+      "required": ["title", "outline"],
+      "additionalProperties": false
+    }
+  }],
+  "cardBackground": { "light": "cover.webp", "dark": "night.webp" },
+  "permissions": ["storage.read", "storage.write", "file.export"]
+}

@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { colors, periods, scenes, templates, type Habit } from '../../packages/shared/routine'
-import { dayKey, weekdays } from '../../packages/shared/model'
+import { computed, onMounted, ref, watch } from 'vue'
+import { colors, habitScene, intervalDelay, periods, repeats, revise, scenes, shortDate, templates, type Habit } from '../../packages/shared/routine'
+import { dayKey, offset, weekdays } from '../../packages/shared/model'
 import DateTimeField from '../../packages/ui/DateTimeField.vue'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
 import HabitIcon from '../../packages/ui/HabitIcon.vue'
@@ -10,12 +10,27 @@ import Stepper from './Stepper.vue'
 
 const props = defineProps<{ draft: Habit; busy: boolean }>()
 const emit = defineEmits<{ save: [h: Habit]; close: [] }>()
-const h = ref<Habit>({ ...props.draft, days: [...props.draft.days] })
+const h = ref<Habit>({ ...props.draft, scene: habitScene(props.draft), days: [...props.draft.days] })
+h.value.intervalDays ??= 2
+watch(() => h.value.title, title => {
+  h.value.sceneManual = false
+  h.value.scene = habitScene({ title, icon: h.value.icon })
+})
 const locked = computed(() => !!h.value.timer || Object.keys(h.value.logs).length > 0)
 const modal = ref<HTMLDialogElement>()
 const icons = ref<HTMLElement>()
+const invalidInterval = computed(() => !Number.isSafeInteger(h.value.intervalDays) || h.value.intervalDays < 1)
 const invalid = computed(() => !h.value.title.trim() || (h.value.mode === '计数' && !h.value.unit.trim()) ||
+  (h.value.repeat === '每N天' && invalidInterval.value) ||
   (h.value.repeat === '指定日' && !h.value.days.length))
+const upcoming = computed(() => {
+  const today = dayKey()
+  const item = h.value.id ? revise(props.draft, h.value, today) : h.value
+  const start = item.from > today ? item.from : today
+  const delay = intervalDelay(item, start)
+  return [0, 1, 2].map(i => offset(start, delay + i * item.intervalDays))
+    .filter(d => d.length === 10).map(d => d.slice(0, 4) === today.slice(0, 4) ? shortDate(d) : d).join('、')
+})
 onMounted(() => modal.value!.showModal())
 function mode(value: Habit['mode']) {
   h.value.mode = value
@@ -58,7 +73,7 @@ function submit() {
           </div>
         </div>
       </div>
-      <label v-if="h.scene" class="field">插画背景<select v-model="h.scene">
+      <label class="field">插画背景<select v-model="h.scene" @change="h.sceneManual = true">
         <option v-for="scene in scenes" :key="scene">{{ scene }}</option>
       </select></label>
       <div class="field">
@@ -78,7 +93,7 @@ function submit() {
       <div class="field">
         <span>重复</span>
         <GlassTrack class="track">
-          <button v-for="r in (['每天','指定日','每周几次'] as const)" :key="r" type="button"
+          <button v-for="r in repeats" :key="r" type="button"
             :aria-pressed="r === h.repeat" @click="h.repeat = r">{{ r }}</button>
         </GlassTrack>
         <div v-if="h.repeat === '指定日'" class="r days">
@@ -87,6 +102,10 @@ function submit() {
           </label>
         </div>
         <Stepper v-if="h.repeat === '每周几次'" v-model="h.quota" :max="7" label="每周次数" unit="次" />
+        <div v-if="h.repeat === '每N天'">
+          <Stepper v-model="h.intervalDays" label="间隔天数" unit="天" />
+          <small aria-live="polite">{{ invalidInterval ? '请输入正整数' : '执行日期 ' + upcoming }}</small>
+        </div>
       </div>
       <label class="field">时段<select v-model="h.period"><option v-for="p in periods" :key="p">{{ p }}</option></select></label>
       <DateTimeField v-if="!h.id" v-model="h.from" type="date" required class="field" label="开始日期" />

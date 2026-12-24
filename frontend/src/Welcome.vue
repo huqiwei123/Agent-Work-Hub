@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import WindowControls from './WindowControls.vue'
 import { call, setSignedOut } from './store'
+import { devicePreferences } from './preferences'
+
+devicePreferences()
 </script>
 <template>
   <main class="welcome">

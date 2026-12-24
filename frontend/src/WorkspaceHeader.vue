@@ -160,7 +160,7 @@ const glyphs: Record<string, ReturnType<typeof glyph>> = {
 }
 @container (max-width: 720px) {
   .hero {
-    height: auto;
+    min-height: 0;
     padding-block: 24px;
     grid-template-columns: minmax(0, 1fr);
   }

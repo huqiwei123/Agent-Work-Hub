@@ -31,7 +31,7 @@ function fallback() {
       alt=""
       @error="fallback"
     />
-    <template v-else>{{ Array.from(author?.name || 'X')[0] }}</template>
+    <slot v-else>{{ Array.from(author?.name || 'X')[0] }}</slot>
   </span>
 </template>
 <style scoped>

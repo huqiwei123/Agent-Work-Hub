@@ -1,27 +1,44 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { ArrowLeft, ArrowRight, ArrowRightCircle, Eraser, House, KeyRound, LockKeyhole, RefreshCw, Search, TriangleAlert, X } from 'lucide-vue-next'
+import { useNavigation } from '../../packages/sdk/navigation'
+import { ref, watch } from 'vue'
+import { ArrowLeft, ArrowRight, ArrowRightCircle, Bookmark, Eraser, Globe, House, KeyRound, LockKeyhole, Plus, RefreshCw, Search, TriangleAlert, X } from 'lucide-vue-next'
 import { destination, toolbarHeight, type BrowserCommand, type BrowserState } from '../../packages/shared/browser'
 import { fail, notify } from '../../packages/sdk/desk'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
 import DeskStatus from '../../packages/ui/DeskStatus.vue'
 
 const { awh } = window
-const state = ref<BrowserState>({ url: '', loading: false, back: false, forward: false, error: '' })
+const state = ref<BrowserState>({ tabs: [], active: 0, url: '', loading: false, back: false, forward: false, canBookmark: false, error: '' })
 const address = ref('')
 const editing = ref(false)
 const query = ref('')
+const strip = ref<HTMLElement>()
+watch(() => state.value.active, () => {
+  strip.value?.querySelector('.tab:has([aria-selected=true])')?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
+}, { flush: 'post' })
 awh.listen(({ type, payload }) => {
   if (type === 'browser-state') {
+    if (state.value.active !== payload.active) {
+      editing.value = false
+      query.value = ''
+    }
     state.value = payload
     if (!editing.value) address.value = payload.url
   }
 })
 
+useNavigation(() => state.value.back, () => state.value.forward, step => run(step < 0 ? 'back' : 'forward'),
+  () => state.value.position)
 async function run(command: BrowserCommand) {
   try {
     await awh.builtin('browse', command)
   } catch (e) { fail(e) }
+}
+function step(index: number) {
+  const tabs = state.value.tabs
+  const next = (index + tabs.length) % tabs.length
+  strip.value?.querySelectorAll<HTMLButtonElement>('[role=tab]')[next].focus()
+  void run({ select: tabs[next].id })
 }
 function visit(text: string) {
   const url = destination(text)
@@ -34,26 +51,42 @@ function visit(text: string) {
 </script>
 
 <template>
-  <header class="line" :style="{ height: toolbarHeight + 'px' }">
-    <GlassTrack actions class="toggle-set">
-      <button class="icon-btn" title="后退" :disabled="!state.back" @click="run('back')"><ArrowLeft /></button>
-      <button class="icon-btn" title="前进" :disabled="!state.forward" @click="run('forward')"><ArrowRight /></button>
-    </GlassTrack>
-    <button class="icon-btn" :title="state.loading ? '停止' : '刷新'" :disabled="!state.url"
-      @click="run(state.loading ? 'stop' : 'reload')"><X v-if="state.loading" /><RefreshCw v-else /></button>
-    <button class="icon-btn" title="主页" @click="run('home')"><House /></button>
-    <form class="line grow bar" @submit.prevent="visit(address)">
-      <Search v-if="!state.url || editing || state.loading" />
-      <TriangleAlert v-else-if="state.error" class="warn" />
-      <LockKeyhole v-else-if="state.url.startsWith('https:')" class="accent" />
-      <span v-else class="line warn tight"><TriangleAlert />不安全</span>
-      <input v-model="address" aria-label="地址栏" placeholder="搜索或输入网址" autocomplete="off" spellcheck="false"
-        dir="ltr" @focus="editing = true; ($event.target as HTMLInputElement).select()"
-        @blur="editing = false; address = state.url" @keydown.esc="($event.target as HTMLInputElement).blur()" />
-    </form>
-    <button class="icon-btn" title="打开密码箱" @click="awh.request('open-vault')"><KeyRound /></button>
-    <button class="icon-btn" title="清除浏览数据" @click="run('clear')"><Eraser /></button>
-  </header>
+  <div class="chrome" :style="{ height: toolbarHeight + 'px' }">
+    <nav ref="strip" class="line">
+      <GlassTrack class="tabs" role="tablist" aria-label="网页标签">
+        <div v-for="(tab, index) in state.tabs" :key="tab.id" class="tab line">
+          <button class="line grow" role="tab" :aria-selected="tab.id === state.active" :title="tab.title"
+            :tabindex="tab.id === state.active ? 0 : -1" @click="run({ select: tab.id })"
+            @keydown.left.prevent="step(index - 1)" @keydown.right.prevent="step(index + 1)">
+            <Globe /><span class="cut">{{ tab.title }}</span>
+          </button>
+          <button class="icon-btn small" :aria-label="'关闭标签页 ' + tab.title" @click="run({ close: tab.id })"><X /></button>
+        </div>
+      </GlassTrack>
+      <button class="icon-btn" title="新建标签页" @click="run('new')"><Plus /></button>
+    </nav>
+    <header class="line">
+      <GlassTrack actions class="toggle-set">
+        <button class="icon-btn" title="后退" :disabled="!state.back" @click="run('back')"><ArrowLeft /></button>
+        <button class="icon-btn" title="前进" :disabled="!state.forward" @click="run('forward')"><ArrowRight /></button>
+      </GlassTrack>
+      <button class="icon-btn" :title="state.loading ? '停止' : '刷新'" :disabled="!state.url"
+        @click="run(state.loading ? 'stop' : 'reload')"><X v-if="state.loading" /><RefreshCw v-else /></button>
+      <button class="icon-btn" title="主页" @click="run('home')"><House /></button>
+      <form class="line grow bar" @submit.prevent="visit(address)">
+        <Search v-if="!state.url || editing || state.loading" />
+        <TriangleAlert v-else-if="state.error" class="warn" />
+        <LockKeyhole v-else-if="state.url.startsWith('https:')" class="accent" />
+        <span v-else class="line warn tight"><TriangleAlert />不安全</span>
+        <input v-model="address" aria-label="地址栏" placeholder="搜索或输入网址" autocomplete="off" spellcheck="false"
+          dir="ltr" @focus="editing = true; ($event.target as HTMLInputElement).select()"
+          @blur="editing = false; address = state.url" @keydown.esc="($event.target as HTMLInputElement).blur()" />
+        <button type="button" class="icon-btn small" title="收藏当前网页" :disabled="!state.canBookmark" @click="run('bookmark')"><Bookmark /></button>
+      </form>
+      <button class="icon-btn" title="打开密码箱" @click="awh.request('open-vault')"><KeyRound /></button>
+      <button class="icon-btn" title="清除浏览数据" @click="run('clear')"><Eraser /></button>
+    </header>
+  </div>
   <main v-if="!state.url" class="home">
     <div class="compass" aria-hidden="true"><i /></div>
     <h1>浏览器</h1>
@@ -74,8 +107,18 @@ function visit(text: string) {
 <style>
 :root[data-desk=browser] { --accent: #146acb; --bright: #7dc8ff }
 #app { display: flex; flex-direction: column }
-header { flex: none; padding: 0 14px; background: var(--chrome); border-bottom: 1px solid var(--border) }
-header.line { gap: 5px }
+.chrome { flex: none; padding: 7px 14px 0; background: var(--chrome); border-bottom: 1px solid var(--border) }
+nav.line { height: 38px; gap: 5px }
+.tabs { --glass-radius: 10px; gap: 3px; padding: 3px; overflow-x: auto; scroll-padding-inline: 3px; scrollbar-width: none }
+.tab.line { flex: 0 1 198px; width: 198px; min-width: 112px; padding: 0 4px 0 11px; gap: 3px;
+  border-radius: 10px; font-size: 13px; color: var(--muted) }
+.tab:has([aria-selected=true]) { color: var(--ink); font-weight: 550 }
+.tab:hover { background: var(--hair) }
+.tab [role=tab] { height: 32px; gap: 7px }
+.tab [role=tab] .lucide { width: 15px; color: var(--blue) }
+.tab .icon-btn.small { width: 23px; min-height: 23px }
+.tab .small .lucide { width: 13px }
+header.line { height: 52px; gap: 5px }
 .bar {
   margin-inline: 6px; padding: 0 12px; height: 36px; border: 1px solid var(--border); background: var(--paper);
   border-radius: 12px; color: var(--muted); font-size: 12px; white-space: nowrap; box-shadow: var(--shadow);
