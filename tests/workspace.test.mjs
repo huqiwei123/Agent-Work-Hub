@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, renameSync, symlinkSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, truncateSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { isFeed } from '../packages/shared/feed.ts'
@@ -254,6 +254,50 @@ test('script upload creates an unapproved workspace copy with independent data',
   assert.deepEqual(readdirSync(w.appsDir), [])
   assert.deepEqual(readdirSync(w.data), [])
 })
+test('large local scripts and packages keep their contents and approval across restarts', t => {
+  const { root, builtin, w } = setup()
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const source = add(root, 'large-local')
+  const script = join(source, 'main.js')
+  const js = 'const image = "data:image/webp;base64,' + 'A'.repeat(6 * 1024 ** 2) + '"'
+  const css = '/*' + ' '.repeat(5 * 1024 ** 2) + '*/'
+  writeFileSync(script, js)
+  writeFileSync(join(source, 'styles.css'), css)
+  const single = w.importApp(script)
+  const { id, catalog } = w.importApp(join(source, 'manifest.json'))
+  assert.deepEqual(catalog.issues, [])
+  assert.equal(catalog.apps.length, 2)
+  for (const app of catalog.apps) {
+    assert.equal(app.enabled, false)
+    w.enable(app.id, app.hash, true)
+  }
+  const reopened = new Workspace(root, builtin, root)
+  assert.deepEqual(reopened.scan().issues, [])
+  assert.equal(reopened.app(single.id).js.toString(), js)
+  assert.equal(reopened.app(single.id).css.length, 0)
+  assert.equal(reopened.app(id).js.toString(), js)
+  assert.equal(reopened.app(id).css.toString(), css)
+  writeFileSync(join(w.appsDir, id, 'styles.css'), css + ' ')
+  assert.equal(reopened.scan().apps.find(app => app.id === id).enabled, false)
+})
+test('oversized local files fail before publication and manifests retain the smaller limit', t => {
+  const { root, w } = setup()
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const source = add(root, 'too-large')
+  const file = join(source, 'manifest.json')
+  const script = join(source, 'main.js')
+  const styles = join(source, 'styles.css')
+  truncateSync(script, 32 * 1024 ** 2 + 1)
+  assert.throws(() => w.importApp(script), /main\.js.*32 MiB/)
+  assert.throws(() => w.importApp(file), /main\.js.*32 MiB/)
+  writeFileSync(script, 'window.awh.ready()')
+  writeFileSync(styles, '')
+  truncateSync(styles, 32 * 1024 ** 2 + 1)
+  assert.throws(() => w.importApp(file), /styles\.css.*32 MiB/)
+  truncateSync(file, 4 * 1024 ** 2 + 1)
+  assert.throws(() => w.importApp(file), /manifest\.json.*4 MiB/)
+  assert.deepEqual(readdirSync(w.appsDir), [])
+})
 test('package upload copies only declared resources and respects the manifest permissions', () => {
   const { root, w } = setup()
   const source = add(root, 'local-photo', ['storage.read'])
@@ -321,7 +365,7 @@ test('invalid imports and collisions leave no partial app or overwritten files',
     assert.throws(() => w.importApp(file), /冲突|清单/)
   }
   const script = join(source, 'main.js')
-  for (const contents of ['   ', Buffer.from([255]), Buffer.alloc(4194305)]) {
+  for (const contents of ['   ', Buffer.from([255]), Buffer.from('abc\0')]) {
     writeFileSync(script, contents)
     assert.throws(() => w.importApp(script), /脚本|过大/)
   }

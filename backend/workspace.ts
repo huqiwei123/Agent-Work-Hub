@@ -1,5 +1,5 @@
 import { previewElements } from '../apps/whiteboard/preview.ts'
-import { optionValue } from '../packages/shared/workshop.ts'
+import { localAppFileMiB, optionValue } from '../packages/shared/workshop.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
   existsSync,
@@ -92,8 +92,10 @@ export function directory(parent: string, child: string) {
   checked(path, true)
   return path
 }
-function bytes(path: string) {
-  if (checked(path).size > 4194304) throw Error(basename(path) + ' 文件过大，最大支持 4 MiB')
+function bytes(path: string, maxMiB = 4) {
+  const size = checked(path).size
+  if (size > maxMiB * 1024 ** 2)
+    throw Error(basename(path) + ' 文件过大（' + size.toLocaleString('zh-CN') + ' 字节），最大支持 ' + maxMiB + ' MiB')
   return readFileSync(path)
 }
 // A missing or unsupported cover should not prevent installation.
@@ -320,7 +322,7 @@ export class Workspace {
     const entry = packaged ? join(source, 'main.js') : file
     if (!existsSync(entry))
       throw Error(packaged ? '请将 main.js 放在 manifest.json 所在目录' : '找不到所选脚本，请重新选择')
-    const js = bytes(entry)
+    const js = bytes(entry, localAppFileMiB)
     if (!isUtf8(js) || !js.toString().trim() || js.includes(0))
       throw Error('请选择有内容的 UTF-8 脚本')
     const manifest = declared ?? scriptManifest(file, js)
@@ -331,14 +333,14 @@ export class Workspace {
     if (existsSync(join(this.builtin, id)))
       throw Error('应用 ID 与随软件分发的应用冲突')
     if (existsSync(target)) throw Error('该应用已在应用目录中，未覆盖已有文件')
+    const styles = join(source, 'styles.css')
+    const css = packaged && existsSync(styles) ? bytes(styles, localAppFileMiB) : undefined
 
     // The watcher ignores hidden folders until the complete package is published.
     const stage = mkdtempSync(join(this.appsDir, '.import-'))
     try {
       writeFileSync(join(stage, 'main.js'), js)
       writeFileSync(join(stage, 'manifest.json'), JSON.stringify(manifest))
-      const styles = join(source, 'styles.css')
-      const css = packaged && existsSync(styles) ? bytes(styles) : undefined
       if (css) writeFileSync(join(stage, 'styles.css'), css)
       const icon = packaged && readIcon(source)
       if (icon) writeFileSync(join(stage, 'icon.png'), icon)
@@ -380,10 +382,11 @@ export class Workspace {
           const manifest = readManifest(join(location, 'manifest.json'), dir.name, builtin)
           const { id } = manifest
           if (next.has(id)) throw Error('应用 ID 冲突')
-          const js = bytes(join(location, 'main.js'))
+          const limit = builtin ? 4 : localAppFileMiB
+          const js = bytes(join(location, 'main.js'), limit)
           if (!js.length) throw Error('缺少脚本内容')
           const styles = join(location, 'styles.css')
-          const css = existsSync(styles) ? bytes(styles) : Buffer.alloc(0)
+          const css = existsSync(styles) ? bytes(styles, limit) : Buffer.alloc(0)
           const hash = appHash(builtin, manifest, js, css)
           const approved = Array.isArray(enabled) && enabled.includes(id) && trust[id] === hash
           const info: AppInfo = { ...manifest, builtin, enabled: builtin || approved, hash }

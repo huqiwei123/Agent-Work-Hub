@@ -2466,7 +2466,7 @@ try {
   await shot('upload-guide-small')
   await page.getByRole('button', { name: '前往应用市场' }).click()
   const sample = join(root, '我的便签.js')
-  writeFileSync(sample, guideScript)
+  writeFileSync(sample, '/*' + 'a'.repeat(6 * 1024 ** 2) + '*/\n' + guideScript)
   const search = page.getByPlaceholder('搜索应用', { exact: true })
   const marketList = page.getByRole('region', { name: '应用列表', exact: true })
   const marketPositions = () => page.locator('.market .titlebar, .market .meet, .market .switch, .market .shelf')

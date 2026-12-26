@@ -2,6 +2,7 @@ import type { Manifest } from './model.ts'
 import type { Source } from './agent.ts'
 
 export const builtinError = '该应用为 AWH 官方内置应用，不支持修改。请选择第三方应用。'
+export const localAppFileMiB = 32
 export type AppOption = {
   key: string
   label: string
