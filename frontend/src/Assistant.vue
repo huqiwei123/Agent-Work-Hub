@@ -2,10 +2,12 @@
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import ChatReply from './ChatReply.vue'
 import ChatTool from './ChatTool.vue'
+import { Pencil } from 'lucide-vue-next'
 import I from '../../packages/ui/Icon.vue'
 import { useHub, call } from './store'
 import { confirmReference, errorText, useAgent } from './agent'
 import ChatHistory from './ChatHistory.vue'
+import ChatTitleEditor from './ChatTitleEditor.vue'
 import { type LibraryFile, type Source, contextLimit, sourceName } from '../../packages/shared/agent'
 import TaskProposal from './TaskProposal.vue'
 import RoutineProposal from './RoutineProposal.vue'
@@ -54,7 +56,6 @@ function resize() {
 narrow.addEventListener('change', resize)
 onUnmounted(() => narrow.removeEventListener('change', resize))
 const chatHistory = ref<InstanceType<typeof ChatHistory>>()
-const rename = ref('')
 const editing = ref(false)
 const picking = ref(false),
   focus = ref<Source>()
@@ -198,15 +199,6 @@ function removeFile(file: Source) {
 function collapseHistory() {
   if (props.compact || narrow.matches) history.value = false
 }
-function editTitle() {
-  rename.value = chat.value.title
-  editing.value = true
-}
-function commitTitle() {
-  editing.value = false
-  const title = rename.value.trim()
-  if (title && title !== chat.value.title) return a.updateChat(chat.value, { title })
-}
 const confirmation = ref<InstanceType<typeof ConfirmDialog>>()
 function retry(index: number) {
   const row = chat.value.messages[index]
@@ -232,7 +224,7 @@ function retry(index: number) {
       :open="history"
       :reader="reader"
       @choose="collapseHistory"
-      @rename="editTitle"
+      @rename="editing = true"
     />
     <div class="chat" :class="{ welcome }" :key="chat.id">
       <div v-if="compact" class="chat-tools r">
@@ -261,22 +253,19 @@ function retry(index: number) {
         </template>
         <button v-else title="在智能体中打开" @click="a.enter(chat)"><I name="expand" :size="16" /></button>
       </div>
-      <div v-else class="toolbar r">
-        <button title="切换会话列表" @click="history = !history"><I name="panel" /></button>
-        <input
-          v-if="editing"
-          v-model="rename"
-          aria-label="对话标题"
-          maxlength="60"
-          autofocus
-          @keydown.enter="commitTitle"
-          @keydown.esc.stop="editing = false"
-        />
-        <b v-else class="cut">{{ chat.title || '新建对话' }}</b>
-        <button v-if="editing" class="blue" @click="commitTitle">保存</button>
-        <span class="sp"></span>
-        <button v-if="!history" title="新对话" @click="a.start()"><I name="edit" /></button>
-        <button class="chat-options" title="对话选项" @click="chatHistory?.showMenu($event)"><I name="more" /></button>
+      <div v-if="!compact || chat.messages.length" class="toolbar r">
+        <button v-if="!compact" title="切换会话列表" @click="history = !history"><I name="panel" /></button>
+        <ChatTitleEditor v-if="editing" :chat="chat" @close="editing = false" />
+        <button v-else-if="chat.messages.length" class="r chat-title" title="重命名当前对话" @click="editing = true">
+          <b class="cut" :title="chat.title">{{ chat.title }}</b>
+          <Pencil :size="14" />
+        </button>
+        <b v-else class="cut">新建对话</b>
+        <template v-if="!compact">
+          <span class="sp"></span>
+          <button v-if="!history" title="新对话" @click="a.start()"><I name="edit" /></button>
+          <button class="chat-options" title="对话选项" @click="chatHistory?.showMenu($event)"><I name="more" /></button>
+        </template>
       </div>
       <div class="body">
         <FileCenter
@@ -550,6 +539,18 @@ function retry(index: number) {
   gap: 14px;
   font-size: 15px;
   color: var(--secondary);
+}
+.small .toolbar {
+  height: 38px;
+  font-size: 14px;
+}
+.chat-title {
+  min-width: 0;
+  gap: 8px;
+  min-height: 30px;
+}
+.chat-title svg {
+  flex: none;
 }
 .toolbar b {
   color: color-mix(in srgb, currentColor 50%, var(--ink, #1e2837));
@@ -838,7 +839,7 @@ h2 {
     inset: 56px 0 0;
     z-index: 2;
   }
-  .dismiss ~ .chat .toolbar {
+  .agent:not(.small) .dismiss ~ .chat .toolbar {
     padding-left: 234px;
   }
   .dismiss ~ .chat .body {
