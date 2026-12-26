@@ -6,7 +6,8 @@ export async function detach(app, host, name) {
   const x = box.x + box.width / 2
   await host.mouse.move(x, box.y + box.height / 2)
   await host.mouse.down()
-  await host.mouse.move(x, box.y + 160, { steps: 8 })
+  const area = await host.locator('.app-view').boundingBox()
+  await host.mouse.move(area.x + area.width / 2, area.y + area.height / 2, { steps: 8 })
   await host.mouse.up()
   await tab.waitFor({ state: 'detached' })
   const id = await app.evaluate(({ BaseWindow }, name) =>

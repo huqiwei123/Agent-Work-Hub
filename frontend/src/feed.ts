@@ -1,4 +1,5 @@
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
+import type { ChatAttachment } from '../../packages/shared/agent'
 import { feedId, type FeedAI, type FeedPreview, type FeedSource } from '../../packages/shared/feed'
 
 export function feedSession() {
@@ -9,6 +10,12 @@ export function feedSession() {
   const panel = ref<'profile' | 'assistant'>()
   const conversation = ref<{ question: string; reply: string; posts: FeedAI['posts'] }[]>([])
   const working = ref(false)
+  const draft = ref('')
+  const attachments = ref<ChatAttachment[]>([])
+  watch(conversation, () => {
+    draft.value = ''
+    attachments.value = []
+  })
 
   function tell(type: string, payload?: unknown) {
     return window.desktop.call('tell', feedId, type, payload)
@@ -22,5 +29,5 @@ export function feedSession() {
     panel.value = undefined
     working.value = false
   }
-  return { preview, alerts, connection, prompt, panel, conversation, working, tell, reset }
+  return { preview, alerts, connection, prompt, panel, conversation, working, draft, attachments, tell, reset }
 }

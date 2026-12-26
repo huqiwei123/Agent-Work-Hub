@@ -20,6 +20,7 @@ import {
 } from './preferences'
 import { dayKey, type AppInfo, type Catalog, type Item, type PlanCategory, type UninstallOptions } from '../../packages/shared/model'
 const pages = ['home', 'widgetBoard', 'market', 'bot', 'folder']
+export type SplitEdge = 'left' | 'right' | 'top' | 'bottom'
 export const call = window.desktop.call
 export const signedOut = localStorage.getItem('awh:signedOut') === '1'
 export function setSignedOut(value: boolean) {
@@ -48,6 +49,33 @@ export const useHub = defineStore('hub', () => {
     readerOpen = ref(false),
     otherOpen = ref(false),
     mini = ref(false)
+  const split = ref<{ ids: [string, string]; axis: 'x' | 'y'; ratio: number }>()
+  const pair = computed(() => split.value?.ids.includes(active.value) ? split.value : undefined)
+  const companion = computed(() => pair.value?.ids.find(id => id !== active.value))
+  let previousApp = ''
+  function endSplit() {
+    split.value = undefined
+  }
+  function splitTab(id: string, edge: SplitEdge) {
+    const ids = dockedTabs.value
+    if (!ids.includes(id) || ids.length < 2) return
+    const first = edge === 'left' || edge === 'top'
+    const axis = edge === 'left' || edge === 'right' ? 'x' : 'y'
+    const other = pair.value?.ids.includes(id)
+      ? pair.value.ids.find(tab => tab !== id)
+      : pair.value?.ids[first ? 1 : 0] ??
+        [active.value, previousApp, ...ids].find(tab => tab !== id && ids.includes(tab))
+    if (!other) return
+    const ratio = pair.value?.axis === axis ? pair.value.ratio : 0.5
+    split.value = { ids: first ? [id, other] : [other, id], axis, ratio }
+    navigate(id)
+  }
+  watch(dockedTabs, ids => {
+    if (split.value?.ids.some(id => !ids.includes(id))) endSplit()
+  })
+  watch(() => active.value === feedId || companion.value === feedId, visible => {
+    if (!visible && !detached.value.has(feedId) && isFeed(find(feedId))) void feed.tell('hidden')
+  })
   const rightOpen = computed({
     get: () => active.value === 'plan' ? planOpen.value : active.value === 'reader' ? readerOpen.value : otherOpen.value,
     set(open: boolean) {
@@ -234,7 +262,8 @@ export const useHub = defineStore('hub', () => {
     issues.value = c.issues
     root.value = c.root
     tabs.value = tabs.value.filter(enabled)
-    if (!pages.includes(active.value) && !enabled(active.value)) navigate('market')
+    if (!pages.includes(active.value) && !enabled(active.value))
+      navigate(companion.value && enabled(companion.value) ? companion.value : 'market')
     if (pinnedTabs.value.some(id => !enabled(id)))
       await savePinnedTabs(pinnedTabs.value.filter(enabled))
     await Promise.all([...Object.keys(items.value), 'routine'].map(refresh))
@@ -303,7 +332,7 @@ export const useHub = defineStore('hub', () => {
       void call('appWindow', id).catch(fail)
       return
     }
-    if (active.value === feedId && id !== feedId && !detached.value.has(feedId) && isFeed(find(feedId))) void feed.tell('hidden')
+    if (active.value !== id && dockedTabs.value.includes(active.value)) previousApp = active.value
     active.value = id
     if (root.value) {
       try {
@@ -344,6 +373,7 @@ export const useHub = defineStore('hub', () => {
     }).catch(fail)
   }
   function neighbor(remaining: string[]) {
+    if (companion.value && remaining.includes(companion.value)) return companion.value
     const before = tabs.value.slice(0, tabs.value.indexOf(active.value))
     return before.findLast(id => remaining.includes(id)) ?? remaining[0] ?? 'home'
   }
@@ -362,7 +392,10 @@ export const useHub = defineStore('hub', () => {
     }
   }
   function appFailed(id: string) {
-    if (active.value === id && pinnedTabs.value.includes(id)) navigate('home')
+    if (pinnedTabs.value.includes(id)) {
+      if (active.value === id) navigate(companion.value ?? 'home')
+      if (split.value?.ids.includes(id)) endSplit()
+    }
     closeTabs([id])
   }
   async function openFeed(type: string, payload?: string) {
@@ -452,6 +485,7 @@ export const useHub = defineStore('hub', () => {
   window.desktop.listen(async ({ type, payload }) => {
     try {
       if (type === 'catalog') await applyCatalog(payload)
+      if (type === 'pane-focus' && payload === companion.value && !modal.value && !page.value) navigate(payload)
       if (type === 'app-window') {
         const { id } = payload
         if (payload.detached) {
@@ -478,7 +512,7 @@ export const useHub = defineStore('hub', () => {
         toast('应用停止响应，请重新打开')
       }
       if (type === 'shortcut') keyboard(payload)
-      if (type === 'open-browser' && (active.value === payload || (!modal.value && detached.value.has(payload))) && !page.value && find('browser')?.builtin)
+      if (type === 'open-browser' && (active.value === payload || companion.value === payload || (!modal.value && detached.value.has(payload))) && !page.value && find('browser')?.builtin)
         navigate('browser')
       if (type === 'action') {
         const { id, type: action, data } = payload
@@ -488,7 +522,7 @@ export const useHub = defineStore('hub', () => {
         if (detached.value.has(id) && (modal.value || page.value) &&
             ['edit', 'newTodo', 'timelineTask', 'open-bookmarks', 'open-vault', 'open-whiteboard'].includes(action))
           return toast('请先完成主窗口中的操作')
-        const visible = active.value === id || detached.value.has(id)
+        const visible = active.value === id || companion.value === id || detached.value.has(id)
         if (id === 'browser' && action === 'open-vault' && visible && find('vault')?.builtin)
           navigate('vault')
         if (id === 'browser' && action === 'open-bookmarks' && visible && find('bookmarks')?.builtin)
@@ -558,6 +592,10 @@ export const useHub = defineStore('hub', () => {
     active,
     tabs,
     dockedTabs,
+    pair,
+    companion,
+    splitTab,
+    endSplit,
     pinnedTabs,
     modal,
     rightOpen,

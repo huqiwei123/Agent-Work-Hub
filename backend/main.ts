@@ -159,6 +159,7 @@ async function start() {
   win.webContents.on('did-start-navigation', (event) => {
     if (!event.isMainFrame || event.isSameDocument) return
     backup = undefined
+    views.splitPreview()
     feed.reset()
     connections.reset()
     void request('cancelAll').catch(() => {})
@@ -261,7 +262,9 @@ async function start() {
         if (id === 'browser' && views.entries.get(id)?.info.builtin) views.browser.open()
         return
       case 'place':
-        return views.place(id, data)
+        return views.place(id, data, value)
+      case 'splitPreview':
+        return views.splitPreview(id)
       case 'appWindow':
         return views.openWindow(id)
       case 'navigate':

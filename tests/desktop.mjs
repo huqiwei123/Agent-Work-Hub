@@ -1,5 +1,6 @@
 import { _electron as electron } from 'playwright-core'
 import { detach, dock } from './detach.mjs'
+import { verifySplit } from './split.mjs'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import assert from 'node:assert/strict'
@@ -1091,7 +1092,9 @@ async function verifyTabMenu() {
   await move(last, order.at(-2), 'after')
   assert.deepEqual(await titles(), order)
   assert.equal(await page.locator('header .tab.live .cut').innerText(), '工作规划')
+  await verifySplit(app, page, '组件时钟')
   const windowId = await detach(app, page, '习惯打卡')
+  assert.equal(await page.locator('.split-divider').count(), 0)
   assert.equal(await page.locator('header .tab.live .cut').innerText(), '工作规划')
   await dock(app, page, windowId, '习惯打卡')
   await pin.waitFor()

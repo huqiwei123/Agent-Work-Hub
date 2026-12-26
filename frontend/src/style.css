@@ -30,7 +30,48 @@ main {
 .app-view {
   position: relative;
 }
-.app-view > img {
+.app-view[data-split] {
+  display: flex;
+  padding: 0;
+  overflow: hidden;
+}
+.app-view[data-split="y"] {
+  flex-direction: column;
+}
+.split-pane {
+  position: relative;
+  flex-basis: 0;
+  overflow: hidden;
+}
+.split-divider {
+  display: grid;
+  place-items: center;
+  flex: 0 0 10px;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+.split-divider::before {
+  content: '';
+  width: 4px;
+  height: 40px;
+  border-radius: 4px;
+  background: currentColor;
+  opacity: 0.35;
+}
+[data-split="y"] > .split-divider {
+  cursor: row-resize;
+}
+[data-split="y"] > .split-divider::before {
+  width: 40px;
+  height: 4px;
+}
+.split-divider:is(:hover, :active, :focus-visible)::before {
+  background: var(--blue);
+  opacity: 1;
+}
+.app-view > img,
+.split-pane > img {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -209,8 +250,11 @@ dialog,
 .tab.pulling {
   cursor: grabbing;
 }
+.tab.paired {
+  box-shadow: inset 0 -2px var(--blue);
+}
 .tab.pulling::after {
-  content: '松开独立显示';
+  content: attr(data-hint);
   position: absolute;
   inset: 0;
   display: grid;

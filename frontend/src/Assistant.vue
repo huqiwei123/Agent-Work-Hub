@@ -84,7 +84,7 @@ watch(
     following = true
     nextTick(() => {
       scroll()
-      input.value?.focus()
+      if (!props.compact || !s.pair || document.hasFocus()) input.value?.focus()
     })
   },
   { immediate: true }

@@ -11,7 +11,7 @@ import PlanBacklog from './PlanBacklog.vue'
 import ReaderAnnotations from './ReaderAnnotations.vue'
 import PomodoroConfig from './PomodoroConfig.vue'
 import Assistant from './Assistant.vue'
-import { useHub } from './store'
+import { icon, useHub } from './store'
 
 const s = useHub()
 const agent = useAgent()
@@ -49,6 +49,16 @@ const tabs = computed<Tab[]>(() => {
 defineExpose({ hasTabs: computed(() => tabs.value.length > 0) })
 const selected = reactive<Record<string, Tab>>({})
 const current = computed(() => tabs.value.includes(selected[s.active]) ? selected[s.active] : tabs.value[0])
+const splitAgents = computed(() => {
+  const ids = s.pair?.ids
+  return ids?.every(id => s.find(id)?.assistant) ? ids : undefined
+})
+function selectAgent(id: string) {
+  if (id === s.active) return
+  s.navigate(id)
+  selected[id] = 'assistant'
+  s.rightOpen = true
+}
 watch(() => s.token, () => { if (app.value) selected[s.active] = 'assistant' })
 watch(() => s.feed.panel, tab => {
   if (tab && isFeed(app.value)) {
@@ -95,6 +105,22 @@ function moveTab(event: KeyboardEvent) {
         </button>
       </GlassTrack>
     </div>
+    <GlassTrack
+      v-if="s.rightOpen && current === 'assistant' && splitAgents"
+      class="split-agents segments"
+      aria-label="选择分屏智能体"
+    >
+      <button
+        v-for="id in splitAgents"
+        :key="id"
+        :aria-pressed="s.active === id"
+        :title="s.find(id)?.name + '智能体'"
+        @click="selectAgent(id)"
+      >
+        <img class="app-icon" :src="icon(id)" width="18" alt="" />
+        <span class="cut">{{ s.find(id)?.name }}</span>
+      </button>
+    </GlassTrack>
     <div
       v-for="tab in tabs"
       v-show="current === tab"
@@ -109,13 +135,29 @@ function moveTab(event: KeyboardEvent) {
         <PlanBacklog v-else-if="tab === 'backlog'" />
         <ReaderAnnotations v-else-if="tab === 'notes'" :notes="notes" />
         <PomodoroConfig v-else-if="tab === 'pomodoro'" :key="app.hash" :id="app.id" :settings="timers[app.hash]" />
-        <Assistant v-else-if="tab === 'assistant' && agent.loaded" compact />
+        <Assistant v-else-if="tab === 'assistant' && agent.loaded" :key="app.id" compact />
       </template>
     </div>
   </aside>
 </template>
 
 <style scoped>
+.split-agents {
+  flex: none;
+  margin: 10px 16px 0;
+  padding: 3px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--secondary) 9%, transparent);
+}
+.split-agents > button {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  font-size: 13px;
+}
 .tools > button {
   display: flex;
   align-items: center;

@@ -1,4 +1,4 @@
-import { BaseWindow, BrowserWindow, WebContentsView, clipboard, dialog, ipcMain, powerMonitor, screen, session, type WebContents } from 'electron'
+import { BaseWindow, BrowserWindow, View, WebContentsView, clipboard, dialog, ipcMain, powerMonitor, screen, session, type WebContents } from 'electron'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -37,6 +37,7 @@ type Entry = {
   queue: Array<{ type: string; payload: unknown }>
 }
 type Request = (method: string, ...args: any[]) => Promise<any>
+type Pane = { id: string; rect: Bounds }
 export class AppViews {
   readonly browser: Browser
   private theme: 'light' | 'dark' = 'light'
@@ -50,7 +51,10 @@ export class AppViews {
   }
   entries = new Map<string, Entry>()
   private window: BrowserWindow
-  private reading?: { view: WebContentsView; rect: Bounds; enteredFullscreen: boolean }
+  private primary?: Pane
+  private secondary?: Pane
+  private preview?: View
+  private reading?: { view: WebContentsView; enteredFullscreen: boolean }
   private request: Request
   private emit: (type: string, payload: any) => void
   constructor(win: BrowserWindow, request: Request, emit: (type: string, payload: any) => void, root: string, connections: Connections,
@@ -60,7 +64,8 @@ export class AppViews {
     this.emit = emit
     this.browser = new Browser(win, browserSession(root),
       state => this.tell('browser', 'browser-state', state),
-      login => void this.reviewLogin(login).catch(() => emit('error', '无法打开密码箱，未保存此次登录')))
+      login => void this.reviewLogin(login).catch(() => emit('error', '无法打开密码箱，未保存此次登录')),
+      () => this.activatePane('browser'))
     const lock = () => {
       this.tell('vault', 'lock', null)
       this.tell('notebook', 'lock', null)
@@ -242,8 +247,8 @@ export class AppViews {
         }
         if (data === true && !this.reading) {
           const enteredFullscreen = win.isVisible() && !win.isFullScreen() && !(process.platform === 'darwin' && win.isSimpleFullScreen())
-          this.reading = { view: entry.view, rect: entry.view.getBounds(), enteredFullscreen }
-          this.fitReader()
+          this.reading = { view: entry.view, enteredFullscreen }
+          this.layoutApps()
           if (enteredFullscreen) this.setReaderFullscreen(true)
         } else if (data === false) this.exitReading()
       } else if (type === 'assistant-result') {
@@ -309,7 +314,7 @@ export class AppViews {
   }
   active(id: string, hash: string) {
     const entry = this.entries.get(id)
-    if (!entry || entry.info.hash !== hash || !entry.view.getVisible())
+    if (!entry || entry.info.hash !== hash || !entry.view.getVisible() || this.secondary?.id === id)
       throw Error('请在对应应用的助手侧栏中操作。')
     return entry
   }
@@ -381,9 +386,9 @@ export class AppViews {
   }
   private exitReading() {
     if (!this.reading) return
-    const { view, rect, enteredFullscreen } = this.reading
+    const { view, enteredFullscreen } = this.reading
     this.reading = undefined
-    view.setBounds(rect)
+    this.layoutApps()
     if (!view.webContents.isDestroyed()) this.tell('reader', 'exit-fullscreen', null)
     if (enteredFullscreen) this.setReaderFullscreen(false)
   }
@@ -465,17 +470,38 @@ export class AppViews {
       if (!apps.some((a) => a.enabled && a.id === key && a.hash === info.hash)) this.close(key)
     }
   }
-  place(id: string, rect?: Bounds) {
-    if (this.reading) {
-      if (id === 'reader' && rect) {
-        this.reading.rect = rect
-        return
-      }
-      this.exitReading()
+  // Native app views sit above the host DOM, including during pointer capture.
+  splitPreview(rect?: Bounds) {
+    if (!rect) {
+      if (this.preview) this.window.contentView.removeChildView(this.preview)
+      this.preview = undefined
+      return
     }
+    if (!this.preview) {
+      this.preview = new View()
+      this.preview.setBackgroundColor('#407dff55')
+      this.preview.setBorderRadius(12)
+      this.window.contentView.addChildView(this.preview)
+    }
+    this.preview.setBounds(rect)
+  }
+  private activatePane(id: string) {
+    if (this.secondary?.id !== id || this.reading || this.entries.get(id)?.window) return
+    this.emit('pane-focus', id)
+  }
+  place(id: string, rect?: Bounds, other?: Pane) {
+    this.primary = rect ? { id, rect } : undefined
+    this.secondary = rect ? other : undefined
+    if (this.reading && this.primary?.id !== 'reader') return this.exitReading()
+    this.layoutApps()
+  }
+  private layoutApps() {
     for (const [key, entry] of this.entries) {
-      if (!entry.window) this.layout(entry, key === id ? rect : undefined)
+      if (entry.window || this.reading?.view === entry.view) continue
+      const pane = key === this.primary?.id ? this.primary : key === this.secondary?.id ? this.secondary : undefined
+      this.layout(entry, this.reading ? undefined : pane?.rect)
     }
+    this.fitReader()
   }
   private layout(entry: Entry, rect?: Bounds) {
     const { view, info } = entry
@@ -561,7 +587,11 @@ export class AppViews {
     wc.setWindowOpenHandler(() => ({ action: 'deny' }))
     wc.on('will-navigate', (e) => e.preventDefault())
     wc.on('will-attach-webview', (e) => e.preventDefault())
+    wc.on('before-mouse-event', (_, mouse) => {
+      if (mouse.type === 'mouseDown') this.activatePane(id)
+    })
     wc.on('before-input-event', (e, k) => {
+      if (k.type === 'keyDown') this.activatePane(id)
       if ((videos || feed || isCreativeApp(info) || (!info.builtin && this.entries.get(id)?.customNavigation) ||
           (info.builtin && ['routine', 'notebook', 'browser', 'bookmarks', 'vault'].includes(id))) && k.key === 'Escape') return
       if (k.type === 'keyDown' && ((k.control && k.key.toLowerCase() === 'k') || k.key === 'Escape')) {

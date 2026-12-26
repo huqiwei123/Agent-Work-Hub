@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import type { ChatAttachment } from '../../packages/shared/agent'
+import { computed, ref, toRef } from 'vue'
 import I from '../../packages/ui/Icon.vue'
 import Portrait from '../../packages/ui/FeedPortrait.vue'
 import { call, useHub } from './store'
@@ -10,16 +9,12 @@ import ChatAttachments from './ChatAttachments.vue'
 defineProps<{ tab: string }>()
 const s = useHub()
 const a = computed(() => s.feed.preview?.author)
-const input = ref('')
+const input = toRef(s.feed, 'draft')
 const field = ref<HTMLInputElement>()
 const dictating = ref(false)
-const attachments = ref<ChatAttachment[]>([])
+const attachments = toRef(s.feed, 'attachments')
 const drops = ref<InstanceType<typeof ChatAttachments>>()
 const confirming = ref(false)
-watch(() => s.feed.conversation, () => {
-  attachments.value = []
-  input.value = ''
-})
 async function send() {
   if (dictating.value || drops.value?.busy || confirming.value) return
   if (!s.model.id) {
