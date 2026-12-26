@@ -465,9 +465,6 @@ function retry(index: number) {
               </span>
             </div>
           </ChatAttachments>
-          <div v-if="reader && a.reading" class="reading-notice">
-            提问时发送全文{{ a.reading.pictures ? '和配图（' + a.reading.pictures + ' 张）' : '' }}
-          </div>
           <textarea
             ref="input"
             rows="2"
@@ -795,10 +792,6 @@ h2 {
 }
 .small .compose {
   padding: 10px;
-}
-.reading-notice {
-  color: var(--muted);
-  font-size: 12px;
 }
 .bubble .article-quote {
   display: -webkit-box;
