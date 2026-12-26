@@ -5,6 +5,7 @@ import I from '../../packages/ui/Icon.vue'
 import { useHub, call } from './store'
 import { confirmReference, errorText, useAgent } from './agent'
 import ChatHistory from './ChatHistory.vue'
+import AssistantBadge from './AssistantBadge.vue'
 import { type LibraryFile, type Source, contextLimit, sourceName } from '../../packages/shared/agent'
 import TaskProposal from './TaskProposal.vue'
 import RoutineProposal from './RoutineProposal.vue'
@@ -281,7 +282,8 @@ function retry(index: number) {
           @close="closePicker()"
         />
         <div v-else-if="welcome" class="greeting">
-          <I name="spark" class="blue" :size="compact ? 28 : 48" />
+          <AssistantBadge v-if="compact && s.activeApp" :app="s.activeApp" :size="42" icon-only />
+          <I v-else name="spark" class="blue" :size="48" />
           <h2 v-if="reader">{{ !a.reading ? '打开一篇文章开始提问' : a.reading.selection ? '想了解这段话的什么？' : '想了解这篇文章的什么？' }}</h2>
           <h2 v-else-if="whiteboard">想画点什么？</h2>
           <h2 v-else-if="mapTools.length">想把什么画成导图？</h2>
@@ -333,7 +335,8 @@ function retry(index: number) {
               {{ msg.ask }}
             </div>
             <div class="reply r">
-              <I class="blue" name="spark" :size="20" />{{ reader ? '阅读助手' : compact ? appName + '助手' : 'AWH 助手' }}
+              <AssistantBadge v-if="compact && s.activeApp" :app="s.activeApp" />
+              <template v-else><I class="blue" name="spark" :size="20" />AWH 助手</template>
               <span v-if="msg.model" class="cut muted" :title="msg.model">{{ msg.model }}</span>
               <time class="muted">{{ new Date(msg.time).toTimeString().slice(0, 5) }}</time>
             </div>
@@ -612,7 +615,7 @@ h2 {
 .reply {
   font-size: 15px;
 }
-.reply span,
+.reply span.muted,
 .reply time {
   font-size: 12px;
   font-weight: 400;

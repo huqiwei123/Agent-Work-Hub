@@ -5,6 +5,7 @@ import Portrait from '../../packages/ui/FeedPortrait.vue'
 import { call, useHub } from './store'
 import VoiceInput from './VoiceInput.vue'
 import ChatAttachments from './ChatAttachments.vue'
+import AssistantBadge from './AssistantBadge.vue'
 
 defineProps<{ tab: string }>()
 const s = useHub()
@@ -87,12 +88,14 @@ async function send() {
       ><button class="sm" @click="s.show('model')"><I name="settings" :size="15" />模型设置</button>
     </div>
     <div class="scroll sp" role="log">
-      <button class="btn" v-if="!s.feed.conversation.length" @click="s.openFeed('summary')">
-        今日摘要
-      </button>
+      <div v-if="!s.feed.conversation.length && s.activeApp" class="greeting">
+        <AssistantBadge :app="s.activeApp" :size="42" icon-only />
+        <h2>想了解哪些动态？</h2>
+        <button class="btn" @click="s.openFeed('summary')">今日摘要</button>
+      </div>
       <section v-for="(msg, index) in s.feed.conversation" :key="index">
         <p class="question">{{ msg.question }}</p>
-        <strong><I name="spark" class="blue" /> X 订阅助手</strong>
+        <strong v-if="s.activeApp"><AssistantBadge :app="s.activeApp" /></strong>
         <p>{{ msg.reply || '正在生成…' }}</p>
         <button
           class="src"
@@ -140,6 +143,17 @@ async function send() {
   min-height: 0;
   flex-direction: column;
   gap: 18px;
+}
+.greeting {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.greeting h2 {
+  font-size: 18px;
+  margin: 14px 0 19px;
 }
 .question {
   background: var(--tint);

@@ -11,7 +11,8 @@ import PlanBacklog from './PlanBacklog.vue'
 import ReaderAnnotations from './ReaderAnnotations.vue'
 import PomodoroConfig from './PomodoroConfig.vue'
 import Assistant from './Assistant.vue'
-import { icon, useHub } from './store'
+import AssistantBadge from './AssistantBadge.vue'
+import { useHub } from './store'
 
 const s = useHub()
 const agent = useAgent()
@@ -34,9 +35,8 @@ const labels = {
   backlog: '待安排',
   notes: '标注',
   pomodoro: '配置',
-  assistant: 'AI 助手',
 }
-type Tab = keyof typeof labels
+type Tab = keyof typeof labels | 'assistant'
 const tabs = computed<Tab[]>(() => {
   const result: Tab[] = []
   if (isFeed(app.value)) result.push('profile')
@@ -50,8 +50,9 @@ defineExpose({ hasTabs: computed(() => tabs.value.length > 0) })
 const selected = reactive<Record<string, Tab>>({})
 const current = computed(() => tabs.value.includes(selected[s.active]) ? selected[s.active] : tabs.value[0])
 const splitAgents = computed(() => {
-  const ids = s.pair?.ids
-  return ids?.every(id => s.find(id)?.assistant) ? ids : undefined
+  if (!s.pair) return
+  const [first, second] = s.pair.ids.map(id => s.find(id))
+  if (first?.assistant && second?.assistant) return [first, second]
 })
 function selectAgent(id: string) {
   if (id === s.active) return
@@ -97,11 +98,12 @@ function moveTab(event: KeyboardEvent) {
           :tabindex="current === tab ? 0 : -1"
           @click="selected[s.active] = tab"
         >
-          <I v-if="tab === 'assistant'" name="spark" :size="16" />
-          <I v-if="tab === 'notes'" name="edit" :size="16" />
-          <I v-if="tab === 'pomodoro'" name="settings" :size="16" />
-          <template v-if="tab === 'assistant' && agent.tools.some(t => typeof t !== 'string' && t.preview === 'mindmap')">{{ app.name }} 智能体</template>
-          <template v-else>{{ tab === 'assistant' && app.builtin && app.id === 'reader' ? '阅读助手' : labels[tab] }}</template>
+          <AssistantBadge v-if="tab === 'assistant'" :app="app" :size="18" />
+          <template v-else>
+            <I v-if="tab === 'notes'" name="edit" :size="16" />
+            <I v-if="tab === 'pomodoro'" name="settings" :size="16" />
+            {{ labels[tab] }}
+          </template>
         </button>
       </GlassTrack>
     </div>
@@ -111,14 +113,12 @@ function moveTab(event: KeyboardEvent) {
       aria-label="选择分屏智能体"
     >
       <button
-        v-for="id in splitAgents"
-        :key="id"
-        :aria-pressed="s.active === id"
-        :title="s.find(id)?.name + '智能体'"
-        @click="selectAgent(id)"
+        v-for="item in splitAgents"
+        :key="item.id"
+        :aria-pressed="s.active === item.id"
+        @click="selectAgent(item.id)"
       >
-        <img class="app-icon" :src="icon(id)" width="18" alt="" />
-        <span class="cut">{{ s.find(id)?.name }}</span>
+        <AssistantBadge :app="item" :size="18" />
       </button>
     </GlassTrack>
     <div
@@ -162,6 +162,9 @@ function moveTab(event: KeyboardEvent) {
   display: flex;
   align-items: center;
   justify-content: center;
+  min-width: 0;
+  max-width: 100%;
+  flex-shrink: 1;
   gap: 5px;
   color: var(--secondary);
   font-size: 13px;
