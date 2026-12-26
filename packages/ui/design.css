@@ -651,7 +651,7 @@ p {
   margin-top: 24px;
 }
 .drawer {
-  width: clamp(342px, 29vw, 465px);
+  width: clamp(342px, round(29vw, 1px), 465px);
   border-left: 1px solid var(--border);
   display: flex;
   flex-direction: column;

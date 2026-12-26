@@ -51,14 +51,16 @@ const selected = reactive<Record<string, Tab>>({})
 const current = computed(() => tabs.value.includes(selected[s.active]) ? selected[s.active] : tabs.value[0])
 
 const drawer = shallowRef<HTMLElement>()
-const outlineMode = computed(() => s.active === 'notebook' && current.value !== 'assistant')
-const widthKey = computed(() => outlineMode.value ? 'awh:outlineWidth' : 'awh:rightSidebarWidth')
+const widthKey = computed(() => s.pair ? 'awh:splitSidebarWidth' : 'awh:rightSidebarWidth:' + s.active)
 const preferred = shallowRef(0)
 const actual = shallowRef(342)
 const available = shallowRef(window.innerWidth)
-const minimum = computed(() => outlineMode.value ? 210 : 320)
-const maximum = computed(() => Math.max(minimum.value, Math.min(640, Math.floor(available.value / 2))))
-watch(widthKey, key => { preferred.value = Number(localStorage.getItem(key)) || 0 }, { immediate: true })
+const minimum = 320
+const maximum = computed(() => Math.max(minimum, Math.min(640, Math.floor(available.value / 2))))
+watch(widthKey, key => {
+  const oldOutline = !s.pair && s.active === 'notebook' ? localStorage.getItem('awh:outlineWidth') : null
+  preferred.value = Number(localStorage.getItem(key) ?? oldOutline ?? localStorage.getItem('awh:rightSidebarWidth')) || 0
+}, { immediate: true })
 watch(drawer, (el, _, cleanup) => {
   if (!el) return
   const work = el.parentElement!
@@ -71,12 +73,12 @@ watch(drawer, (el, _, cleanup) => {
   cleanup(() => observer.disconnect())
 })
 function clampWidth(value: number) {
-  return Math.min(maximum.value, Math.max(minimum.value, Math.round(value)))
+  return Math.min(maximum.value, Math.max(minimum, Math.round(value)))
 }
 function saveWidth(value?: number) {
   preferred.value = value === undefined ? 0 : clampWidth(value)
-  if (preferred.value) localStorage.setItem(widthKey.value, String(preferred.value))
-  else localStorage.removeItem(widthKey.value)
+  // Persist an explicit reset so a legacy width can't take effect again.
+  localStorage.setItem(widthKey.value, String(preferred.value))
 }
 function startResize(event: PointerEvent) {
   const handle = event.currentTarget as HTMLElement
