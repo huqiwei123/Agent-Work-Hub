@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import MarkdownIt from 'markdown-it'
+import { TextSelect } from 'lucide-vue-next'
 import I from '../../packages/ui/Icon.vue'
 import { useHub, call } from './store'
 import { confirmReference, errorText, useAgent } from './agent'
 import ChatHistory from './ChatHistory.vue'
-import { type LibraryFile, type Source, contextLimit, sourceName } from '../../packages/shared/agent'
+import { type LibraryFile, type Source, contextLimit, selectionLines, sourceName } from '../../packages/shared/agent'
 import TaskProposal from './TaskProposal.vue'
 import RoutineProposal from './RoutineProposal.vue'
 import BoardProposal from './BoardProposal.vue'
@@ -326,8 +327,9 @@ function retry(index: number) {
             <div class="bubble">
               <small v-if="msg.quote" class="article-quote muted">{{ msg.quote }}</small>
               <div v-if="msg.files.length" class="r refs">
-                <button v-for="f in msg.files" :key="f.path" :title="f.path" @click="openFile(f)">
-                  <I name="file" :size="15" class="blue" />{{ sourceName(f, msg.files) }}
+                <button v-for="f in msg.files" :key="f.path" class="chat-reference" :title="f.path" @click="openFile(f)">
+                  <I name="file" :size="15" /><span class="cut">{{ sourceName(f, msg.files) }}</span>
+                  <span v-if="f.selectedLines">已选 {{ f.selectedLines }} 行</span>
                 </button>
               </div>
               {{ msg.ask }}
@@ -432,38 +434,40 @@ function retry(index: number) {
         <form v-if="!reader || a.reading" class="compose" @submit.prevent="submit">
           <ComposerMenu v-if="match && !dictating" ref="menu" :key="match.token[0] + chat.connection"
             :token="match.token" :files="chat.files" :cli="cli" @choose="choose" />
-          <div v-if="reader && a.reading" class="reading-context">
-            <div class="cut" :title="a.reading.title">{{ a.reading.title }}</div>
-            <div class="muted">提问时发送全文{{ a.reading.pictures ? '和配图（' + a.reading.pictures + ' 张）' : '' }}</div>
-            <div v-if="a.reading.selection" class="r">
-              <span class="sp article-quote">{{ a.reading.selection }}</span>
-              <button type="button" title="清除选文" @click="call('tell', 'reader', 'reader-clear-selection')"><I name="close" :size="14" /></button>
-            </div>
-          </div>
-          <div v-if="chat.files.length" class="r refs">
-            <span v-for="f in chat.files" :key="f.id || f.path">
-              <button class="r cut" :title="f.path" @click="pick(f)" type="button">
-                <I name="file" :size="15" /><span class="cut">{{ sourceName(f, chat.files) }}</span>
-              </button>
-              <button
-                type="button"
-                title="固定到本对话"
-                :class="{ blue: f.pinned }"
-                @click="f.pinned = !f.pinned"
-              >
-                <I name="pin" :size="14" />
-              </button>
-              <button
-                type="button"
-                title="移除引用"
-                @click="removeFile(f)"
-              >
-                <I name="close" :size="14" />
-              </button>
-            </span>
-          </div>
           <ChatAttachments ref="drops" v-model="chat.attachments" @update:model-value="chat.warning = ''"
-            @ready="input?.focus()" />
+            @ready="input?.focus()">
+            <div v-if="reader && a.reading" class="reading-context">
+              <span class="chat-reference" :title="a.reading.title">
+                <I name="file" :size="15" />
+                <span class="cut">{{ a.reading.title }}</span>
+              </span>
+              <span v-if="a.reading.selection" class="chat-reference article-quote" :title="a.reading.selection">
+                <TextSelect :size="15" aria-hidden="true" />
+                已选 {{ selectionLines(a.reading.selection) }} 行
+                <button type="button" class="remove" title="清除选文" @click="call('tell', 'reader', 'reader-clear-selection')">
+                  <I name="close" :size="14" />
+                </button>
+              </span>
+            </div>
+            <div v-if="chat.files.length" class="refs">
+              <span v-for="f in chat.files" :key="f.id || f.path" class="chat-reference">
+                <button type="button" class="pin" title="固定到本对话" :aria-pressed="f.pinned" @click="f.pinned = !f.pinned">
+                  <I name="file" :size="15" />
+                  <I name="pin" :class="{ blue: f.pinned }" :size="15" />
+                </button>
+                <button type="button" class="r cut" :title="f.path" @click="pick(f)">
+                  <span class="cut">{{ sourceName(f, chat.files) }}</span>
+                  <span v-if="f.selectedLines">已选 {{ f.selectedLines }} 行</span>
+                </button>
+                <button type="button" class="remove" title="移除引用" :aria-label="'移除引用 ' + f.path" @click="removeFile(f)">
+                  <I name="close" :size="14" />
+                </button>
+              </span>
+            </div>
+          </ChatAttachments>
+          <div v-if="reader && a.reading" class="reading-notice">
+            提问时发送全文{{ a.reading.pictures ? '和配图（' + a.reading.pictures + ' 张）' : '' }}
+          </div>
           <textarea
             ref="input"
             rows="2"
@@ -739,49 +743,26 @@ h2 {
   background: white;
   border-radius: 2px;
 }
-.refs {
-  gap: 7px;
-  flex-wrap: wrap;
-  max-height: 100px;
-  overflow: auto;
+.compose .refs,
+.reading-context {
+  display: contents;
 }
-.refs > span,
-.refs > button {
-  display: flex;
+.chat-reference .r {
   gap: 5px;
-  align-items: center;
-  border-radius: 8px;
-  padding: 4px 9px;
-  background: var(--paper);
-  border: 1px solid var(--border);
-  font-size: 12.5px;
-  color: var(--secondary);
-  max-width: 100%;
 }
-.refs button {
-  overflow-wrap: anywhere;
-}
-.refs svg {
-  margin-right: 3px;
-}
-.compose .refs > span {
-  border-radius: 999px;
-  background: transparent;
-  font-weight: 600;
-  padding: 4px 8px;
-}
-.compose .refs button {
-  flex: none;
-}
-.compose .refs button:first-child {
-  flex-shrink: 1;
-  gap: 3px;
+.pin:is(:hover, :focus-visible, [aria-pressed="true"]) svg:first-child,
+.pin:not(:hover, :focus-visible, [aria-pressed="true"]) svg:last-child {
+  display: none;
 }
 .small > dialog {
   width: calc(100cqw - 24px);
   margin-right: 12px;
 }
 .bubble .refs {
+  gap: 6px;
+  flex-wrap: wrap;
+  max-height: 100px;
+  overflow: auto;
   margin-bottom: 8px;
 }
 .consent {
@@ -815,14 +796,11 @@ h2 {
 .small .compose {
   padding: 10px;
 }
-.reading-context {
-  min-width: 0;
+.reading-notice {
+  color: var(--muted);
   font-size: 12px;
-  line-height: 1.65;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--border);
 }
-.article-quote {
+.bubble .article-quote {
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;

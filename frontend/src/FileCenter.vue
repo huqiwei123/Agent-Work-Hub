@@ -6,7 +6,7 @@ import {
 } from 'lucide-vue-next'
 import I from '../../packages/ui/Icon.vue'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
-import { type FileLayout, type LibraryFile, type Source, sourceName, sourceSize } from '../../packages/shared/agent'
+import { type FileLayout, type LibraryFile, type Source, selectionLines, sourceName, sourceSize } from '../../packages/shared/agent'
 import { useHub, call } from './store'
 import { confirmReference, errorText, useAgent } from './agent'
 import ConfirmDialog from './ConfirmDialog.vue'
@@ -277,6 +277,7 @@ async function select(file: LibraryFile, part = false, event?: Event) {
     error.value = ''
     selected.value.push({
       id: file.id, path: file.name, image: !!data.image, version: data.version, start, end, pinned: pinned.value,
+      selectedLines: part ? selectionLines(data.text.slice(start, end)) : undefined,
     })
     await nextTick()
     checkbox?.closest('.entry')?.scrollIntoView({ block: 'nearest' })

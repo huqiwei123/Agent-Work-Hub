@@ -109,13 +109,15 @@ async function send() {
         </button>
       </section>
     </div>
-    <ChatAttachments ref="drops" v-model="attachments" @ready="field?.focus()" />
-    <form class="r fields" @submit.prevent="send">
-      <input v-show="!dictating" ref="field" class="sp" v-model="input" :readonly="confirming" placeholder="继续提问…" aria-label="继续提问" />
-      <VoiceInput v-if="!s.feed.working && !confirming" v-model="dictating" :field="field" />
-      <button v-show="!dictating" class="btn primary" :disabled="s.feed.working || drops?.busy || confirming || !input.trim()" title="发送">
-        <I name="arrow" />
-      </button>
+    <form class="compose" @submit.prevent="send">
+      <ChatAttachments ref="drops" v-model="attachments" @ready="field?.focus()" />
+      <div class="r fields">
+        <input v-show="!dictating" ref="field" class="sp" v-model="input" :readonly="confirming" placeholder="继续提问…" aria-label="继续提问" />
+        <VoiceInput v-if="!s.feed.working && !confirming" v-model="dictating" :field="field" />
+        <button v-show="!dictating" class="btn primary" :disabled="s.feed.working || drops?.busy || confirming || !input.trim()" title="发送">
+          <I name="arrow" />
+        </button>
+      </div>
     </form>
   </section>
 </template>
@@ -137,6 +139,19 @@ async function send() {
 }
 .profilebox .fields {
   margin-top: 25px;
+}
+.compose {
+  padding: 8px 10px;
+  border-color: var(--border);
+}
+.compose .fields {
+  color: inherit;
+}
+.compose .fields input {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  outline: none;
 }
 .feedchat {
   display: flex;

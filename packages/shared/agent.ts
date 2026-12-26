@@ -54,7 +54,11 @@ export type Source = {
   version: string
   start: number
   end: number
+  selectedLines?: number
   pinned: boolean
+}
+export function selectionLines(text: string) {
+  return text.replace(/(?:\r\n?|\n)$/, '').split(/\r\n?|\n/).length
 }
 export function sourceSize(file: Source) {
   return file.image ? '图片' : (file.end - file.start) + ' 字符'

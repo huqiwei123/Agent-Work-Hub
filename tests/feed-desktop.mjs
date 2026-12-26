@@ -538,7 +538,7 @@ try {
     dataTransfer.items.add(new File([Uint8Array.from(atob('iVBORw0KGgo='), c => c.charCodeAt(0))], '对照.png'))
     el.dispatchEvent(new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }))
   })
-  await panel.locator('.attachment img').waitFor()
+  await panel.locator('form .chat-reference.attachment img').waitFor()
   await panel.getByLabel('继续提问').fill('请对比')
   await panel.getByTitle('发送').click()
   await button(panel, '确认发送').click()
