@@ -21,11 +21,30 @@ export async function verifySplit(app, host, third) {
     await tab(name).locator('.app-icon').hover()
     await host.mouse.down()
     await host.mouse.move(box.x + box.width * u, box.y + box.height * v, { steps: 8 })
-    await host.locator('header .pulling[data-hint$="分屏"]').waitFor()
-    const preview = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].contentView.children
-      .some(v => !v.webContents && v.getVisible()))
-    assert.ok(await preview())
-    if (cancel) await host.keyboard.press('Escape')
+    await host.locator('header .pulling').waitFor()
+    assert.equal(await tab(name).evaluate(el => getComputedStyle(el, '::after').content), 'none')
+    const preview = () => app.evaluate(({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows()[0]
+      const frame = win.contentView.children.at(-1)
+      if (!frame?.getVisible() || !frame.webContents.getURL().startsWith('data:text/html,')) return
+      const { x, y, width, height } = frame.getBounds()
+      const zoom = win.webContents.getZoomFactor()
+      return { x: x / zoom, y: y / zoom, width: width / zoom, height: height / zoom }
+    })
+    let frame
+    for (let i = 0; i < 80 && !(frame = await preview()); i++) await delay(25)
+    assert.ok(frame)
+    const cx = (frame.x + frame.width / 2 - box.x) / box.width
+    const cy = (frame.y + frame.height / 2 - box.y) / box.height
+    assert.ok(u === 0.5 ? Math.abs(cx - 0.5) < 0.01 : (u - 0.5) * (cx - 0.5) > 0)
+    assert.ok(v === 0.5 ? Math.abs(cy - 0.5) < 0.01 : (v - 0.5) * (cy - 0.5) > 0)
+    if (cancel) {
+      await host.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+      assert.ok(!await preview())
+      await host.mouse.move(box.x + box.width * u, box.y + box.height * v)
+      assert.ok(await preview())
+      await host.keyboard.press('Escape')
+    }
     await host.mouse.up()
     assert.ok(!await preview())
   }

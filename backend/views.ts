@@ -1,4 +1,4 @@
-import { BaseWindow, BrowserWindow, View, WebContentsView, clipboard, dialog, ipcMain, powerMonitor, screen, session, type WebContents } from 'electron'
+import { BaseWindow, BrowserWindow, WebContentsView, clipboard, dialog, ipcMain, powerMonitor, screen, session, type WebContents } from 'electron'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -53,7 +53,7 @@ export class AppViews {
   private window: BrowserWindow
   private primary?: Pane
   private secondary?: Pane
-  private preview?: View
+  private preview?: WebContentsView
   private reading?: { view: WebContentsView; enteredFullscreen: boolean }
   private request: Request
   private emit: (type: string, payload: any) => void
@@ -470,20 +470,33 @@ export class AppViews {
       if (!apps.some((a) => a.enabled && a.id === key && a.hash === info.hash)) this.close(key)
     }
   }
-  // Native app views sit above the host DOM, including during pointer capture.
-  splitPreview(rect?: Bounds) {
+  // Use the same native layer as the apps, without reading or modifying their contents.
+  splitPreview(rect?: Bounds | null) {
     if (!rect) {
-      if (this.preview) this.window.contentView.removeChildView(this.preview)
-      this.preview = undefined
+      if (!this.preview) return
+      this.window.contentView.removeChildView(this.preview)
+      // Keep the frame ready while the pointer crosses the center of the workspace.
+      if (rect === undefined) {
+        this.preview.webContents.close({ waitForBeforeUnload: false })
+        this.preview = undefined
+      }
       return
     }
     if (!this.preview) {
-      this.preview = new View()
-      this.preview.setBackgroundColor('#407dff55')
-      this.preview.setBorderRadius(12)
-      this.window.contentView.addChildView(this.preview)
+      const frame = new WebContentsView({ webPreferences: { sandbox: true, javascript: false } })
+      frame.setBackgroundColor('#00000000')
+      frame.setBorderRadius(10)
+      const html = `<!doctype html><style>
+        html { height: 100%; border-radius: 10px; background: #4580ff30; box-shadow: inset 0 0 0 2px #598fff,
+          inset 0 0 0 3px #ffffff45, inset 0 0 24px #4486ff24; }
+      </style>`
+      void frame.webContents.loadURL('data:text/html,' + encodeURIComponent(html)).catch(() => {
+        if (this.preview === frame) this.splitPreview()
+      })
+      this.preview = frame
     }
     this.preview.setBounds(rect)
+    this.window.contentView.addChildView(this.preview)
   }
   private activatePane(id: string) {
     if (this.secondary?.id !== id || this.reading || this.entries.get(id)?.window) return

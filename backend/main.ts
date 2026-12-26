@@ -140,6 +140,7 @@ async function start() {
     emit('error', '本地服务已退出，请重启软件')
   })
   win.on('close', () => {
+    views.splitPreview()
     if (rememberBounds) {
       try {
         writeFileSync(boundsFile, JSON.stringify(win.getNormalBounds()))

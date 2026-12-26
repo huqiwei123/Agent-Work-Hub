@@ -98,8 +98,7 @@ async function openApp(id: string) {
   }
 }
 const pulling = ref('')
-const edge = ref<SplitEdge>()
-const edgeLabels = { left: '向左分屏', right: '向右分屏', top: '向上分屏', bottom: '向下分屏' }
+let edge: SplitEdge | undefined
 function bounds(x: number, y: number, width: number, height: number) {
   const scale = s.appearance.zoom / 100
   const left = Math.round(x * scale), top = Math.round(y * scale)
@@ -117,7 +116,7 @@ function previewEdge(e: PointerEvent) {
   const distance = Math.min(u, 1 - u, v, 1 - v)
   if (distance < 0 || distance > 0.25) return
   const side = distance === u ? 'left' : distance === 1 - u ? 'right' : distance === v ? 'top' : 'bottom'
-  if (edge.value !== side) {
+  if (edge !== side) {
     const horizontal = side === 'left' || side === 'right'
     const ratio = s.pair?.axis === (horizontal ? 'x' : 'y') ? s.pair.ratio : 0.5
     const dx = side === 'right' ? width * ratio : 0
@@ -127,10 +126,6 @@ function previewEdge(e: PointerEvent) {
     void call('splitPreview', bounds(x + dx + 6, y + dy + 6, w - 12, h - 12))
   }
   return side
-}
-function clearPreview() {
-  if (edge.value) void call('splitPreview')
-  edge.value = undefined
 }
 const marker = ref<{ index: number; side: 'before' | 'after' }>()
 let drag: { pointer: number; id: string; bar: DOMRect; x: number; y: number } | undefined
@@ -172,15 +167,16 @@ function moveTab(e: PointerEvent) {
   const outside = e.clientY < bar.top - 6 || e.clientY > bar.bottom + 6 ||
     e.clientX < bar.left - 6 || e.clientX > bar.right + 6
   pulling.value = outside ? id : ''
-  const side = outside && previewEdge(e)
-  if (side) edge.value = side
-  else clearPreview()
+  const side = outside ? previewEdge(e) : undefined
+  if (edge && !side) void call('splitPreview', null)
+  edge = side
   if (outside) marker.value = undefined
   else markTab((e.currentTarget as HTMLElement).parentElement!, e.clientX)
 }
 function cancelTab() {
   cancelAnimationFrame(scrollFrame)
-  clearPreview()
+  if (drag && suppressClick) void call('splitPreview')
+  edge = undefined
   drag = undefined
   pulling.value = ''
   marker.value = undefined
@@ -190,7 +186,7 @@ async function dropTab(e: PointerEvent) {
   moveTab(e)
   const { id } = drag
   const detach = !!pulling.value
-  const side = edge.value
+  const side = edge
   const target = marker.value
   cancelTab()
   if (target) return s.reorderTab(id, target.index)
@@ -440,7 +436,6 @@ onMounted(async () => {
             :key="id"
             class="tab"
             :class="[{ live: id === s.active, paired: id === s.companion, pulling: id === pulling }, marker?.index === index && marker.side]"
-            :data-hint="edge ? '松开' + edgeLabels[edge] : '松开独立显示'"
             @pointerdown="startTab($event, id)"
             @pointermove="moveTab"
             @pointerup="dropTab"
