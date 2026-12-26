@@ -177,9 +177,9 @@ async function remove(row: Session) {
         {{ filter ? '没有匹配的对话' : '暂无归档对话' }}
       </div>
     </div>
-    <div class="r settings">
+    <div v-if="!reader" class="r settings">
       <button
-        v-if="!reader" class="r sp"
+        class="r sp"
         :aria-label="archived ? '返回历史对话' : '已归档'"
         @click="toggleArchive"
       >
@@ -189,7 +189,7 @@ async function remove(row: Session) {
         <small v-if="!archived && archiveCount">{{ archiveCount }}</small>
       </button>
       <button class="r" title="模型连接" aria-label="模型连接" @click="s.show('model')">
-        <I name="settings" :size="17" /><span v-if="reader">模型连接</span>
+        <I name="settings" :size="17" />
       </button>
     </div>
   </aside>

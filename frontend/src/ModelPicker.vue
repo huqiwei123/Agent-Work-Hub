@@ -54,7 +54,7 @@ function open(event: ToggleEvent) {
   void browse(s.connections.find(c => c.id === chat.value.connection) ?? fallback)
   nextTick(() => {
     const active = panel.value?.querySelector<HTMLElement>('[aria-pressed="true"]')
-    const target = active ?? panel.value?.querySelector<HTMLElement>('button:enabled')
+    const target = active ?? panel.value?.querySelector<HTMLElement>('button:enabled') ?? panel.value
     target?.focus()
   })
 }
@@ -95,6 +95,7 @@ function move(event: KeyboardEvent) {
     :id="id"
     ref="panel"
     popover="auto"
+    tabindex="-1"
     class="menu-panel model-menu"
     :class="{ compact }"
     @toggle="open"
@@ -104,6 +105,7 @@ function move(event: KeyboardEvent) {
     <div class="columns">
       <div v-if="!started" class="column providers scroll">
         <div class="heading">提供商</div>
+        <p v-if="compact && !s.connections.length && !a.canSchedule">请先在「设置 → 模型连接」中配置模型。</p>
         <button
           v-for="row in s.connections"
           :key="row.id"
@@ -168,7 +170,7 @@ function move(event: KeyboardEvent) {
     <button v-if="started" type="button" class="r" @click="workshop ? emit('fresh') : a.start()">
       <I name="plus" :size="16" />新建对话以更换提供商
     </button>
-    <button type="button" class="r" @click="s.show('model')"><I name="settings" :size="16" />管理连接</button>
+    <button v-if="!compact" type="button" class="r" @click="s.show('model')"><I name="settings" :size="16" />管理连接</button>
   </div>
 </template>
 <style scoped>
@@ -200,6 +202,8 @@ function move(event: KeyboardEvent) {
 }
 .columns {
   display: flex;
+}
+.columns:not(:last-child) {
   border-bottom: 1px solid var(--border);
   padding-bottom: 6px;
   margin-bottom: 5px;

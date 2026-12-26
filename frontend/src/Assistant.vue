@@ -100,11 +100,6 @@ watch(
 )
 function pick(file?: Source) {
   match.value = undefined
-  if (props.compact) {
-    a.pendingPicker = true
-    a.enter(chat.value)
-    return
-  }
   focus.value = file
   picking.value = true
 }
@@ -234,9 +229,6 @@ function retry(index: number) {
     <div class="chat" :class="{ welcome }" :key="chat.id">
       <div v-if="compact" class="chat-tools r">
         <button class="sm" title="新对话" @click="a.start()"><I name="edit" :size="16" />新对话</button>
-        <button class="sm" title="模型设置" @click="s.show('model')">
-          <I name="settings" :size="16" />模型设置
-        </button>
         <template v-if="reader">
           <button title="本文对话" @click="history = !history"><I name="panel" :size="16" /></button>
           <template v-if="chat.messages.length">
@@ -254,7 +246,6 @@ function retry(index: number) {
             </div>
           </template>
         </template>
-        <button v-else title="在智能体中打开" @click="a.enter(chat)"><I name="expand" :size="16" /></button>
       </div>
       <div v-else class="toolbar r">
         <button title="切换会话列表" @click="history = !history"><I name="panel" /></button>
@@ -492,7 +483,7 @@ function retry(index: number) {
               v-if="!reader"
               class="folder"
               type="button"
-              :title="compact ? '在智能体中引用文件' : '引用文件'"
+              title="引用文件"
               @click="pick()"
             >
               <I name="folder" :size="19" />
@@ -524,7 +515,7 @@ function retry(index: number) {
             <button type="button" @click="chat.warning = ''">取消</button>
           </div>
           <div v-else-if="chat.warning">
-            {{ chat.warning }} <button type="button" class="blue" @click="s.show('model')">模型设置</button>
+            {{ chat.warning }} <button v-if="!compact" type="button" class="blue" @click="s.show('model')">模型设置</button>
           </div>
         </form>
       </div>
@@ -777,7 +768,8 @@ h2 {
   flex-shrink: 1;
   gap: 3px;
 }
-.small > dialog {
+.small > dialog,
+.small :deep(.files > dialog) {
   width: calc(100cqw - 24px);
   margin-right: 12px;
 }

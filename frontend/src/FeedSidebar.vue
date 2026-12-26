@@ -22,11 +22,7 @@ watch(() => s.feed.conversation, () => {
 })
 async function send() {
   if (dictating.value || drops.value?.busy || confirming.value) return
-  if (!s.model.id) {
-    s.show('model')
-    return
-  }
-  if (!input.value.trim() || s.feed.working) return
+  if (!s.model.id || !input.value.trim() || s.feed.working) return
   const rows = s.feed.conversation
   const question = input.value.trim()
   const files = attachments.value.map(file => ({ ...file }))
@@ -88,8 +84,6 @@ async function send() {
       <button class="sm" :disabled="s.feed.working || dictating || drops?.busy || confirming" @click="s.feed.conversation = []">
         <I name="edit" :size="15" />新对话
       </button>
-      <span class="sp"></span
-      ><button class="sm" @click="s.show('model')"><I name="settings" :size="15" />模型设置</button>
     </div>
     <div class="scroll sp" role="log">
       <button class="btn" v-if="!s.feed.conversation.length" @click="s.openFeed('summary')">
@@ -109,11 +103,12 @@ async function send() {
         </button>
       </section>
     </div>
+    <small v-if="!s.model.id" class="muted">请先在「设置 → 模型连接」中配置模型。</small>
     <ChatAttachments ref="drops" v-model="attachments" @ready="field?.focus()" />
     <form class="r fields" @submit.prevent="send">
       <input v-show="!dictating" ref="field" class="sp" v-model="input" :readonly="confirming" placeholder="继续提问…" aria-label="继续提问" />
       <VoiceInput v-if="!s.feed.working && !confirming" v-model="dictating" :field="field" />
-      <button v-show="!dictating" class="btn primary" :disabled="s.feed.working || drops?.busy || confirming || !input.trim()" title="发送">
+      <button v-show="!dictating" class="btn primary" :disabled="!s.model.id || s.feed.working || drops?.busy || confirming || !input.trim()" title="发送">
         <I name="arrow" />
       </button>
     </form>

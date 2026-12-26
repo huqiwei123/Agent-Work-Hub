@@ -386,6 +386,11 @@ async function verifyModelPreferences() {
   try {
     const pref = page.locator('.prefs')
     const url = 'http://127.0.0.1:' + server.address().port + '/v1/chat/completions'
+    async function openConnections() {
+      await click('.workspace')
+      await click('#user-menu button:has-text("设置")')
+      await pref.locator('nav').getByText('模型连接').click()
+    }
     async function saveAndExit() {
       await click('.prefs form .primary')
       await pref.locator('fieldset:enabled .primary:disabled').waitFor()
@@ -404,7 +409,7 @@ async function verifyModelPreferences() {
     await click('.tabs .tab:has-text("工作规划") button')
     await toggleRight()
     await sideTab('AI 助手').click()
-    await click('[title=模型设置]')
+    await openConnections()
     const address = pref.getByLabel(/服务地址 Base URL|完整请求地址/)
     await address.fill('https://api.deepseek.com')
     await pref.getByLabel('模型名称').fill('deepseek-flash')
@@ -434,7 +439,7 @@ async function verifyModelPreferences() {
     const shared = await send(2)
     assert.deepEqual(shared.slice(1), [first[1], { role: 'assistant', content: '测试回复1' }, first[1]])
     assert.equal(shared[0].content, role + '\n回复风格：先给结论\n分步骤说明\n职业：产品设计师\n' + context)
-    await click('[title=模型设置]')
+    await openConnections()
     await pref.getByLabel(/服务地址 Base URL|完整请求地址/).fill(url + '-changed')
     await saveAndExit()
     assert.deepEqual(await send(3), first)
