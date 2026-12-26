@@ -1055,7 +1055,7 @@ async function verifyTabMenu() {
       // Keep sorting even when Chromium releases capture over a different tab.
       const start = await tab(name).boundingBox()
       await page.mouse.move(start.x + 12, start.y + start.height / 2)
-      await tab(name).evaluate(el => el.releasePointerCapture(1))
+      await tab(name).locator('.tab-member').evaluate(el => el.releasePointerCapture(1))
     }
     await page.mouse.move(box.x + (side === 'before' ? 5 : box.width - 5), box.y + box.height / 2, { steps: 8 })
     await page.locator('header .tab.' + side).filter({ hasText: target }).waitFor()
@@ -1132,6 +1132,17 @@ async function verifyTabMenu() {
   await page.getByLabel('关闭习惯打卡').waitFor()
   await tab('习惯打卡').locator('.cut').click()
   await select('习惯打卡', '关闭所有标签页')
+  await page.locator('.hero').waitFor()
+  assert.deepEqual(await titles(), [])
+
+  await go('工作规划')
+  await go('习惯打卡')
+  const area = await page.locator('.app-view').boundingBox()
+  await tab('工作规划').locator('.cut').hover()
+  await page.mouse.down()
+  await page.mouse.move(area.x + 30, area.y + area.height / 2, { steps: 8 })
+  await page.mouse.up()
+  await page.getByLabel('关闭分屏标签页').click()
   await page.locator('.hero').waitFor()
   assert.deepEqual(await titles(), [])
 }

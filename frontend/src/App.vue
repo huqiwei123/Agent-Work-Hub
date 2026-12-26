@@ -158,7 +158,8 @@ onUnmounted(window.desktop.listen(({ type, payload }) => {
 }))
 function markTab(strip: HTMLElement, clientX: number) {
   if (!drag) return
-  const from = s.dockedTabs.indexOf(drag.id)
+  const { id } = drag
+  const from = s.tabGroups.findIndex(group => group.includes(id))
   let index = 0
   for (const [i, tab] of Array.from(strip.children).entries()) {
     if (i === from) continue
@@ -189,7 +190,7 @@ function moveTab(e: TabPoint) {
   if (edge && !side) void call('splitPreview', null)
   edge = side
   if (outside) marker.value = undefined
-  else markTab(drag.tab.parentElement!, e.clientX)
+  else markTab(drag.tab.closest<HTMLElement>('.tabs')!, e.clientX)
 }
 function cancelTab() {
   if (!drag) return
@@ -454,31 +455,43 @@ onMounted(async () => {
       <header @dblclick.self="call('max')">
         <GlassTrack v-if="s.ready && s.dockedTabs.length" class="tabs" aria-label="应用标签">
           <div
-            v-for="(id, index) in s.dockedTabs"
-            :key="id"
+            v-for="(group, index) in s.tabGroups"
+            :key="group[0]"
             class="tab"
-            :class="[{ live: id === s.active, paired: id === s.companion, pulling: id === pulling }, marker?.index === index && marker.side]"
-            @pointerdown="startTab($event, id)"
+            :class="[{ live: group.includes(s.active), pulling: group.includes(pulling) }, marker?.index === index && marker.side]"
             @dragstart.prevent
-            @click="(!$event.detail || !suppressClick) && go(id)"
-            @contextmenu.prevent="s.showTabMenu(id)"
           >
-            <button class="r" :aria-current="id === s.active ? 'page' : undefined">
-              <img class="app-icon" :src="icon(id)" width="16" alt="" draggable="false" />
-              <span class="cut">{{ title(id) }}</span>
-            </button>
-            <span
-              v-if="s.pinnedTabs.includes(id)"
-              class="tab-pin"
-              role="img"
-              aria-label="已固定"
-              title="已固定，右键可取消固定"
+            <div
+              v-for="id in group"
+              :key="id"
+              class="r tab-member"
+              @pointerdown="startTab($event, id)"
+              @click="(!$event.detail || !suppressClick) && go(id)"
+              @contextmenu.prevent="s.showTabMenu(id)"
             >
-              <I name="pin" :size="13" />
-            </span>
-            <button v-else :aria-label="'关闭' + title(id)" @pointerdown.stop @click.stop="s.closeTabs([id])">
-              <I name="close" :size="13" />
-            </button>
+              <button class="r" :aria-current="id === s.active ? 'page' : undefined">
+                <img class="app-icon" :src="icon(id)" width="16" alt="" draggable="false" />
+                <span class="cut">{{ title(id) }}</span>
+              </button>
+              <span
+                v-if="s.pinnedTabs.includes(id)"
+                class="tab-pin"
+                role="img"
+                aria-label="已固定"
+                title="已固定，右键可取消固定"
+              >
+                <I name="pin" :size="13" />
+              </span>
+              <button
+                v-if="id === group.at(-1) && group.some(app => !s.pinnedTabs.includes(app))"
+                class="tab-close"
+                :aria-label="group.length > 1 ? '关闭分屏标签页' : '关闭' + title(id)"
+                @pointerdown.stop
+                @click.stop="s.closeTabs(group)"
+              >
+                <I name="close" :size="13" />
+              </button>
+            </div>
           </div>
         </GlassTrack>
         <button title="打开应用" @click="s.show('search')"><I name="plus" :size="17" /></button>

@@ -52,6 +52,11 @@ export const useHub = defineStore('hub', () => {
   const split = ref<{ ids: [string, string]; axis: 'x' | 'y'; ratio: number }>()
   const pair = computed(() => split.value?.ids.includes(active.value) ? split.value : undefined)
   const companion = computed(() => pair.value?.ids.find(id => id !== active.value))
+  function tabGroup(id: string) {
+    return split.value?.ids.includes(id) ? split.value.ids : [id]
+  }
+  // Both panes share the same group, even while another tab is active.
+  const tabGroups = computed(() => [...new Set(dockedTabs.value.map(tabGroup))])
   let previousApp = ''
   function endSplit() {
     split.value = undefined
@@ -343,11 +348,12 @@ export const useHub = defineStore('hub', () => {
     }
   }
   function reorderTab(id: string, index: number) {
-    const order = dockedTabs.value.slice()
-    const from = order.indexOf(id)
+    const groups = tabGroups.value.slice()
+    const from = groups.findIndex(group => group.includes(id))
     if (from < 0 || from === index) return
-    order.splice(from, 1)
-    order.splice(index, 0, id)
+    const [group] = groups.splice(from, 1)
+    groups.splice(index, 0, group)
+    const order = groups.flat()
     // Detached windows retain their slots when they return.
     let i = 0
     tabs.value = tabs.value.map(tab => detached.value.has(tab) ? tab : order[i++])
@@ -366,9 +372,10 @@ export const useHub = defineStore('hub', () => {
   }
   function showTabMenu(id: string) {
     const closable = dockedTabs.value.filter(tab => !pinnedTabs.value.includes(tab))
+    const group = tabGroup(id)
     void call('tabMenu', id, {
       pinned: pinnedTabs.value.includes(id),
-      others: closable.some(tab => tab !== id),
+      others: closable.some(tab => !group.includes(tab)),
       all: closable.length > 0,
     }).catch(fail)
   }
@@ -378,8 +385,9 @@ export const useHub = defineStore('hub', () => {
     return before.findLast(id => remaining.includes(id)) ?? remaining[0] ?? 'home'
   }
   function closeTabs(ids: string[], keep?: string) {
+    const kept = keep ? tabGroup(keep) : []
     const closing = ids.filter(id =>
-      id !== keep && dockedTabs.value.includes(id) && !pinnedTabs.value.includes(id)
+      !kept.includes(id) && dockedTabs.value.includes(id) && !pinnedTabs.value.includes(id)
     )
     if (!closing.length) return
     const remaining = tabs.value.filter(id => !closing.includes(id))
@@ -592,6 +600,7 @@ export const useHub = defineStore('hub', () => {
     active,
     tabs,
     dockedTabs,
+    tabGroups,
     pair,
     companion,
     splitTab,

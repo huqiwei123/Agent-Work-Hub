@@ -2,7 +2,16 @@ import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
 
 export async function verifySplit(app, host, third) {
-  const tab = name => host.locator('header .tab').filter({ hasText: name })
+  const tabs = host.locator('header .tab')
+  const tab = name => host.locator('header .tab-member').filter({ hasText: name })
+  const count = await tabs.count()
+  async function checkGroup(first, second) {
+    assert.equal(await tabs.count(), count - 1)
+    const group = tabs.filter({ hasText: first })
+    assert.deepEqual(await group.locator('.cut').allTextContents(), [first, second])
+    assert.equal(await group.getByLabel('关闭分屏标签页').count(), 1)
+    assert.equal(await group.locator('.tab-member').last().evaluate(el => getComputedStyle(el, '::before').width), '1px')
+  }
   const area = host.locator('.app-view')
   const handle = host.getByRole('separator', { name: '调整分屏比例' })
   async function visible(count) {
@@ -37,7 +46,7 @@ export async function verifySplit(app, host, third) {
     if (native) await send('mouseMove')
     else await host.mouse.move(point.x, point.y, { steps: 8 })
     await host.locator('header .pulling').waitFor()
-    assert.equal(await tab(name).evaluate(el => getComputedStyle(el, '::after').content), 'none')
+    assert.equal(await tab(name).evaluate(el => getComputedStyle(el.closest('.tab'), '::after').content), 'none')
     const preview = () => app.evaluate(({ BrowserWindow }) => {
       const win = BrowserWindow.getAllWindows()[0]
       const frame = win.contentView.children.at(-1)
@@ -80,6 +89,11 @@ export async function verifySplit(app, host, third) {
   const [plan] = await visible(1)
   await drop('习惯打卡', 0.95, 0.5, false, true)
   await handle.waitFor()
+  await checkGroup('工作规划', '习惯打卡')
+  await tab(third).click()
+  await checkGroup('工作规划', '习惯打卡')
+  await tab('习惯打卡').click()
+  await handle.waitFor()
   const [left, right] = (await visible(2)).sort((a, b) => a.x - b.x)
   assert.equal(left.id, plan.id)
   assert.ok(left.x + left.width < right.x && left.y === right.y)
@@ -113,6 +127,7 @@ export async function verifySplit(app, host, third) {
   assert.equal((await visible(2)).find(p => p.id === plan.id).x, left.x)
   await drop('工作规划', 0.5, 0.05)
   await host.locator('[data-split="y"]').waitFor()
+  await checkGroup('工作规划', '习惯打卡')
   const [top, bottom] = (await visible(2)).sort((a, b) => a.y - b.y)
   assert.equal(top.id, plan.id)
   assert.equal(bottom.id, right.id)
@@ -121,12 +136,15 @@ export async function verifySplit(app, host, third) {
   assert.ok((await visible(2)).find(p => p.id === plan.id).height < top.height - 30)
   await drop(third, 0.5, 0.95)
   await tab(third).locator('[aria-current]').waitFor()
+  await checkGroup('工作规划', third)
   const replaced = await visible(2)
   assert.ok(replaced.some(p => p.id === plan.id) && !replaced.some(p => p.id === right.id))
   await tab('工作规划').click()
   assert.equal(await agents.count(), 0)
   await host.getByTitle('退出分屏', { exact: true }).click()
+  assert.equal(await tabs.count(), count)
   assert.equal((await visible(1))[0].id, plan.id)
   await drop('习惯打卡', 0.05, 0.5)
+  await checkGroup('习惯打卡', '工作规划')
   assert.equal((await visible(2)).sort((a, b) => a.x - b.x)[0].id, right.id)
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 
 export async function detach(app, host, name) {
-  const tab = host.locator('header .tab').filter({ hasText: name })
+  const tab = host.locator('header .tab-member').filter({ hasText: name })
   const box = await tab.locator('.app-icon').boundingBox()
   const x = box.x + box.width / 2
   await host.mouse.move(x, box.y + box.height / 2)
