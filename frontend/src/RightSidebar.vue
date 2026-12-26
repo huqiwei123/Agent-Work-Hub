@@ -49,6 +49,48 @@ const tabs = computed<Tab[]>(() => {
 defineExpose({ hasTabs: computed(() => tabs.value.length > 0) })
 const selected = reactive<Record<string, Tab>>({})
 const current = computed(() => tabs.value.includes(selected[s.active]) ? selected[s.active] : tabs.value[0])
+
+const drawer = shallowRef<HTMLElement>()
+const outlineMode = computed(() => s.active === 'notebook' && current.value !== 'assistant')
+const widthKey = computed(() => outlineMode.value ? 'awh:outlineWidth' : 'awh:rightSidebarWidth')
+const preferred = shallowRef(0)
+const actual = shallowRef(342)
+const available = shallowRef(window.innerWidth)
+const minimum = computed(() => outlineMode.value ? 210 : 320)
+const maximum = computed(() => Math.max(minimum.value, Math.min(640, Math.floor(available.value / 2))))
+watch(widthKey, key => { preferred.value = Number(localStorage.getItem(key)) || 0 }, { immediate: true })
+watch(drawer, (el, _, cleanup) => {
+  if (!el) return
+  const work = el.parentElement!
+  const observer = new ResizeObserver(() => {
+    available.value = work.clientWidth
+    if (el.offsetWidth) actual.value = el.offsetWidth
+  })
+  observer.observe(work)
+  observer.observe(el)
+  cleanup(() => observer.disconnect())
+})
+function clampWidth(value: number) {
+  return Math.min(maximum.value, Math.max(minimum.value, Math.round(value)))
+}
+function saveWidth(value?: number) {
+  preferred.value = value === undefined ? 0 : clampWidth(value)
+  if (preferred.value) localStorage.setItem(widthKey.value, String(preferred.value))
+  else localStorage.removeItem(widthKey.value)
+}
+function startResize(event: PointerEvent) {
+  const handle = event.currentTarget as HTMLElement
+  const original = preferred.value
+  const start = drawer.value!.offsetWidth + event.clientX
+  handle.setPointerCapture(event.pointerId)
+  handle.onpointermove = e => { preferred.value = clampWidth(start - e.clientX) }
+  handle.onlostpointercapture = () => {
+    handle.onpointermove = null
+    handle.onlostpointercapture = null
+    if (preferred.value !== original) saveWidth(preferred.value)
+  }
+}
+
 const splitAgents = computed(() => {
   if (!s.pair) return
   const [first, second] = s.pair.ids.map(id => s.find(id))
@@ -85,7 +127,32 @@ function moveTab(event: KeyboardEvent) {
 </script>
 
 <template>
-  <aside v-if="app && tabs.length" v-show="s.rightOpen" id="right-sidebar" class="drawer" aria-label="右侧栏">
+  <aside
+    v-if="app && tabs.length"
+    v-show="s.rightOpen"
+    ref="drawer"
+    id="right-sidebar"
+    class="drawer"
+    aria-label="右侧栏"
+    :style="{ width: preferred ? clampWidth(preferred) + 'px' : undefined, maxWidth: maximum + 'px' }"
+  >
+    <div
+      class="resize"
+      role="separator"
+      tabindex="0"
+      aria-label="调整右侧栏宽度"
+      aria-orientation="vertical"
+      :aria-valuemin="minimum"
+      :aria-valuemax="maximum"
+      :aria-valuenow="actual"
+      title="拖动调整宽度，双击恢复默认宽度"
+      @pointerdown.left.prevent="startResize"
+      @dblclick="saveWidth()"
+      @keydown.left.prevent="saveWidth(actual + 16)"
+      @keydown.right.prevent="saveWidth(actual - 16)"
+      @keydown.home.prevent="saveWidth(minimum)"
+      @keydown.end.prevent="saveWidth(maximum)"
+    ></div>
     <div class="drawerhead r">
       <GlassTrack v-if="s.rightOpen" class="tools segments" role="tablist" aria-label="侧栏功能" @keydown="moveTab">
         <button
@@ -142,6 +209,19 @@ function moveTab(event: KeyboardEvent) {
 </template>
 
 <style scoped>
+.drawer { position: relative }
+.resize {
+  position: absolute;
+  inset: 0 auto 0 -1px;
+  z-index: 1;
+  width: 7px;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+.resize:is(:hover, :active, :focus-visible) {
+  box-shadow: inset 2px 0 var(--blue);
+}
 .split-agents {
   flex: none;
   margin: 10px 16px 0;

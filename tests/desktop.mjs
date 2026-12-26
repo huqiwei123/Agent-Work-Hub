@@ -652,6 +652,35 @@ async function checkPlanCalendar(view, theme) {
   const errors = (await view.consoleMessages()).filter((m) => m.type() === 'error')
   assert.deepEqual(errors.map((m) => m.text()), [])
 }
+async function checkRightResize(view, sidebar) {
+  const handle = sidebar.getByRole('separator', { name: '调整右侧栏宽度' })
+  const width = async () => Math.round((await sidebar.boundingBox()).width)
+  const initial = await width()
+  const appWidth = await view.evaluate(() => innerWidth)
+  async function drag(dx) {
+    const box = await handle.boundingBox()
+    await handle.hover()
+    await page.mouse.down()
+    await page.mouse.move(box.x + box.width / 2 + dx, box.y + box.height / 2, { steps: 8 })
+    await page.mouse.up()
+  }
+  await drag(-64)
+  assert.equal(await width(), initial + 64)
+  await view.waitForFunction(w => Math.abs(innerWidth - w) < 2, appWidth - 64)
+  await toggleRight()
+  await toggleRight()
+  assert.equal(await width(), initial + 64)
+  await drag(-400)
+  const limit = Math.min(640, Math.floor((await page.locator('.work').boundingBox()).width / 2))
+  assert.equal(await width(), limit)
+  await drag(limit - 200)
+  assert.equal(await width(), 320)
+  await handle.press('ArrowLeft')
+  assert.equal(await width(), 336)
+  await handle.dblclick()
+  assert.equal(await width(), initial)
+  await view.waitForFunction(w => innerWidth === w, appWidth)
+}
 async function checkPlanScheduling(view) {
   const mode = name => view.getByRole('group', { name: '日程视图' }).getByRole('button', { name, exact: true })
   const columns = view.locator('.column')
@@ -675,6 +704,7 @@ async function checkPlanScheduling(view) {
   await toggleRight()
   await sideTab('待安排').click()
   await view.waitForFunction(width => innerWidth < width, fullWidth)
+  await checkRightResize(view, sidebar)
   const backlog = sidebar.getByRole('tabpanel', { name: '待安排' })
   assert.equal(await backlog.getByText('已完成', { exact: true }).count(), 0)
   await backlog.getByTitle('添加待办').click()
