@@ -16,11 +16,26 @@ export async function verifySplit(app, host, third) {
     }
     throw Error('可见应用数不符 ' + count)
   }
-  async function drop(name, u, v, cancel = false) {
+  async function drop(name, u, v, cancel = false, native = false) {
     const box = await area.boundingBox()
-    await tab(name).locator('.app-icon').hover()
+    const point = { x: box.x + box.width * u, y: box.y + box.height * v }
+    // Playwright's host.mouse normally bypasses the app and preview WebContentsViews.
+    const send = type => app.evaluate(({ BrowserWindow }, { type, point }) => {
+      const win = BrowserWindow.getAllWindows()[0]
+      const zoom = win.webContents.getZoomFactor()
+      const x = Math.round(point.x * zoom), y = Math.round(point.y * zoom)
+      const view = win.contentView.children.findLast(v => {
+        const r = v.getBounds()
+        return v.getVisible() && x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height
+      })
+      const rect = view.getBounds()
+      view.webContents.sendInputEvent({ type, button: 'left', x: x - rect.x, y: y - rect.y,
+        modifiers: type === 'mouseMove' ? ['leftButtonDown'] : [] })
+    }, { type, point })
+    await tab(name).locator(native ? '.cut' : '.app-icon').hover()
     await host.mouse.down()
-    await host.mouse.move(box.x + box.width * u, box.y + box.height * v, { steps: 8 })
+    if (native) await send('mouseMove')
+    else await host.mouse.move(point.x, point.y, { steps: 8 })
     await host.locator('header .pulling').waitFor()
     assert.equal(await tab(name).evaluate(el => getComputedStyle(el, '::after').content), 'none')
     const preview = () => app.evaluate(({ BrowserWindow }) => {
@@ -45,6 +60,10 @@ export async function verifySplit(app, host, third) {
       assert.ok(await preview())
       await host.keyboard.press('Escape')
     }
+    if (native) {
+      await send('mouseUp')
+      await handle.waitFor()
+    }
     await host.mouse.up()
     assert.ok(!await preview())
   }
@@ -59,7 +78,7 @@ export async function verifySplit(app, host, third) {
   await drop('习惯打卡', 0.95, 0.5, true)
   assert.equal(await handle.count(), 0)
   const [plan] = await visible(1)
-  await drop('习惯打卡', 0.95, 0.5)
+  await drop('习惯打卡', 0.95, 0.5, false, true)
   await handle.waitFor()
   const [left, right] = (await visible(2)).sort((a, b) => a.x - b.x)
   assert.equal(left.id, plan.id)

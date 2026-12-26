@@ -140,7 +140,7 @@ async function start() {
     emit('error', '本地服务已退出，请重启软件')
   })
   win.on('close', () => {
-    views.splitPreview()
+    views.tabDrag(false)
     if (rememberBounds) {
       try {
         writeFileSync(boundsFile, JSON.stringify(win.getNormalBounds()))
@@ -160,7 +160,7 @@ async function start() {
   win.webContents.on('did-start-navigation', (event) => {
     if (!event.isMainFrame || event.isSameDocument) return
     backup = undefined
-    views.splitPreview()
+    views.tabDrag(false)
     feed.reset()
     connections.reset()
     void request('cancelAll').catch(() => {})
@@ -264,6 +264,8 @@ async function start() {
         return
       case 'place':
         return views.place(id, data, value)
+      case 'tabDrag':
+        return views.tabDrag(id === true)
       case 'splitPreview':
         return views.splitPreview(id)
       case 'appWindow':

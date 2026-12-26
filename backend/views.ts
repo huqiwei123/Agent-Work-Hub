@@ -54,6 +54,7 @@ export class AppViews {
   private primary?: Pane
   private secondary?: Pane
   private preview?: WebContentsView
+  private dragging?: AbortController
   private reading?: { view: WebContentsView; enteredFullscreen: boolean }
   private request: Request
   private emit: (type: string, payload: any) => void
@@ -73,6 +74,7 @@ export class AppViews {
     powerMonitor.on('lock-screen', lock)
     powerMonitor.on('suspend', lock)
     win.on('resize', () => this.fitReader())
+    win.on('blur', () => this.cancelTabDrag())
     win.on('leave-full-screen', () => this.exitReading())
     ipcMain.on('web-link', (e, url) => {
       const entry = this.find(e.sender)
@@ -470,6 +472,36 @@ export class AppViews {
       if (!apps.some((a) => a.enabled && a.id === key && a.hash === info.hash)) this.close(key)
     }
   }
+  tabDrag(active: boolean) {
+    this.dragging?.abort()
+    this.dragging = undefined
+    this.splitPreview()
+    if (!active) return
+    this.dragging = new AbortController()
+    for (const view of this.window.contentView.children) {
+      if (view instanceof WebContentsView && view.getVisible()) this.trackTab(view)
+    }
+  }
+  private cancelTabDrag() {
+    if (!this.dragging) return
+    this.tabDrag(false)
+    this.emit('tab-drag', { type: 'cancel' })
+  }
+  // Native app, browser and preview views can receive the rest of a drag started on the host.
+  private trackTab(view: WebContentsView) {
+    const wc = view.webContents
+    const forward = (event: Electron.Event, mouse: Electron.MouseInputEvent) => {
+      if (mouse.type === 'mouseDown') return this.cancelTabDrag()
+      if (mouse.type !== 'mouseMove' && mouse.type !== 'mouseUp') return
+      if (mouse.type === 'mouseUp' && mouse.button !== 'left') return
+      event.preventDefault()
+      const { x, y } = view.getBounds()
+      const zoom = this.window.webContents.getZoomFactor()
+      this.emit('tab-drag', { type: mouse.type, clientX: (x + mouse.x) / zoom, clientY: (y + mouse.y) / zoom })
+    }
+    wc.on('before-mouse-event', forward)
+    this.dragging!.signal.addEventListener('abort', () => wc.off('before-mouse-event', forward))
+  }
   // Use the same native layer as the apps, without reading or modifying their contents.
   splitPreview(rect?: Bounds | null) {
     if (!rect) {
@@ -482,8 +514,10 @@ export class AppViews {
       }
       return
     }
+    if (!this.dragging) return
     if (!this.preview) {
       const frame = new WebContentsView({ webPreferences: { sandbox: true, javascript: false } })
+      this.trackTab(frame)
       frame.setBackgroundColor('#00000000')
       frame.setBorderRadius(10)
       const html = `<!doctype html><style>

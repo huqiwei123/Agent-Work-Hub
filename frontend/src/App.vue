@@ -72,7 +72,6 @@ watch(() => s.modal, (current, previous) => {
 }, { flush: 'post' })
 onUnmounted(() => {
   window.removeEventListener('blur', hideMenu)
-  window.removeEventListener('blur', cancelTab)
   observer.disconnect()
   cancelTab()
 })
@@ -108,7 +107,8 @@ function bounds(x: number, y: number, width: number, height: number) {
     height: Math.round((y + height) * scale) - top,
   }
 }
-function previewEdge(e: PointerEvent) {
+type TabPoint = Pick<PointerEvent, 'clientX' | 'clientY'>
+function previewEdge(e: TabPoint) {
   const area = host.value ?? work.value
   if (!area || s.dockedTabs.length < 2) return
   const { x, y, width, height } = area.getBoundingClientRect()
@@ -128,16 +128,34 @@ function previewEdge(e: PointerEvent) {
   return side
 }
 const marker = ref<{ index: number; side: 'before' | 'after' }>()
-let drag: { pointer: number; id: string; bar: DOMRect; x: number; y: number } | undefined
+let drag: { pointer: number; id: string; tab: HTMLElement; bar: DOMRect; x: number; y: number } | undefined
 let suppressClick = false
 let scrollFrame = 0
 function startTab(e: PointerEvent, id: string) {
   if (!e.isPrimary || e.button !== 0) return
+  cancelTab()
   suppressClick = false
   const tab = e.currentTarget as HTMLElement
-  drag = { pointer: e.pointerId, id, bar: tab.closest('header')!.getBoundingClientRect(), x: e.clientX, y: e.clientY }
+  drag = { pointer: e.pointerId, id, tab, bar: tab.closest('header')!.getBoundingClientRect(), x: e.clientX, y: e.clientY }
+  // Capture can be lost when the cursor crosses a native view. Keep tracking the same press.
+  window.addEventListener('pointermove', trackTab, true)
+  window.addEventListener('pointerup', trackTab, true)
+  window.addEventListener('pointercancel', trackTab, true)
+  void call('tabDrag', true)
   tab.setPointerCapture(e.pointerId)
 }
+function trackTab(e: PointerEvent) {
+  if (drag?.pointer !== e.pointerId) return
+  if (e.type === 'pointerup') return dropTab(e)
+  if (e.type === 'pointercancel' || !(e.buttons & 1)) return cancelTab()
+  moveTab(e)
+}
+onUnmounted(window.desktop.listen(({ type, payload }) => {
+  if (type !== 'tab-drag' || !drag) return
+  if (payload.type === 'mouseUp') void dropTab(payload)
+  else if (payload.type === 'mouseMove') moveTab(payload)
+  else cancelTab()
+}))
 function markTab(strip: HTMLElement, clientX: number) {
   if (!drag) return
   const from = s.dockedTabs.indexOf(drag.id)
@@ -158,8 +176,8 @@ function markTab(strip: HTMLElement, clientX: number) {
     })
   }
 }
-function moveTab(e: PointerEvent) {
-  if (drag?.pointer !== e.pointerId) return
+function moveTab(e: TabPoint) {
+  if (!drag) return
   const { id, bar, x, y } = drag
   if (!suppressClick && Math.hypot(e.clientX - x, e.clientY - y) <= 6) return
   suppressClick = true
@@ -171,18 +189,23 @@ function moveTab(e: PointerEvent) {
   if (edge && !side) void call('splitPreview', null)
   edge = side
   if (outside) marker.value = undefined
-  else markTab((e.currentTarget as HTMLElement).parentElement!, e.clientX)
+  else markTab(drag.tab.parentElement!, e.clientX)
 }
 function cancelTab() {
+  if (!drag) return
+  window.removeEventListener('pointermove', trackTab, true)
+  window.removeEventListener('pointerup', trackTab, true)
+  window.removeEventListener('pointercancel', trackTab, true)
+  if (drag.tab.hasPointerCapture(drag.pointer)) drag.tab.releasePointerCapture(drag.pointer)
   cancelAnimationFrame(scrollFrame)
-  if (drag && suppressClick) void call('splitPreview')
+  void call('tabDrag', false)
   edge = undefined
   drag = undefined
   pulling.value = ''
   marker.value = undefined
 }
-async function dropTab(e: PointerEvent) {
-  if (drag?.pointer !== e.pointerId) return
+async function dropTab(e: TabPoint) {
+  if (!drag) return
   moveTab(e)
   const { id } = drag
   const detach = !!pulling.value
@@ -297,7 +320,6 @@ watch(
 )
 onMounted(async () => {
   window.addEventListener('blur', hideMenu)
-  window.addEventListener('blur', cancelTab)
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && drag) {
       suppressClick = true
@@ -437,10 +459,7 @@ onMounted(async () => {
             class="tab"
             :class="[{ live: id === s.active, paired: id === s.companion, pulling: id === pulling }, marker?.index === index && marker.side]"
             @pointerdown="startTab($event, id)"
-            @pointermove="moveTab"
-            @pointerup="dropTab"
-            @pointercancel="cancelTab"
-            @lostpointercapture="cancelTab"
+            @dragstart.prevent
             @click="(!$event.detail || !suppressClick) && go(id)"
             @contextmenu.prevent="s.showTabMenu(id)"
           >

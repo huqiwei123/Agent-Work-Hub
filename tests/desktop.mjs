@@ -1049,8 +1049,14 @@ async function verifyTabMenu() {
   const titles = () => page.locator('header .tab .cut').allTextContents()
   async function move(name, target, side, cancel = false) {
     const box = await tab(target).boundingBox()
-    await tab(name).locator('.app-icon').hover()
+    await tab(name).locator(side === 'before' ? '.cut' : '.app-icon').hover()
     await page.mouse.down()
+    if (side === 'before' && !cancel) {
+      // Keep sorting even when Chromium releases capture over a different tab.
+      const start = await tab(name).boundingBox()
+      await page.mouse.move(start.x + 12, start.y + start.height / 2)
+      await tab(name).evaluate(el => el.releasePointerCapture(1))
+    }
     await page.mouse.move(box.x + (side === 'before' ? 5 : box.width - 5), box.y + box.height / 2, { steps: 8 })
     await page.locator('header .tab.' + side).filter({ hasText: target }).waitFor()
     if (cancel) await page.keyboard.press('Escape')
