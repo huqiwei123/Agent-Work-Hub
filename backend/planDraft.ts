@@ -1,5 +1,6 @@
 import { endpoint, type Connection } from '../packages/shared/agent.ts'
 import type { AssistantTool } from '../packages/shared/model.ts'
+import type { Report } from '../packages/shared/chatActivity.ts'
 import { taskFields, type AssistantReply } from '../packages/shared/planActions.ts'
 import { cliChat } from './agentCli.ts'
 import { readEnvelope } from './appTools.ts'
@@ -11,7 +12,7 @@ function readAction(call: { name: string; args: unknown }, tools: AssistantTool[
 }
 
 export async function planReply(
-  text: string, tools: AssistantTool[], today: string, connection: Connection, cwd: string, signal: AbortSignal
+  text: string, tools: AssistantTool[], today: string, connection: Connection, cwd: string, signal: AbortSignal, report?: Report
 ): Promise<AssistantReply> {
   signal.throwIfAborted()
   const call = readEnvelope(text)
@@ -33,11 +34,13 @@ export async function planReply(
     '未指定日期用今天，未指定时间省略时间。按时长计算同日结束时间，明确的上下午优先，未注明的1至6点按下午。' +
     '有歧义时只返回 {"question":"需要用户澄清的问题"}。有工具时调用一次 ' + tool + '，没有工具时只返回完整 JSON，' +
     '格式为 ' + JSON.stringify({ [tool]: batch ? { tasks: sentences.map(() => example) } : example }) + '，不加代码块。'
+  report?.({ type: 'end' })
+  report?.({ type: 'thinking' })
   const reply = connection.kind === 'api'
     ? await chat({ ...connection, url: endpoint(connection) }, normalized, instructions, {
-        active: 'plan', tools: [tool], signal, today,
+        active: 'plan', tools: [tool], signal, today, report,
       })
-    : await cliChat(connection, instructions + '\n' + normalized, cwd, undefined,
+    : await cliChat({ ...connection, report }, instructions + '\n' + normalized, cwd, undefined,
         AbortSignal.any([signal, AbortSignal.timeout(120000)]), () => {})
   signal.throwIfAborted()
   let action

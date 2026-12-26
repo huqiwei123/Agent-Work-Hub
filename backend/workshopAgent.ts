@@ -2,6 +2,7 @@ import { endpoint, forTurn, type Connection } from '../packages/shared/agent.ts'
 import { builtinError, type Draft, type Project, type WorkshopTurn } from '../packages/shared/workshop.ts'
 import { checkProject, type Workshop } from './workshop.ts'
 import { chat } from './assistant.ts'
+import type { ChatEvent, Report } from '../packages/shared/chatActivity.ts'
 import { cliChat } from './agentCli.ts'
 import type { FileCenter } from './fileCenter.ts'
 
@@ -62,7 +63,7 @@ export function decodeDraft(raw: string, original?: Project, last?: Project): Dr
 
 export async function developApplication(
   studio: Workshop, library: FileCenter, folder: string, connection: Connection, turn: WorkshopTurn,
-  signal: AbortSignal, emit: (event: { chunk?: string; stage?: string }) => void
+  signal: AbortSignal, emit: (event: { chunk?: string; stage?: string; event?: ChatEvent }) => void
 ) {
   studio.guard(turn.input, turn.target)
   const c = forTurn(connection, turn.model, turn.effort)
@@ -72,19 +73,23 @@ export async function developApplication(
   const strategy = generating ? build : '请用简短中文提出可审核的设计方案，包括名称、功能、界面、数据、权限和限制。只在有歧义时追问。本轮不输出程序。'
   const instructions = rules + '\n' + strategy
   const project = turn.draft ?? original
-  const initial = JSON.stringify({ 历史: turn.history.slice(-12), 当前应用: project, 本轮需求: text })
+  const history = turn.history.slice(-12).map(({ ask, answer }) => ({ ask, answer }))
+  const initial = JSON.stringify({ 历史: history, 当前应用: project, 本轮需求: text })
   let prompt = initial
   if (prompt.length > 1000000) throw Error('应用源码或需求过长，请精简需求或使用未混淆的小型应用包')
   for (let round = 0; ; round++) {
     signal.throwIfAborted()
     emit({ stage: round ? '修复草稿 · ' + round + '/3' : generating ? '生成应用代码' : '设计应用方案' })
     const delta = (chunk: string) => emit({ chunk })
+    const report: Report = event => emit({ event })
+    report({ type: 'thinking' })
     const result = c.kind === 'api'
       ? await chat({ ...c, url: endpoint(c) }, prompt, instructions,
-        { active: 'bot', workshop: true, tools: [], signal, delta, images })
-      : await cliChat(c, instructions + '\n' + prompt, folder, undefined,
+        { active: 'bot', workshop: true, tools: [], signal, delta, images, report })
+      : await cliChat({ ...c, report }, instructions + '\n' + prompt, folder, undefined,
         AbortSignal.any([signal, AbortSignal.timeout(240000)]), delta)
     signal.throwIfAborted()
+    report({ type: 'end' })
     if (!('text' in result) || !result.text) throw Error('模型未返回有效内容')
     const raw = result.text.trim()
     if (raw.includes(builtinError)) throw Error(builtinError)

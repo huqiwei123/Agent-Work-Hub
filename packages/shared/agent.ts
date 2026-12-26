@@ -1,4 +1,5 @@
 import { chatEndpoint } from './chatEndpoint.ts'
+import type { ChatStep, ToolState } from './chatActivity.ts'
 
 export type Provider = 'api' | 'codex' | 'claude'
 export const effortLabels = { none: '关闭', minimal: '极低', low: '低', medium: '中', high: '高', xhigh: '超高', max: '最高' }
@@ -83,6 +84,8 @@ export type SavedMessage = HistoryPair & {
   files: Source[]
   status: 'chat' | 'local' | 'pending' | 'stopped' | 'error'
   tool?: string
+  toolState?: ToolState
+  steps?: ChatStep[]
   date?: string
 }
 export type Conversation = {

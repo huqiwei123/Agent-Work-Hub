@@ -1,5 +1,6 @@
 import { contextLimit, type Effort, type HistoryPair } from '../packages/shared/agent.ts'
 import { Ajv } from 'ajv'
+import type { Report } from '../packages/shared/chatActivity.ts'
 import { chatEndpoint } from '../packages/shared/chatEndpoint.ts'
 import { dayKey, planTools, taskOperations, type AppCall, type AssistantTool, type PlanTool } from '../packages/shared/model.ts'
 import { appInstructions, readCliProposal, validateAppCall } from './appTools.ts'
@@ -115,9 +116,10 @@ type Context = {
   images?: string[]
   signal?: AbortSignal
   delta?: (text: string) => void
+  report?: Report
 }
 
-async function streamed(response: Response, emit: (text: string) => void) {
+async function streamed(response: Response, context?: Context) {
   let content = '', buffer = '', finish_reason = ''
   const tool_calls: { type: string; function: { name: string; arguments: string } }[] = []
   const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader()
@@ -135,9 +137,11 @@ async function streamed(response: Response, emit: (text: string) => void) {
       const choice = JSON.parse(data).choices?.[0]
       if (choice?.finish_reason) finish_reason = choice.finish_reason
       const delta = choice?.delta
+      if (typeof delta?.reasoning_summary === 'string')
+        context?.report?.({ type: 'summary', text: delta.reasoning_summary })
       if (typeof delta?.content === 'string') {
         content += delta.content
-        emit(delta.content)
+        context?.delta?.(delta.content)
       }
       for (const part of delta?.tool_calls ?? []) {
         if (part.index !== 0) throw Error('每次只能调用一个工具。')
@@ -226,10 +230,12 @@ export async function chat(config: Config, text: string, instructions?: string, 
     throw Error('模型拒绝了图片请求，请确认模型支持图片输入。')
   if (!response.ok) throw Error('模型请求失败 ' + response.status)
   const choice = response.headers.get('content-type')?.includes('text/event-stream')
-    ? await streamed(response, chunk => context?.delta?.(chunk))
+    ? await streamed(response, context)
     : ((await response.json()) as any).choices?.[0]
   if (config.fullArticle && choice?.finish_reason === 'length') throw Error('回复超出模型输出上限，请切换支持更长输出的模型。')
   const message = choice?.message
+  if (typeof message?.reasoning_summary === 'string')
+    context?.report?.({ type: 'summary', text: message.reasoning_summary })
   if (message?.tool_calls != null && !(Array.isArray(message.tool_calls) && !message.tool_calls.length))
     return { action: readToolCall(message.tool_calls, textOnly ? [] : tools) }
   if (typeof message?.content !== 'string' || !message.content.trim()) throw Error('模型返回的内容格式不正确')

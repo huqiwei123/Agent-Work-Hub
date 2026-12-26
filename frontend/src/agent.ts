@@ -5,6 +5,7 @@ import { shareDefaults } from './preferences'
 import { schedule } from '../../packages/shared/schedule'
 import { dayKey, type AppCall, type AppInfo, type Item } from '../../packages/shared/model'
 import { localPlan } from '../../packages/shared/localPlan'
+import { finishSteps, savedSteps } from '../../packages/shared/chatActivity'
 import * as routineDraft from '../../packages/shared/routineDraft'
 import { boardFromArgs, createBoardTool } from '../../apps/whiteboard/draft'
 import {
@@ -166,7 +167,7 @@ export const useAgent = defineStore('agent', () => {
   function save(chat: Session) {
     const { id, title, pinned, archived, updated, app, article, connection, model, effort } = chat
     const messages = chat.messages.map(
-      ({ ask, answer, status, time, files, date, tool, model, effort, change, draft, appCall, quote, skill }) => ({
+      ({ ask, answer, status, time, files, date, tool, toolState, steps, model, effort, change, draft, appCall, quote, skill }) => ({
         ask,
         skill,
         quote,
@@ -176,6 +177,8 @@ export const useAgent = defineStore('agent', () => {
         files,
         date,
         tool,
+        toolState: toolState === 'waiting' || toolState === 'running' ? 'expired' : toolState,
+        steps: savedSteps(steps),
         status,
         answer: change || draft?.length || appCall ? '未确认的草稿已失效，请重新生成。' : answer,
       })
@@ -231,6 +234,7 @@ export const useAgent = defineStore('agent', () => {
           delete m.appCall
           delete m.appHash
           if (m.status === 'pending') m.status = 'stopped'
+          if (m.steps) finishSteps(m.steps)
         }
         return session(row.app, row.connection, row)
       })
@@ -313,7 +317,10 @@ export const useAgent = defineStore('agent', () => {
     if (type !== 'delta') return
     const chat = list.value.find((c) => c.running === payload.id)
     const msg = chat?.messages.at(-1)
-    if (msg?.status === 'pending') msg.answer += payload.chunk
+    if (msg?.status === 'pending') {
+      if (payload.steps) msg.steps = plain(payload.steps)
+      if (payload.chunk) msg.answer += payload.chunk
+    }
   })
   function prepare(chat: Session, msg: Message, action: PlanAction | AppCall, app?: AppInfo) {
     const current = app && s.find(app.id)
@@ -331,6 +338,7 @@ export const useAgent = defineStore('agent', () => {
       msg.appCall = action
       msg.appHash = app.hash
       msg.tool = action.tool
+      msg.toolState = 'waiting'
       return
     }
     if (!availableTools(current).includes(action.name))
@@ -359,6 +367,7 @@ export const useAgent = defineStore('agent', () => {
         if (msg.change.operation) msg.tool = msg.change.operation.name
     }
     if (msg.change || msg.draft?.length) msg.appHash = app.hash
+    msg.toolState = msg.appHash ? 'waiting' : 'done'
   }
   async function send(chat: Session, scheduleLocal = false, confirmed = false) {
     if (chat.running) return
@@ -441,8 +450,9 @@ export const useAgent = defineStore('agent', () => {
         attachments,
         tools: useTools,
       }
-      const reply: AssistantReply & { model?: string } = await call('assistant', chat.connection, plain(turn), preview && plain(preview))
+      const reply: AssistantReply & { model?: string; steps?: SavedMessage['steps'] } = await call('assistant', chat.connection, plain(turn), preview && plain(preview))
       if (chat.running !== id || msg.status !== 'pending') return
+      msg.steps = reply.steps
       if (reply.model) msg.model = reply.model
       if ('action' in reply) {
         msg.normalized = reply.normalized
@@ -463,6 +473,7 @@ export const useAgent = defineStore('agent', () => {
     } catch (e) {
       if (msg.status !== 'stopped') {
         msg.status = 'error'
+        if (msg.tool) msg.toolState = 'failed'
         msg.error = errorText(e)
         msg.answer = [msg.answer, msg.error].filter(Boolean).join('\n')
         if (!scheduleLocal && !chat.text && !chat.attachments.length) {
@@ -473,6 +484,7 @@ export const useAgent = defineStore('agent', () => {
         }
       }
     } finally {
+      if (msg.steps) finishSteps(msg.steps, msg.status === 'error' ? 'failed' : 'cancelled')
       chat.running = ''
       await save(chat)
     }
@@ -481,11 +493,13 @@ export const useAgent = defineStore('agent', () => {
     const msg = chat.messages.at(-1)
     if (!chat.running || msg?.status !== 'pending') return
     msg.status = 'stopped'
+    if (msg.steps) finishSteps(msg.steps)
     return call('stopChat', chat.running)
   }
   function cancel(chat: Session, msg: Message, answer: string) {
     msg.change = msg.draft = undefined
     msg.appCall = msg.appHash = undefined
+    msg.toolState = 'cancelled'
     msg.answer = answer
     return save(chat)
   }
@@ -494,6 +508,7 @@ export const useAgent = defineStore('agent', () => {
     if (chat.running || !app || app.id !== chat.app || app.hash !== msg.appHash) return
     if (!msg.appCall && !msg.change && !msg.draft?.length) return
     chat.running = 'saving'
+    msg.toolState = 'running'
     msg.error = ''
     try {
       if (msg.appCall) {
@@ -530,8 +545,10 @@ export const useAgent = defineStore('agent', () => {
         msg.draft = undefined
       }
       msg.appHash = undefined
+      msg.toolState = msg.status === 'error' ? 'failed' : 'done'
       await save(chat)
     } catch (e) {
+      if (msg.appHash) msg.toolState = 'failed'
       msg.error = errorText(e)
     } finally {
       chat.running = ''

@@ -1,5 +1,6 @@
 import { computed, ref, watch, type Ref } from 'vue'
 import type { ChatAttachment, Connection, Effort } from '../../packages/shared/agent'
+import { finishSteps, type ChatStep } from '../../packages/shared/chatActivity'
 import { feedId, type FeedAI, type FeedPreview, type FeedSource } from '../../packages/shared/feed'
 
 export function feedSession(connections: Ref<Connection[]>, primary: Ref<Connection>) {
@@ -8,7 +9,7 @@ export function feedSession(connections: Ref<Connection[]>, primary: Ref<Connect
   const connection = ref<FeedSource | 'import'>()
   const prompt = ref<FeedAI>()
   const panel = ref<'profile' | 'assistant'>()
-  const conversation = ref<{ question: string; reply: string; posts: FeedAI['posts'] }[]>([])
+  const conversation = ref<{ question: string; reply: string; posts: FeedAI['posts']; steps?: ChatStep[] }[]>([])
   const working = ref(false)
   const choice = ref<{ id: string; model: string; effort?: Effort }>()
   const model = computed(() => {
@@ -21,11 +22,26 @@ export function feedSession(connections: Ref<Connection[]>, primary: Ref<Connect
     if (working.value || (conversation.value.length && choice.value?.id !== id)) return
     choice.value = { id, model, effort }
   }
-  function chat(input: string, files?: ChatAttachment[]) {
+  async function chat(input: string, files?: ChatAttachment[]) {
     const provider = model.value
     if (!provider?.id) throw Error('原连接已失效，请新建对话。')
     choice.value ??= { id: provider.id, model: provider.model }
-    return window.desktop.call('feedChat', provider.id, { input, model: provider.model, effort: choice.value.effort }, files)
+    const id = crypto.randomUUID()
+    const row = conversation.value.at(-1)!
+    row.steps = []
+    const unlisten = window.desktop.listen(({ type, payload }) => {
+      if (type !== 'delta' || payload.id !== id) return
+      if (payload.steps) row.steps = structuredClone(payload.steps)
+      if (payload.chunk) row.reply += payload.chunk
+    })
+    try {
+      const result = await window.desktop.call('feedChat', provider.id, { id, input, model: provider.model, effort: choice.value.effort }, files)
+      row.steps = result.steps
+      return result.text
+    } finally {
+      unlisten()
+      if (row.steps) finishSteps(row.steps)
+    }
   }
   watch(model, provider => {
     if (!provider) conversation.value = []

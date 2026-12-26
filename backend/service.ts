@@ -6,6 +6,7 @@ import { appendAttachments, FileCenter } from './fileCenter'
 import { cliChat, cliModels, cliSkills, codexPrograms, detect } from './agentCli'
 import { chat, planInstructions } from './assistant'
 import { planReply } from './planDraft'
+import { finishSteps, recordStep, type ChatEvent, type ChatStep, type Report } from '../packages/shared/chatActivity'
 import { readingInput } from './readerContext'
 import { appInstructions, readCliProposal } from './appTools'
 import { createHash } from 'node:crypto'
@@ -26,13 +27,29 @@ let library: FileCenter
 let cliFolder: string
 const runs = new Map<string, AbortController>()
 
+// IPC replies can overtake queued renderer events. Return the complete timeline with the answer too.
+function chatStream(id: string, signal: AbortSignal, channel: 'delta' | 'workshop', building = false) {
+  const steps: ChatStep[] = []
+  let offset = 0
+  function send({ event, chunk, stage }: { event?: ChatEvent; chunk?: string; stage?: string }) {
+    if (signal.aborted) return
+    const last = steps.at(-1)
+    if (chunk && last?.type === 'thought' && last.seconds === undefined) event = { type: 'end' }
+    if (event) recordStep(steps, event, offset)
+    if (chunk && !building) offset += chunk.length
+    port.postMessage({ event: channel, data: { id, chunk, stage, steps: event && steps } })
+  }
+  return { steps, send }
+}
+
 async function reply(c: Connection, text: string, options: {
   turn?: Turn; testing?: boolean; instructions?: string; articleId?: string; feedHash?: string
-  attachments?: Turn['attachments']
+  attachments?: Turn['attachments']; feedRequest?: string
 } = {}) {
   const { turn, testing, articleId, feedHash } = options
-  const id = articleId ?? turn?.id ?? crypto.randomUUID()
+  const id = articleId ?? turn?.id ?? options.feedRequest ?? crypto.randomUUID()
   const controller = new AbortController()
+  const { steps, send } = chatStream(id, controller.signal, 'delta')
   runs.set(id, controller)
   try {
     const { prompt: role, tools } = ws.assistantContext(
@@ -44,14 +61,15 @@ async function reply(c: Connection, text: string, options: {
     const planContext = planMode && '当前本地时间为' + now.toTimeString().slice(0, 5) + '。' + planMode
     // Stream ordinary replies, but keep a structured rewrite private until it is validated.
     let structured: boolean | undefined
+    const report: Report | undefined = turn || options.feedRequest ? event => send({ event }) : undefined
     const emit = (chunk: string) => {
-      if (!turn || controller.signal.aborted) return
+      if (!report || controller.signal.aborted) return
       if (tools.length) {
         if (structured === undefined && !chunk.trim()) return
         structured ??= chunk.trimStart().startsWith('{')
         if (structured) return
       }
-      port.postMessage({ event: 'delta', data: { id, chunk } })
+      send({ chunk })
     }
     const reading = turn?.active === 'reader' && ws.app('reader').info.builtin
     const instructions = reading ? '' : turn?.instructions ?? options.instructions
@@ -70,15 +88,23 @@ async function reply(c: Connection, text: string, options: {
     if (temporary) appendAttachments(content, attachments, reading ? text.length : content.text.length)
     const { text: prompt, images } = content
     controller.signal.throwIfAborted()
+    if (reading && turn.reading) {
+      report?.({ type: 'tool', id: 'reading', name: 'Read', detail: turn.reading.title, state: 'done' })
+    }
+    for (const file of turn?.files ?? [])
+      report?.({ type: 'tool', id: 'file:' + file.id, name: 'Read', detail: file.path, state: 'done' })
+    if (attachments?.length)
+      report?.({ type: 'tool', id: 'attachments', name: 'Read', detail: attachments.length + ' 个临时附件', state: 'done' })
+    report?.({ type: 'thinking' })
     if (c.kind === 'api') {
       const system = [role, instructions].filter(Boolean).join('\n')
       const result = await chat({ ...c, url: endpoint(c), fullArticle: !!articleId || reading }, prompt, system, turn ? {
         active: turn.active, tools, history: turn.history, images, planMode: planContext, today,
-        delta: emit,
-      } : feedHash && temporary ? { active: feedId, tools: [], images } : undefined, controller.signal)
+        delta: emit, report,
+      } : feedHash ? { active: feedId, tools: [], images, delta: emit, report } : undefined, controller.signal)
       if (planMode && 'text' in result)
-        return { ...await planReply(result.text, tools, today, c, cliFolder, controller.signal), model: c.model }
-      if (turn) return { ...result, model: c.model }
+        return { ...await planReply(result.text, tools, today, c, cliFolder, controller.signal, report), steps, model: c.model }
+      if (turn || options.feedRequest) return { ...result, model: c.model, steps }
       if ('text' in result) return testing ? {} : result.text
       throw Error('此请求不支持工具调用')
     }
@@ -104,18 +130,19 @@ async function reply(c: Connection, text: string, options: {
       instructions, turn && '本地日期：' + today + '。' + mode,
       history.length && '此前问答（仅作参考）\n' + JSON.stringify(history), prompt,
     ].filter(Boolean).join('\n')
-    const result = await cliChat(c, input, cliFolder, session,
+    const result = await cliChat({ ...c, report }, input, cliFolder, session,
       AbortSignal.any([controller.signal, AbortSignal.timeout(articleId || reading ? 600000 : 120000)]), emit, images, skill, role, temporary)
     controller.signal.throwIfAborted()
     if (testing) return { model: result.model }
-    if (!turn) return result.text
+    if (!turn) return options.feedRequest ? { text: result.text, steps } : result.text
     agent.set(key, JSON.stringify({ signature, id: temporary ? undefined : result.session }))
     if (planMode)
-      return { ...await planReply(result.text, tools, today, c, cliFolder, controller.signal), model: result.model }
+      return { ...await planReply(result.text, tools, today, c, cliFolder, controller.signal, report), steps, model: result.model }
     const action = tools.length && readCliProposal(result.text, tools)
-    if (action) return { action, model: result.model }
-    return { text: result.text, model: result.model }
+    if (action) return { action, steps, model: result.model }
+    return { text: result.text, steps, model: result.model }
   } finally {
+    finishSteps(steps)
     runs.delete(id)
   }
 }
@@ -186,7 +213,7 @@ function handle(action: string, args: any[]) {
       agent.checkConnection(data.thread, id.id)
       return reply(forTurn(id, data.model, data.effort), data.input, { turn: data })
     case 'feedChat':
-      return reply(forTurn(id, data.model, data.effort), data.input, { feedHash: extra, attachments: args[3] })
+      return reply(forTurn(id, data.model, data.effort), data.input, { feedHash: extra, feedRequest: data.id, attachments: args[3] })
     case 'model':
       return reply(id, data, { instructions: extra, articleId: args[3] })
     case 'stopChat':
@@ -206,9 +233,13 @@ function handle(action: string, args: any[]) {
       const controller = new AbortController()
       const key = data.id
       runs.set(key, controller)
-      return developApplication(studio, library, cliFolder, id, data, controller.signal, event => {
-        if (!controller.signal.aborted) port.postMessage({ event: 'workshop', data: { id: key, ...event } })
-      }).finally(() => runs.delete(key))
+      const { steps, send } = chatStream(key, controller.signal, 'workshop', data.phase === 'build')
+      return developApplication(studio, library, cliFolder, id, data, controller.signal, send)
+        .then(result => ({ ...result, steps }))
+        .finally(() => {
+          finishSteps(steps)
+          runs.delete(key)
+        })
     }
     case 'workshopSource':
       return studio.source(id)

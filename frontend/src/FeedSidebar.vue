@@ -4,6 +4,7 @@ import type { ChatAttachment } from '../../packages/shared/agent'
 import I from '../../packages/ui/Icon.vue'
 import Portrait from '../../packages/ui/FeedPortrait.vue'
 import { useHub } from './store'
+import ChatReply from './ChatReply.vue'
 import ModelPicker from './ModelPicker.vue'
 import VoiceInput from './VoiceInput.vue'
 import ChatAttachments from './ChatAttachments.vue'
@@ -96,9 +97,9 @@ async function send() {
         今日摘要
       </button>
       <section v-for="(msg, index) in s.feed.conversation" :key="index">
-        <p class="question">{{ msg.question }}</p>
-        <strong><I name="spark" class="blue" /> X 订阅助手</strong>
-        <p>{{ msg.reply || '正在生成…' }}</p>
+        <strong v-if="!index"><I name="spark" class="blue" /> X 订阅助手</strong>
+        <div class="chat-question">{{ msg.question }}</div>
+        <ChatReply :steps="msg.steps" :text="msg.reply || (msg.steps?.length ? '' : '正在生成…')" />
         <button
           class="src"
           v-for="(p, n) in msg.posts"
@@ -134,8 +135,7 @@ async function send() {
   font-size: 19px;
   margin-top: 12px;
 }
-.profilebox p,
-.feedchat p {
+.profilebox p {
   margin: 12px 0 16px;
   line-height: 1.7;
   white-space: pre-wrap;
@@ -160,13 +160,6 @@ async function send() {
   min-height: 0;
   flex-direction: column;
   gap: 18px;
-}
-.question {
-  background: var(--tint);
-  border-radius: 14px 14px 3px 14px;
-  padding: 10px 14px;
-  width: fit-content;
-  margin-left: auto !important;
 }
 .src {
   display: block;

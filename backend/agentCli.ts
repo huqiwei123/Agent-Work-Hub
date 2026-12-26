@@ -4,6 +4,7 @@ import { homedir } from 'node:os'
 import { basename, delimiter, dirname, isAbsolute, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { promisify } from 'node:util'
+import type { Report } from '../packages/shared/chatActivity.ts'
 import { apiEfforts, claudeEfforts, type CliModel, type CliSkill, type CodexProgram, type Connection, type Effort } from '../packages/shared/agent.ts'
 
 const run = promisify(execFile)
@@ -195,7 +196,7 @@ const claudeOptions = [
 
 // Claude's initialize response mixes bundled prompt skills and session commands.
 const claudeSkills = new Set(['update-config', 'debug', 'simplify', 'batch', 'fewer-permission-prompts', 'loop', 'claude-api'])
-type CliRequest = Pick<Connection, 'kind' | 'path' | 'model'> & { effort?: Effort }
+type CliRequest = Pick<Connection, 'kind' | 'path' | 'model'> & { effort?: Effort; report?: Report }
 type CliResult = { text: string; session: string; model?: string; models?: CliModel[]; skills?: CliSkill[] }
 
 export async function cliModels(kind: 'codex' | 'claude', path: string, cwd: string, signal: AbortSignal) {
@@ -406,12 +407,29 @@ async function runCli(
           return finish('无法确认 Codex 受限模式。')
         thread = result.thread.id
         model = result.model || model
-        send(5, 'turn/start', { threadId: thread, effort: c.effort, input: [
+        send(5, 'turn/start', { threadId: thread, effort: c.effort, summary: c.report && 'auto', input: [
           { type: 'text', text: prompt }, ...images.map(url => ({ type: 'image', url })),
           ...(skillPath ? [{ type: 'skill', name: skill, path: skillPath }] : []),
         ] })
       } else if (id === 5) turn = result.turn.id
-      else if (method === 'item/agentMessage/delta') append(params.delta)
+      else if (method === 'item/reasoning/summaryTextDelta')
+        c.report?.({ type: 'summary', text: params.delta })
+      else if (method === 'item/started' && params.item.type === 'reasoning')
+        c.report?.({ type: 'thinking' })
+      else if (method === 'item/completed' && params.item.type === 'reasoning') {
+        const parts = params.item.summary
+        if (Array.isArray(parts) && parts.length && parts.every(s => typeof s === 'string'))
+          c.report?.({ type: 'summary', text: parts.join('\n\n'), replace: true })
+        c.report?.({ type: 'end' })
+      } else if ((method === 'item/started' || method === 'item/completed') &&
+        ['commandExecution', 'webSearch', 'mcpToolCall', 'fileChange'].includes(params.item.type)) {
+        const item = params.item
+        const name = item.type === 'commandExecution' ? 'Bash' : item.type === 'webSearch' ? 'Search' :
+          item.type === 'fileChange' ? 'Edit' : item.tool
+        if (typeof name === 'string' && typeof item.id === 'string')
+          c.report?.({ type: 'tool', id: item.id, name, state: method === 'item/started' ? 'running' :
+            item.status === 'declined' ? 'cancelled' : item.status === 'failed' || item.exitCode ? 'failed' : 'done' })
+      } else if (method === 'item/agentMessage/delta') append(params.delta)
       else if (method === 'item/completed' && params.item.type === 'agentMessage' && !text)
         append(params.item.text)
       else if (method === 'turn/completed') {
@@ -468,7 +486,12 @@ async function runCli(
         thread = event.session_id
         model = event.model || model
       }
-      if (event.type === 'stream_event') append(event.event.delta?.text)
+      if (event.type === 'stream_event') {
+        const { type, content_block, delta } = event.event
+        if (type === 'content_block_start' && content_block?.type === 'thinking') c.report?.({ type: 'thinking' })
+        if (type === 'content_block_stop') c.report?.({ type: 'end' })
+        if (!delta?.type || delta.type === 'text_delta') append(delta?.text)
+      }
       if (event.type === 'result') {
         if (event.is_error) {
           diagnostics += event.result

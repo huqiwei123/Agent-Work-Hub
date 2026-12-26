@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
-import MarkdownIt from 'markdown-it'
+import ChatReply from './ChatReply.vue'
+import ChatTool from './ChatTool.vue'
 import I from '../../packages/ui/Icon.vue'
 import { useHub, call } from './store'
 import { confirmReference, errorText, useAgent } from './agent'
@@ -63,7 +64,6 @@ const attaching = ref(false)
 const drops = ref<InstanceType<typeof ChatAttachments>>()
 const cli = computed(() => !reader.value && a.connection?.kind !== 'api' ? a.connection : undefined)
 watch(cli, () => { match.value = undefined })
-const md = new MarkdownIt({ html: false, breaks: true }).disable(['image', 'link', 'autolink'])
 const welcome = computed(() => !chat.value.messages.length && !picking.value)
 const fileSize = computed(() => chat.value.files.reduce((size, f) => size + f.end - f.start, 0))
 const used = computed(() => fileSize.value + chat.value.text.length +
@@ -89,7 +89,10 @@ watch(
   },
   { immediate: true }
 )
-watch(() => chat.value.messages.at(-1)?.answer, scroll, { flush: 'post' })
+watch(() => {
+  const last = chat.value.messages.at(-1)
+  return [last?.answer, last?.steps?.length]
+}, scroll, { flush: 'post' })
 watch(
   () => [chat.value.running, chat.value.messages.length],
   () => {
@@ -323,7 +326,10 @@ function retry(index: number) {
           @scroll="area && (following = area.scrollHeight - area.scrollTop - area.clientHeight < 60)"
         >
           <div v-for="(msg, index) in chat.messages" :key="index" class="message">
-            <div class="bubble">
+            <div v-if="!index" class="reply r">
+              <I class="blue" name="spark" :size="20" />{{ reader ? '阅读助手' : compact ? appName + '助手' : 'AWH 助手' }}
+            </div>
+            <div class="bubble chat-question">
               <small v-if="msg.quote" class="article-quote muted">{{ msg.quote }}</small>
               <div v-if="msg.files.length" class="r refs">
                 <button v-for="f in msg.files" :key="f.path" :title="f.path" @click="openFile(f)">
@@ -332,20 +338,18 @@ function retry(index: number) {
               </div>
               {{ msg.ask }}
             </div>
-            <div class="reply r">
-              <I class="blue" name="spark" :size="20" />{{ reader ? '阅读助手' : compact ? appName + '助手' : 'AWH 助手' }}
-              <span v-if="msg.model" class="cut muted" :title="msg.model">{{ msg.model }}</span>
-              <time class="muted">{{ new Date(msg.time).toTimeString().slice(0, 5) }}</time>
-            </div>
-            <details v-if="msg.tool" class="response-tools">
-              <summary>{{ appName }} · {{ msg.appHash ? '等待确认' : '操作详情' }}</summary>
-              <code>{{ msg.tool }}</code>
-              <div v-if="msg.normalized">整理后　{{ msg.normalized }}</div>
-              <div v-if="msg.status === 'error'">处理失败</div>
-              <div v-else-if="msg.tool === 'plan_find_tasks'">已在本机查询，结果未发送给模型。</div>
-              <div v-else-if="msg.date">{{ msg.tool === 'plan_delete_task' ? '已删除' : '已写入' }} {{ msg.date }}</div>
-              <div v-else-if="msg.change || msg.draft?.length">尚未写入工作规划</div>
-            </details>
+            <ChatReply
+              :steps="msg.steps"
+              :text="msg.answer || (msg.status === 'pending' ? (!msg.steps?.length ? '正在处理…' : '') : '')"
+              :plain="!msg.answer || msg.status === 'local' || msg.status === 'error'"
+            >
+              <ChatTool v-if="msg.tool" :name="msg.tool" :detail="msg.normalized || appName" :state="msg.toolState">
+                <div v-if="msg.status === 'error'">处理失败</div>
+                <div v-else-if="msg.tool === 'plan_find_tasks'">已在本机查询，结果未发送给模型。</div>
+                <div v-else-if="msg.date">{{ msg.tool === 'plan_delete_task' ? '已删除' : '已写入' }} {{ msg.date }}</div>
+                <div v-else-if="msg.change || msg.draft?.length">尚未写入工作规划</div>
+              </ChatTool>
+            </ChatReply>
             <p v-if="msg.appHash && !compact" class="muted">请在「{{ appName }}」的助手侧栏中确认。</p>
             <RoutineProposal
               v-else-if="routine && msg.appCall?.tool === createHabitTool"
@@ -382,10 +386,6 @@ function retry(index: number) {
               @confirm="a.confirm(chat, msg)"
               @cancel="a.cancel(chat, msg, '已取消，工作规划未更改。')"
             />
-            <div v-else-if="msg.status === 'chat'" class="answer markdown" v-html="md.render(msg.answer)" />
-            <div v-else class="answer" role="status">
-              {{ msg.answer || (msg.status === 'pending' ? '正在处理…' : '') }}
-            </div>
             <span v-if="msg.status === 'stopped'" class="muted">已停止</span>
             <div v-if="compact && msg.draft?.length" class="chatcard">
               <b>今日日程草稿 · {{ msg.draft.length }} 项</b>
@@ -415,14 +415,11 @@ function retry(index: number) {
                 <summary>{{ msg.files.length }} 个引用来源</summary>
                 <button v-for="f in msg.files" :key="f.path" @click="openFile(f)">{{ f.path }}</button>
               </details>
+              <div class="reply r">
+                <span v-if="msg.model" class="cut muted" :title="msg.model">{{ msg.model }}</span>
+                <time class="muted">{{ new Date(msg.time).toTimeString().slice(0, 5) }}</time>
+              </div>
               <button title="复制" @click="copy(msg.answer)"><I name="copy" :size="16" /></button>
-              <button
-                v-for="(code, k) in msg.answer.matchAll(/\x60\x60\x60[^\n]*\n([\s\S]*?)\x60\x60\x60/g)"
-                :key="k"
-                @click="copy(code[1])"
-              >
-                复制代码 {{ k + 1 }}
-              </button>
               <button title="重试" :disabled="!!chat.running || !!chat.text.trim() || !!chat.attachments.length" @click="retry(index)">
                 <I name="refresh" :size="16" />
               </button>
@@ -604,46 +601,22 @@ h2 {
 .shortcuts .btn:last-child svg {
   color: #8065cf;
 }
-.bubble {
-  white-space: pre-wrap;
-  margin: 20px 0 22px;
+.message {
+  padding: 10px 0;
   font-size: 15px;
 }
-.reply {
-  font-size: 15px;
-}
-.reply span,
-.reply time {
-  font-size: 12px;
-  font-weight: 400;
-}
-.answer {
-  font-size: 15.5px;
-  overflow-wrap: anywhere;
-  line-height: 1.75;
-}
-.markdown {
-  white-space: normal;
-}
-.markdown :deep(> :first-child) {
-  margin-top: 0;
-}
-.markdown :deep(> :last-child) {
+.message .reply {
+  color: light-dark(#925f15, #ebcb8b);
+  font-size: 14px;
   margin-bottom: 0;
 }
-.markdown :deep(pre),
-.markdown :deep(table) {
-  display: block;
-  overflow: auto;
-  max-width: 100%;
-  background: var(--bar);
-  padding: 12px;
-  border-radius: 10px;
+.response-tools .reply {
+  font-size: 12px;
+  min-width: 0;
+  font-weight: 400;
 }
-.markdown :deep(td),
-.markdown :deep(th) {
-  padding: 6px 10px;
-  border: 1px solid var(--border);
+.message:not(:hover, :focus-within) .response-tools:not(:has([open])) {
+  opacity: 0;
 }
 .response-tools {
   gap: 14px;
@@ -657,11 +630,6 @@ h2 {
 }
 .response-tools details button {
   display: block;
-}
-.agent:not(.small) .answer,
-.agent:not(.small) .response-tools,
-.agent:not(.small) .chatcard {
-  margin-left: 29px;
 }
 .chatcard {
   margin-top: 0;
@@ -850,8 +818,7 @@ h2 {
 .small .greeting {
   margin: auto;
 }
-.small .answer,
-.small .bubble,
+.small .message,
 .small textarea {
   font-size: 14px;
 }
