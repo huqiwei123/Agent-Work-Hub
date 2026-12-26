@@ -667,8 +667,11 @@ p {
 }
 .chat-tools {
   flex: none;
-  justify-content: space-between;
+  gap: 12px;
   padding-top: 10px;
+}
+.chat-tools > button {
+  border-radius: 6px;
 }
 .chat-tools button {
   min-height: 30px;

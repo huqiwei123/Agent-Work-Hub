@@ -241,7 +241,9 @@ function retry(index: number) {
           <I name="settings" :size="16" />模型设置
         </button>
         <template v-if="reader">
-          <button title="本文对话" @click="history = !history"><I name="panel" :size="16" /></button>
+          <button class="sm" title="本文对话" :aria-expanded="history" @click="history = !history">
+            <I name="history" :size="16" />历史对话
+          </button>
           <template v-if="chat.messages.length">
             <button class="sm" popovertarget="reader-delete" :disabled="!!chat.running">删除对话</button>
             <div id="reader-delete" popover="auto" class="menu-panel" role="alertdialog" aria-label="删除对话" @keydown.esc.stop>
@@ -764,6 +766,7 @@ h2 {
 /* Keep confirmation inside the sidebar, clear of the native article view. */
 [popovertarget="reader-delete"].sm {
   anchor-name: --reader-delete;
+  margin-inline-start: auto;
 }
 #reader-delete {
   position-anchor: --reader-delete;
