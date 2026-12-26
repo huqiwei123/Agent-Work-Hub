@@ -10,7 +10,7 @@ const props = defineProps<{
   compact?: boolean
   session?: { connection: string; model: string; effort?: Effort; running: string | boolean; messages: unknown[] }
 }>()
-const emit = defineEmits<{ choose: [id: string, model: string, effort?: Effort]; fresh: [] }>()
+const emit = defineEmits<{ choose: [id: string, model: string, effort?: Effort] }>()
 const a = useAgent()
 const s = useHub()
 const chat = computed(() => props.session ?? a.selected)
@@ -191,9 +191,6 @@ function move(event: KeyboardEvent) {
       </div>
       <div class="heading" v-else-if="started">{{ a.modelLabel(chat) }}</div>
     </div>
-    <button v-if="started" type="button" class="r" @click="session ? emit('fresh') : a.start()">
-      <I name="plus" :size="16" />新建对话以更换提供商
-    </button>
     <button type="button" class="r" @click="s.show('model')"><I name="settings" :size="16" />管理连接</button>
   </div>
   <label v-if="current && (efforts.length || effort)" class="effort r"
@@ -259,9 +256,9 @@ function move(event: KeyboardEvent) {
   max-width: calc(100vw - 32px);
 }
 .compact {
-  left: auto;
   right: 12px;
-  max-width: calc(100cqw - 24px);
+  width: auto;
+  max-width: max-content;
 }
 .columns {
   display: flex;

@@ -271,7 +271,7 @@ async function back() {
             @keydown.enter.exact="!$event.isComposing && ($event.preventDefault(), send(!!draft))"></textarea>
           <div class="r controls">
             <button title="引用文件和图片" :disabled="busy" @click="picking = true"><Paperclip :size="17" /></button>
-            <ModelPicker v-if="s.connections.length" :session="{ connection, model, effort, running, messages }" @choose="choose" @fresh="start()" />
+            <ModelPicker v-if="s.connections.length" :session="{ connection, model, effort, running, messages }" @choose="choose" />
             <button v-else class="blue" @click="s.show('model')">配置模型</button>
             <span class="sp"></span>
             <button v-if="running" class="send" aria-label="停止生成" @click="stop"><Square :size="14" /></button>

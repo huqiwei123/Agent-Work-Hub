@@ -120,7 +120,7 @@ async function send() {
     <div v-if="!dictating && s.feed.model?.id" class="r choices">
       <ModelPicker compact :session="{ connection: s.feed.model.id, model: s.feed.model.model, effort: s.feed.choice?.effort,
         running: s.feed.working || confirming, messages: s.feed.conversation }"
-        @choose="s.feed.choose" @fresh="s.feed.conversation = []" />
+        @choose="s.feed.choose" />
     </div>
   </section>
 </template>
