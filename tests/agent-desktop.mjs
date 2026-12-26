@@ -26,12 +26,13 @@ else import('node:readline').then(({ createInterface }) => {
     ]
     const replies = {
       'config/read': {config:{mcp_servers:{}}},
-      'model/list': {data:[{model:'demo'}]},
+      'model/list': {data:[{model:'demo',supportedReasoningEfforts:[{reasoningEffort:'low'},{reasoningEffort:'high'}]}, {model:'basic'}]},
       'mcpServerStatus/list': {data:[]},
       'skills/list': {data:[{skills}]},
       'thread/start': {thread:{id:'abc'},sandbox:{type:'readOnly'},approvalPolicy:'never'},
     }
     if (method !== 'turn/start') return emit({id,result:replies[method]||{}})
+    if (params.effort !== 'high') process.exit(1)
     const [message,skill] = params.input
     if (!message.text.includes('add_note') || !message.text.includes('添加便签') ||
         !message.text.includes('"title"') || /plan_|routine_create_habit/.test(message.text) ||
@@ -160,6 +161,7 @@ try {
     assert.ok(popup.y >= 0 && popup.y + popup.height <= field.y)
   }
   const picker = page.getByRole('button', { name: '选择提供商和模型' })
+  const effort = page.getByLabel('推理强度', { exact: true })
   const menu = page.locator('.model-menu:popover-open')
   const pick = (name) => menu.getByText(name, { exact: true }).click()
   await page.locator('.hero').waitFor()
@@ -388,12 +390,15 @@ try {
   await menu.getByText('fast').waitFor()
   assert.equal(await menu.locator('.providers').count(), 0)
   await shot('model-picker')
+  assert.equal(requests.at(-1).reasoning_effort, undefined)
   await pick('fast')
+  await effort.selectOption('high')
   assert.equal(await ask.inputValue(), '慢回复')
   assert.equal(await page.locator('.topic').count(), 1)
   await click('发送')
   await page.locator('.message').last().getByText('**第一段**').waitFor()
   assert.ok(await picker.isDisabled())
+  assert.ok(await effort.isDisabled())
   const topics = page.locator('.history .topic')
   const topic = name => topics.filter({ hasText: name })
   const actions = page.locator('#chat-menu:popover-open')
@@ -405,6 +410,7 @@ try {
   await page.keyboard.press('Escape')
   await actions.waitFor({ state: 'hidden' })
   assert.equal(requests.at(-1).model, 'fast')
+  assert.equal(requests.at(-1).reasoning_effort, 'high')
   assert.equal(requests.at(-1).messages[1].content, '对照内容')
   await click('停止生成')
   await page.getByText('已停止', { exact: true }).waitFor()
@@ -454,8 +460,10 @@ try {
   await go('智能体')
   assert.equal(await picker.innerText(), '团队模型 · fast')
   assert.deepEqual(await page.locator('.reply span').allTextContents(), ['test', 'fast'])
+  assert.equal(await effort.inputValue(), 'high')
   await picker.click()
   await pick('新建对话以更换提供商')
+  assert.equal(await effort.inputValue(), '')
   assert.equal(await picker.innerText(), '团队模型 · test')
   await picker.click()
   await pick('备用连接')
@@ -470,6 +478,7 @@ try {
   await click('发送')
   await page.locator('.answer strong').waitFor()
   assert.equal(requests.at(-1).model, 'second')
+  assert.equal(requests.at(-1).reasoning_effort, undefined)
   assert.equal(auth.at(-1), undefined)
   assert.deepEqual(requests.at(-1).messages.slice(1), [{ role: 'user', content: '独立评估' }])
   await search.fill('独立评估')
@@ -571,6 +580,7 @@ try {
   await page.locator('#right-sidebar').getByTitle('新对话').click()
   await picker.click()
   await pick('本地助手')
+  assert.equal(await effort.count(), 0)
   await ask.fill('明天下午三点开一小时发布评审会')
   await click('发送')
   await page.getByText('确认添加').waitFor()
@@ -620,6 +630,16 @@ try {
       await pick('demo')
     }
     await chooseCli()
+    await effort.waitFor()
+    assert.equal(await picker.innerText(), 'demo')
+    assert.ok(await picker.locator('.cut').evaluate(el => el.scrollWidth <= el.clientWidth))
+    assert.deepEqual(await effort.locator('option').allTextContents(), ['默认', '低', '高'])
+    await effort.selectOption('low')
+    await picker.click()
+    await pick('basic')
+    assert.equal(await effort.count(), 0)
+    await chooseCli()
+    assert.equal(await effort.inputValue(), '')
     await ask.fill('/')
     await selected.getByText('$summarize').waitFor()
     await checkSuggestions()
@@ -638,6 +658,7 @@ try {
     await pick('test')
     assert.equal(await ask.inputValue(), '保留草稿')
     await chooseCli()
+    await effort.selectOption('high')
     await ask.fill('/out')
     await selected.getByText('$outline').waitFor()
     await ask.press('Enter')

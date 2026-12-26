@@ -3,7 +3,8 @@ import { computed, ref, watch } from 'vue'
 import type { ChatAttachment } from '../../packages/shared/agent'
 import I from '../../packages/ui/Icon.vue'
 import Portrait from '../../packages/ui/FeedPortrait.vue'
-import { call, useHub } from './store'
+import { useHub } from './store'
+import ModelPicker from './ModelPicker.vue'
 import VoiceInput from './VoiceInput.vue'
 import ChatAttachments from './ChatAttachments.vue'
 
@@ -22,7 +23,8 @@ watch(() => s.feed.conversation, () => {
 })
 async function send() {
   if (dictating.value || drops.value?.busy || confirming.value) return
-  if (!s.model.id) {
+  const provider = s.feed.model
+  if (!provider?.id) {
     s.show('model')
     return
   }
@@ -33,11 +35,11 @@ async function send() {
   if (files.length) {
     confirming.value = true
     const confirmed = await drops.value?.ask('确认发送',
-      '将本次附件发送至 ' + (s.model.url || s.model.name) + '。CLI 或服务商可能保留记录。')
+      '将本次附件发送至 ' + (provider.url || provider.name) + '。CLI 或服务商可能保留记录。')
     confirming.value = false
     if (!confirmed) return
   }
-  if (rows !== s.feed.conversation || s.feed.working) return
+  if (rows !== s.feed.conversation || s.feed.working || provider.id !== s.feed.model?.id) return
   attachments.value = []
   input.value = ''
   const previous = rows.at(-1)
@@ -45,9 +47,7 @@ async function send() {
   rows.push({ question, reply: '', posts: [] })
   s.feed.working = true
   try {
-    rows.at(-1)!.reply = await call(
-      'feedChat',
-      s.model.id,
+    rows.at(-1)!.reply = await s.feed.chat(
       context ? '上次回复（仅供参考）\n' + context + '\n\n用户问题\n' + question : question,
       files
     )
@@ -117,6 +117,11 @@ async function send() {
         <I name="arrow" />
       </button>
     </form>
+    <div v-if="!dictating && s.feed.model?.id" class="r choices">
+      <ModelPicker compact :session="{ connection: s.feed.model.id, model: s.feed.model.model, effort: s.feed.choice?.effort,
+        running: s.feed.working || confirming, messages: s.feed.conversation }"
+        @choose="s.feed.choose" @fresh="s.feed.conversation = []" />
+    </div>
   </section>
 </template>
 <style scoped>
@@ -137,6 +142,16 @@ async function send() {
 }
 .profilebox .fields {
   margin-top: 25px;
+}
+.choices {
+  gap: 8px;
+  font-size: 12px;
+  color: var(--secondary);
+}
+.choices :deep(.picker) {
+  max-width: 100%;
+  padding-inline: 0;
+  background: transparent;
 }
 .feedchat {
   display: flex;

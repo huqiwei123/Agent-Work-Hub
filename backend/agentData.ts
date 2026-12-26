@@ -31,7 +31,15 @@ export class AgentData {
       .all()
       .map((row) => JSON.parse(String(row.body)))
   }
+  checkConnection(id: string, connection: string) {
+    const row = this.db.prepare(`
+      SELECT json_extract(body, '$.connection') AS provider FROM chats
+      WHERE id=? AND json_array_length(body, '$.messages') > 0
+    `).get(id)
+    if (row && row.provider !== connection) throw Error('当前对话已固定提供商，请新建对话后更换。')
+  }
   save(chat: Conversation) {
+    this.checkConnection(chat.id, chat.connection)
     this.db.prepare('INSERT OR REPLACE INTO chats VALUES (?,?)').run(chat.id, JSON.stringify(chat))
   }
   remove(id: string) {

@@ -65,7 +65,7 @@ export async function developApplication(
   signal: AbortSignal, emit: (event: { chunk?: string; stage?: string }) => void
 ) {
   studio.guard(turn.input, turn.target)
-  const c = forTurn(connection, turn.model)
+  const c = forTurn(connection, turn.model, turn.effort)
   const original = turn.target ? studio.source(turn.target) : undefined
   const { text, images } = await library.attach(turn.input, turn.files, c.kind === 'api')
   const generating = turn.phase === 'build'

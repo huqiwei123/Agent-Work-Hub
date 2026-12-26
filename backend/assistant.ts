@@ -1,4 +1,4 @@
-import { contextLimit, type HistoryPair } from '../packages/shared/agent.ts'
+import { contextLimit, type Effort, type HistoryPair } from '../packages/shared/agent.ts'
 import { Ajv } from 'ajv'
 import { chatEndpoint } from '../packages/shared/chatEndpoint.ts'
 import { dayKey, planTools, taskOperations, type AppCall, type AssistantTool, type PlanTool } from '../packages/shared/model.ts'
@@ -104,7 +104,7 @@ export function readToolCall(calls: unknown, allowed: AssistantTool[]): PlanActi
   return { name, args } as PlanAction
 }
 
-type Config = { url: string; model: string; key: string; fullArticle?: boolean }
+type Config = { url: string; model: string; effort?: Effort; key: string; fullArticle?: boolean }
 type Context = {
   workshop?: boolean
   active: string
@@ -198,7 +198,7 @@ export async function chat(config: Config, text: string, instructions?: string, 
         ...(config.key ? { Authorization: 'Bearer ' + config.key } : {}),
       },
       body: JSON.stringify({
-        model: config.model, messages, stream,
+        model: config.model, reasoning_effort: config.effort, messages, stream,
         ...(withTools && {
           tools: tools.map(tool => ({
             type: 'function', function: typeof tool === 'string' ? { name: tool, ...registry[tool] } : tool,

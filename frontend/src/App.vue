@@ -241,7 +241,7 @@ onMounted(async () => {
       cancelTab()
       return
     }
-    if (e.key === 'Escape' && document.querySelector('select:open, #avatars:popover-open')) return
+    if (e.key === 'Escape' && document.querySelector('select:open, #avatars:popover-open, .model-menu:popover-open')) return
     if (s.page) {
       if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing) {
         // The same Escape must not cancel the create dialog restored on return.

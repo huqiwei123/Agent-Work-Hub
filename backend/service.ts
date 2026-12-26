@@ -183,9 +183,10 @@ function handle(action: string, args: any[]) {
     case 'testConnection':
       return reply(id, '连接测试，请回复 OK。', { testing: true })
     case 'assistant':
-      return reply(forTurn(id, data.model), data.input, { turn: data })
+      agent.checkConnection(data.thread, id.id)
+      return reply(forTurn(id, data.model, data.effort), data.input, { turn: data })
     case 'feedChat':
-      return reply(id, data, { feedHash: extra, attachments: args[3] })
+      return reply(forTurn(id, data.model, data.effort), data.input, { feedHash: extra, attachments: args[3] })
     case 'model':
       return reply(id, data, { instructions: extra, articleId: args[3] })
     case 'stopChat':

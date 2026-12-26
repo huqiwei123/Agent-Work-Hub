@@ -812,6 +812,15 @@ h2 {
   gap: 5px;
   font-size: 12px;
 }
+@container (max-width: 410px) {
+  .small .choices:has(.effort):has(.usage) {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  .small .choices:has(.effort):has(.usage) :deep(.picker) {
+    flex: 1 0 calc(100% - 90px);
+  }
+}
 .small .compose {
   padding: 10px;
 }

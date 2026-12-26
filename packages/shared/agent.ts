@@ -1,7 +1,11 @@
 import { chatEndpoint } from './chatEndpoint.ts'
 
 export type Provider = 'api' | 'codex' | 'claude'
-export type CliModel = { id: string; label: string; isDefault: boolean }
+export const effortLabels = { none: '关闭', minimal: '极低', low: '低', medium: '中', high: '高', xhigh: '超高', max: '最高' }
+export type Effort = keyof typeof effortLabels
+export const apiEfforts: Effort[] = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh']
+export const claudeEfforts: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max']
+export type CliModel = { id: string; label: string; isDefault: boolean; efforts?: Effort[]; defaultEffort?: Effort }
 export type CliSkill = { name: string; description: string }
 export type CodexProgram = { path: string; version: string; source: string }
 export function newConnection() {
@@ -26,12 +30,14 @@ export function apiModels(c: Connection) {
   const names = [c.model, ...(c.additionalModels || '').split(/[,，\n]/)]
   return [...new Set(names.map((name) => name.trim()).filter(Boolean))]
 }
-export function forTurn(c: Connection, model: string) {
+export function forTurn(c: Connection, model: string, effort?: Effort) {
   if (typeof model !== 'string' || /[\r\n\0]/.test(model) || (c.kind !== 'api' && model.startsWith('-')))
     throw Error('模型选择无效，请重新选择。')
   if (c.kind === 'api' && !apiModels(c).includes(model))
     throw Error('此模型已从提供商配置中移除，请在当前对话中重新选择。')
-  return { ...c, model }
+  if (effort !== undefined && !(c.kind === 'claude' ? claudeEfforts : apiEfforts).includes(effort))
+    throw Error('推理强度无效，请重新选择。')
+  return { ...c, model, effort }
 }
 export function endpoint(c: Connection) {
   if (c.full) return chatEndpoint(c.url)
@@ -73,6 +79,7 @@ export type SavedMessage = HistoryPair & {
   quote?: string
   time: number
   model?: string
+  effort?: Effort
   files: Source[]
   status: 'chat' | 'local' | 'pending' | 'stopped' | 'error'
   tool?: string
@@ -87,6 +94,7 @@ export type Conversation = {
   app: string
   connection: string
   model: string
+  effort?: Effort
   updated: number
   messages: SavedMessage[]
 }
@@ -96,6 +104,7 @@ export type Turn = {
   reading?: ReadingContent
   thread: string
   model: string
+  effort?: Effort
   input: string
   active: string
   appHash?: string

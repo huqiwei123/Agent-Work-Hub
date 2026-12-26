@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { basename, delimiter, dirname, isAbsolute, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { promisify } from 'node:util'
-import type { CliModel, CliSkill, CodexProgram, Connection } from '../packages/shared/agent.ts'
+import { apiEfforts, claudeEfforts, type CliModel, type CliSkill, type CodexProgram, type Connection, type Effort } from '../packages/shared/agent.ts'
 
 const run = promisify(execFile)
 const win = process.platform === 'win32'
@@ -195,7 +195,7 @@ const claudeOptions = [
 
 // Claude's initialize response mixes bundled prompt skills and session commands.
 const claudeSkills = new Set(['update-config', 'debug', 'simplify', 'batch', 'fewer-permission-prompts', 'loop', 'claude-api'])
-type CliRequest = Pick<Connection, 'kind' | 'path' | 'model'>
+type CliRequest = Pick<Connection, 'kind' | 'path' | 'model'> & { effort?: Effort }
 type CliResult = { text: string; session: string; model?: string; models?: CliModel[]; skills?: CliSkill[] }
 
 export async function cliModels(kind: 'codex' | 'claude', path: string, cwd: string, signal: AbortSignal) {
@@ -209,7 +209,7 @@ export async function cliSkills(kind: 'codex' | 'claude', path: string, cwd: str
 }
 
 export function cliChat(
-  c: Connection,
+  c: CliRequest,
   prompt: string,
   cwd: string,
   session: string | undefined,
@@ -252,6 +252,7 @@ async function runCli(
         ...(listOnly || temporary ? ['--no-session-persistence'] : []),
         ...(session ? ['--resume', session] : []),
         ...(c.model ? ['--model', c.model] : []),
+        ...(c.effort ? ['--effort', c.effort] : []),
       ]
   signal.throwIfAborted()
   return new Promise<CliResult>((resolve, reject) => {
@@ -379,11 +380,21 @@ async function runCli(
       } else if (id === 8) {
         for (const row of result.data) {
           if (typeof row.model !== 'string' || !row.model || (listOnly && row.hidden)) continue
-          models.push({ id: row.model, label: row.displayName || row.model, isDefault: !!row.isDefault })
+          const levels = row.supportedReasoningEfforts
+          const efforts = Array.isArray(levels) ? apiEfforts.filter(e => levels.some(l => l?.reasoningEffort === e)) : []
+          models.push({
+            id: row.model, label: row.displayName || row.model, isDefault: !!row.isDefault,
+            ...(efforts.length && { efforts }),
+            ...(efforts.includes(row.defaultReasoningEffort) && { defaultEffort: row.defaultReasoningEffort }),
+          })
         }
         if (result.nextCursor)
           return send(8, 'model/list', { includeHidden: !listOnly, cursor: result.nextCursor })
-        if (listOnly) return finish()
+        if (listOnly) {
+          if (models.some(m => m.id === configured))
+            for (const m of models) m.isDefault = m.id === configured
+          return finish()
+        }
         if (!models.some((m) => m.id === configured)) model = models.find((m) => m.isDefault)?.id || ''
         startThread()
       } else if (id === 4) {
@@ -395,7 +406,7 @@ async function runCli(
           return finish('无法确认 Codex 受限模式。')
         thread = result.thread.id
         model = result.model || model
-        send(5, 'turn/start', { threadId: thread, input: [
+        send(5, 'turn/start', { threadId: thread, effort: c.effort, input: [
           { type: 'text', text: prompt }, ...images.map(url => ({ type: 'image', url })),
           ...(skillPath ? [{ type: 'skill', name: skill, path: skillPath }] : []),
         ] })
@@ -444,8 +455,10 @@ async function runCli(
         const rows = event.response.response?.models
         if (!Array.isArray(rows)) return finish('无法获取 Claude Code 模型列表。')
         for (const row of rows) {
-          if (typeof row.value === 'string' && row.value && row.value !== 'default')
-            models.push({ id: row.value, label: row.displayName || row.value, isDefault: false })
+          if (typeof row.value !== 'string' || !row.value || row.value === 'default') continue
+          const levels = row.supportedEffortLevels
+          const efforts = row.supportsEffort !== false && Array.isArray(levels) ? claudeEfforts.filter(e => levels.includes(e)) : []
+          models.push({ id: row.value, label: row.displayName || row.value, isDefault: false, ...(efforts.length && { efforts }) })
         }
         return finish()
       }

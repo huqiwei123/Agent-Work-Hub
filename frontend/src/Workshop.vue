@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { ArrowLeft, ArrowUp, History, Paperclip, Plus, Square, WandSparkles } from 'lucide-vue-next'
-import type { Source } from '../../packages/shared/agent'
+import type { Effort, Source } from '../../packages/shared/agent'
 import type { AppInfo } from '../../packages/shared/model'
 import { builtinError, type Artwork, type Draft, type Project, type WorkshopHistory, type WorkshopMessage } from '../../packages/shared/workshop'
 import { call, icon, useHub } from './store'
@@ -24,6 +24,7 @@ const target = computed(() => selected.value && ({ id: selected.value.id, hash: 
 const previous = ref('')
 const withData = ref(false)
 const connection = ref(s.model.id), model = ref(s.model.model)
+const effort = ref<Effort>()
 const provider = computed(() => s.connections.find(c => c.id === connection.value))
 const conversation = ref<string>(crypto.randomUUID())
 const messages = ref<WorkshopMessage[]>([])
@@ -50,10 +51,11 @@ let disposed = false
 watch(() => s.model.id, () => {
   if (!messages.value.length && !provider.value) choose(s.model.id, s.model.model)
 })
-function choose(id: string, name: string) {
+function choose(id: string, name: string, level?: Effort) {
   if (connection.value !== id) original.value = undefined
   connection.value = id
   model.value = name
+  effort.value = level
 }
 function resize(e: PointerEvent) {
   const bar = e.currentTarget as HTMLElement
@@ -86,7 +88,8 @@ async function start(app?: AppInfo, row?: WorkshopHistory) {
   conversation.value = row?.id ?? crypto.randomUUID()
   selected.value = app
   picker.value = !app && !row && props.mode === 'edit'
-  choose(row?.connection ?? s.model.id, row?.messages.at(-1)?.model ?? s.model.model)
+  const last = row?.messages.at(-1)
+  choose(row?.connection ?? s.model.id, last?.model ?? s.model.model, last?.effort)
   if (app) {
     try { previous.value = await call('workshopPrevious', target.value) }
     catch (e) { error.value = errorText(e) }
@@ -142,7 +145,7 @@ async function send(generate = false, instruction = '') {
     if (running.value !== requestId) return
     const last = draft.value
     const result = await call('workshopTurn', connection.value, plain({
-      id: requestId, model: model.value, input, target: target.value, phase: generate ? 'build' : 'plan',
+      id: requestId, model: model.value, effort: effort.value, input, target: target.value, phase: generate ? 'build' : 'plan',
       history: messages.value.slice(-12), files: attachments,
       draft: last && { manifest: last.manifest, js: last.js, css: last.css },
     }))
@@ -163,7 +166,7 @@ async function send(generate = false, instruction = '') {
       }
       draft.value = { ...next, color, symbol }
     }
-    messages.value.push({ ask: input, answer: result.answer, model: model.value })
+    messages.value.push({ ask: input, answer: result.answer, model: model.value, effort: effort.value })
     if (!instruction) text.value = ''
     files.value = []
     await saveHistory()
@@ -268,7 +271,7 @@ async function back() {
             @keydown.enter.exact="!$event.isComposing && ($event.preventDefault(), send(!!draft))"></textarea>
           <div class="r controls">
             <button title="引用文件和图片" :disabled="busy" @click="picking = true"><Paperclip :size="17" /></button>
-            <ModelPicker v-if="s.connections.length" :workshop="{ connection, model, running, messages }" @choose="choose" @fresh="start()" />
+            <ModelPicker v-if="s.connections.length" :session="{ connection, model, effort, running, messages }" @choose="choose" @fresh="start()" />
             <button v-else class="blue" @click="s.show('model')">配置模型</button>
             <span class="sp"></span>
             <button v-if="running" class="send" aria-label="停止生成" @click="stop"><Square :size="14" /></button>

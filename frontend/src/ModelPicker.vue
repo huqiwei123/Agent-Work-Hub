@@ -1,19 +1,39 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, useId } from 'vue'
-import { apiModels, providerName, type CliModel, type Connection } from '../../packages/shared/agent'
+import { computed, nextTick, ref, useId, watch } from 'vue'
+import { Gauge } from 'lucide-vue-next'
+import { apiEfforts, apiModels, effortLabels, providerName, type CliModel, type Connection, type Effort } from '../../packages/shared/agent'
 import I from '../../packages/ui/Icon.vue'
 import { useHub } from './store'
 import { errorText, useAgent } from './agent'
 
 const props = defineProps<{
   compact?: boolean
-  workshop?: { connection: string; model: string; running: string; messages: unknown[] }
+  session?: { connection: string; model: string; effort?: Effort; running: string | boolean; messages: unknown[] }
 }>()
-const emit = defineEmits<{ choose: [id: string, model: string]; fresh: [] }>()
+const emit = defineEmits<{ choose: [id: string, model: string, effort?: Effort]; fresh: [] }>()
 const a = useAgent()
 const s = useHub()
-const chat = computed(() => props.workshop ?? a.selected)
+const chat = computed(() => props.session ?? a.selected)
 const started = computed(() => !!chat.value.messages.length)
+const current = computed(() => s.connections.find(c => c.id === chat.value.connection))
+const label = computed(() => {
+  if (current.value && (props.compact || props.session)) return chat.value.model || '自动选择'
+  if (!started.value && !chat.value.connection && !a.canSchedule) return '选择模型'
+  return a.modelLabel(chat.value)
+})
+const catalog = ref<CliModel[]>([])
+watch(current, async c => {
+  catalog.value = []
+  if (!c || c.kind === 'api') return
+  const rows = await a.catalog(c).catch(() => [])
+  if (current.value === c) catalog.value = rows
+}, { immediate: true })
+const selected = computed(() => catalog.value.find(m => chat.value.model ? m.id === chat.value.model : m.isDefault))
+const efforts = computed(() => current.value?.kind === 'api' ? apiEfforts : selected.value?.efforts ?? [])
+const effort = computed({
+  get: () => chat.value.effort ?? '',
+  set: (value: Effort | '') => choose(chat.value.connection, chat.value.model, value || undefined),
+})
 const id = useId()
 const panel = ref<HTMLElement>()
 const preview = ref<Connection>()
@@ -34,6 +54,7 @@ async function browse(c?: Connection, refresh = false) {
   loading.value = true
   try {
     const rows = await a.catalog(c, refresh)
+    if (current.value === c) catalog.value = rows
     if (preview.value === c) models.value = rows
   } catch (e) {
     if (preview.value === c) error.value = errorText(e)
@@ -51,17 +72,22 @@ const options = computed(() => {
 function open(event: ToggleEvent) {
   if (event.newState !== 'open') return
   const fallback = !started.value && s.model.id ? s.model : undefined
-  void browse(s.connections.find(c => c.id === chat.value.connection) ?? fallback)
+  void browse(current.value ?? fallback)
   nextTick(() => {
     const active = panel.value?.querySelector<HTMLElement>('[aria-pressed="true"]')
     const target = active ?? panel.value?.querySelector<HTMLElement>('button:enabled')
     target?.focus()
   })
 }
-function choose(connection: string, model: string) {
+function choose(connection: string, model: string, level?: Effort) {
   panel.value?.hidePopover()
-  if (props.workshop) return emit('choose', connection, model)
-  return a.selectModel(connection, model)
+  if (chat.value.running || (started.value && chat.value.connection !== connection)) return
+  if (props.session) return emit('choose', connection, model, level)
+  return a.selectModel(connection, model, level)
+}
+function pickModel(connection: string, model: string) {
+  const same = connection === chat.value.connection && model === chat.value.model
+  choose(connection, model, same ? chat.value.effort : undefined)
 }
 function move(event: KeyboardEvent) {
   if (!event.key.startsWith('Arrow')) return
@@ -88,7 +114,7 @@ function move(event: KeyboardEvent) {
     :disabled="!!chat.running"
     :popovertarget="id"
   >
-    <span class="cut">{{ !started && !chat.connection && !a.canSchedule ? '选择模型' : a.modelLabel(chat) }}</span
+    <span class="cut">{{ label }}</span
     ><I name="down" :size="13" />
   </button>
   <div
@@ -120,7 +146,7 @@ function move(event: KeyboardEvent) {
           </span>
           <I v-if="preview?.id === row.id" name="right" :size="15" />
         </button>
-        <button v-if="!workshop && a.canSchedule" type="button" class="option r" @click="choose('', '')">
+        <button v-if="!session && a.canSchedule" type="button" class="option r" @click="choose('', '')">
           <I name="bot" :size="17" />本地助手<I
             v-if="!chat.connection"
             name="check"
@@ -149,7 +175,7 @@ function move(event: KeyboardEvent) {
           type="button"
           :title="m.id || m.label"
           :aria-pressed="chat.connection === preview.id && chat.model === m.id"
-          @click="choose(preview.id, m.id)"
+          @click="pickModel(preview.id, m.id)"
         >
           <span class="sp cut">{{ m.label }}</span>
           <small v-if="m.id === preview.model">默认</small>
@@ -165,15 +191,54 @@ function move(event: KeyboardEvent) {
       </div>
       <div class="heading" v-else-if="started">{{ a.modelLabel(chat) }}</div>
     </div>
-    <button v-if="started" type="button" class="r" @click="workshop ? emit('fresh') : a.start()">
+    <button v-if="started" type="button" class="r" @click="session ? emit('fresh') : a.start()">
       <I name="plus" :size="16" />新建对话以更换提供商
     </button>
     <button type="button" class="r" @click="s.show('model')"><I name="settings" :size="16" />管理连接</button>
   </div>
+  <label v-if="current && (efforts.length || effort)" class="effort r"
+    :title="current.kind === 'api' ? '推理强度 · 需接口支持 reasoning_effort' : '推理强度'">
+    <Gauge v-if="compact || session" :size="15" aria-hidden="true" />
+    <span v-else>强度</span>
+    <select v-model="effort" aria-label="推理强度" :disabled="!!chat.running" @keydown.esc.stop>
+      <option value="" :title="selected?.defaultEffort && '模型默认强度 · ' + effortLabels[selected.defaultEffort]">默认</option>
+      <option v-if="effort && !efforts.includes(effort)" :value="effort" disabled>{{ effortLabels[effort] }}</option>
+      <option v-for="level in efforts" :key="level" :value="level" :title="level">{{ effortLabels[level] }}</option>
+    </select>
+  </label>
 </template>
 <style scoped>
+.effort {
+  position: relative;
+  flex: none;
+  --menu-row-inset: 7px;
+}
+.effort > :not(select) {
+  position: absolute;
+  left: 5px;
+  pointer-events: none;
+}
+.effort select {
+  width: 98px;
+  padding: 6px 9px 6px 39px;
+  border: 0;
+  background: transparent;
+  font-weight: 600;
+}
+.effort svg + select {
+  width: 78px;
+  padding-left: 25px;
+}
+.effort select:is(:hover, :open) {
+  background: var(--menu-hover);
+  color: var(--blue);
+}
+.effort select::picker(select) {
+  color: var(--secondary);
+}
 .picker {
   anchor-name: --model-picker;
+  min-width: 0;
   max-width: calc(100% - 175px);
   gap: 6px;
   padding: 7px 10px;

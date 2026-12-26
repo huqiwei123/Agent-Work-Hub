@@ -23,6 +23,7 @@ import type {
   CliModel,
   Connection,
   Conversation,
+  Effort,
   ReadingPreview,
   SavedMessage,
   Source,
@@ -151,24 +152,26 @@ export const useAgent = defineStore('agent', () => {
     chat.skill = undefined
     chat.connection = id
   }
-  function selectModel(id: string, model: string) {
+  function selectModel(id: string, model: string, effort?: Effort) {
     const chat = selected.value
     if (chat.running || (chat.messages.length && chat.connection !== id)) return
     if (id && !s.connections.some((c) => c.id === id)) return
     chat.followsDefault = false
     changeConnection(chat, id)
     chat.model = model
+    chat.effort = effort
     chat.warning = ''
     if (chat.messages.length) return save(chat)
   }
   function save(chat: Session) {
-    const { id, title, pinned, archived, updated, app, article, connection, model } = chat
+    const { id, title, pinned, archived, updated, app, article, connection, model, effort } = chat
     const messages = chat.messages.map(
-      ({ ask, answer, status, time, files, date, tool, model, change, draft, appCall, quote, skill }) => ({
+      ({ ask, answer, status, time, files, date, tool, model, effort, change, draft, appCall, quote, skill }) => ({
         ask,
         skill,
         quote,
         model,
+        effort,
         time,
         files,
         date,
@@ -177,7 +180,7 @@ export const useAgent = defineStore('agent', () => {
         answer: change || draft?.length || appCall ? '未确认的草稿已失效，请重新生成。' : answer,
       })
     )
-    return call('saveChat', plain({ id, title, pinned, archived, updated, app, article, connection, model, messages }))
+    return call('saveChat', plain({ id, title, pinned, archived, updated, app, article, connection, model, effort, messages }))
   }
   function leave(chat: Session, next?: Session) {
     for (const app of Object.keys(side)) if (side[app] === chat) delete side[app]
@@ -407,6 +410,7 @@ export const useAgent = defineStore('agent', () => {
     chat.running = id
     const msg = reactive<Message>({ ask: input, skill, answer: '', time: Date.now(), status: 'pending', files, quote: preview?.selection })
     if (!fallback && chat.model) msg.model = chat.model
+    if (!fallback && chat.effort) msg.effort = chat.effort
     chat.messages.push(msg)
     chat.updated = msg.time
     chat.title ||= input.slice(0, 32)
@@ -426,6 +430,7 @@ export const useAgent = defineStore('agent', () => {
         id,
         thread: chat.id,
         model: chat.model,
+        effort: chat.effort,
         input,
         skill: skill?.slice(1),
         active: app?.id ?? 'bot',

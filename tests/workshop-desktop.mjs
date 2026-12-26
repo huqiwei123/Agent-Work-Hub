@@ -9,10 +9,12 @@ mkdirSync('test-results', { recursive: true })
 const root = mkdtempSync(resolve('test-results/workshop-'))
 let builds = 0
 const prompts = []
+const efforts = []
 const server = createServer(async (req, res) => {
   let body = ''
   for await (const bytes of req) body += bytes
-  const { messages } = JSON.parse(body)
+  const { messages, reasoning_effort } = JSON.parse(body)
+  efforts.push(reasoning_effort)
   prompts.push(messages.at(-1).content)
   const generate = messages[0].content.includes('只返回单个严格 JSON')
   const content = !generate ? '方案 · 计数器，读取并保存一项本地数字' :
@@ -64,10 +66,14 @@ try {
   await send('请修改工作规划的首页')
   await page.getByText(/该应用为 AWH 官方内置应用/).waitFor()
   assert.equal(prompts.length, 0)
+  await page.getByLabel('推理强度').selectOption('medium')
   await send('做个计数器')
+  await page.getByText('开始创建', { exact: true }).waitFor()
+  await page.getByLabel('推理强度').selectOption('high')
   await click('开始创建')
   await page.getByText('隔离预览 · 临时数据').waitFor()
   assert.equal(builds, 2)
+  assert.deepEqual(efforts, ['medium', 'high', 'high'])
   const preview = app.context().pages().find(p => p.url().startsWith('awh://preview/'))
   assert.ok(preview)
   assert.equal(await preview.evaluate(() => typeof window.desktop), 'undefined')

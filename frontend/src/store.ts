@@ -34,7 +34,9 @@ export function icon(id: string): string {
   return useHub().find(id)?.iconImage ?? (id === 'plan' ? './plan.png' : './code.svg')
 }
 export const useHub = defineStore('hub', () => {
-  const feed = feedSession()
+  const connections = ref<Connection[]>([])
+  const model = computed(() => connections.value.find(c => c.primary) ?? newConnection())
+  const feed = feedSession(connections, model)
   const apps = ref<AppInfo[]>([]),
     issues = ref<string[]>([]),
     root = ref('')
@@ -134,14 +136,8 @@ export const useHub = defineStore('hub', () => {
   }
   const query = ref(''),
     request = ref(''),
-    token = ref(0),
-    connections = ref<Connection[]>([])
-  const model = computed(() => connections.value.find(c => c.primary) ?? newConnection())
+    token = ref(0)
   const loaded = computed(() => apps.value.filter((a) => a.enabled))
-  watch(() => model.value.id, () => {
-    feed.conversation.value = []
-    feed.working.value = false
-  })
   const activeApp = computed(() => loaded.value.find((app) => app.id === active.value))
   function instructionsFor(connection: string) {
     const a = agent.value,

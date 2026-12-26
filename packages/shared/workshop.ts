@@ -1,5 +1,5 @@
 import type { Manifest } from './model.ts'
-import type { Source } from './agent.ts'
+import type { Effort, Source } from './agent.ts'
 
 export const builtinError = '该应用为 AWH 官方内置应用，不支持修改。请选择第三方应用。'
 export type AppOption = {
@@ -23,13 +23,14 @@ export type Target = { id: string; hash: string }
 export type Project = { manifest: Manifest; js: string; css: string }
 export type Artwork = { icon: string; light: string; dark: string }
 export type Draft = Project & { color: string; symbol: string; summary: string; compatible: boolean }
-export type WorkshopMessage = { ask: string; answer: string; model: string }
+export type WorkshopMessage = { ask: string; answer: string; model: string; effort?: Effort }
 export type WorkshopHistory = {
   id: string; app?: string; updated: number; connection: string; messages: WorkshopMessage[]
 }
 export type WorkshopTurn = {
   id: string
   model: string
+  effort?: Effort
   target?: Target
   phase: 'plan' | 'build'
   input: string
