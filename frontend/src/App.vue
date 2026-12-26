@@ -108,13 +108,14 @@ function bounds(x: number, y: number, width: number, height: number) {
   }
 }
 type TabPoint = Pick<PointerEvent, 'clientX' | 'clientY'>
-function previewEdge(e: TabPoint) {
+function previewTabDrop(e: TabPoint, id: string): SplitEdge | 'detach' | undefined {
   const area = host.value ?? work.value
-  if (!area || s.dockedTabs.length < 2) return
+  if (!area) return
   const { x, y, width, height } = area.getBoundingClientRect()
   const u = (e.clientX - x) / width, v = (e.clientY - y) / height
   const distance = Math.min(u, 1 - u, v, 1 - v)
-  if (distance < 0 || distance > 0.25) return
+  if (distance < 0 || distance > 0.25) return 'detach'
+  if (!s.canSplitTab(id)) return
   const side = distance === u ? 'left' : distance === 1 - u ? 'right' : distance === v ? 'top' : 'bottom'
   if (edge !== side) {
     const horizontal = side === 'left' || side === 'right'
@@ -185,8 +186,9 @@ function moveTab(e: TabPoint) {
   cancelAnimationFrame(scrollFrame)
   const outside = e.clientY < bar.top - 6 || e.clientY > bar.bottom + 6 ||
     e.clientX < bar.left - 6 || e.clientX > bar.right + 6
-  pulling.value = outside ? id : ''
-  const side = outside ? previewEdge(e) : undefined
+  const target = outside ? previewTabDrop(e, id) : undefined
+  pulling.value = target ? id : ''
+  const side = target === 'detach' ? undefined : target
   if (edge && !side) void call('splitPreview', null)
   edge = side
   if (outside) marker.value = undefined

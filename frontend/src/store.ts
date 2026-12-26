@@ -57,20 +57,18 @@ export const useHub = defineStore('hub', () => {
   }
   // Both panes share the same group, even while another tab is active.
   const tabGroups = computed(() => [...new Set(dockedTabs.value.map(tabGroup))])
-  let previousApp = ''
   function endSplit() {
     split.value = undefined
   }
-  function splitTab(id: string, edge: SplitEdge) {
+  function canSplitTab(id: string) {
     const ids = dockedTabs.value
-    if (!ids.includes(id) || ids.length < 2) return
+    return id !== active.value && ids.includes(active.value) && ids.includes(id)
+  }
+  function splitTab(id: string, edge: SplitEdge) {
+    if (!canSplitTab(id)) return
+    const other = active.value
     const first = edge === 'left' || edge === 'top'
     const axis = edge === 'left' || edge === 'right' ? 'x' : 'y'
-    const other = pair.value?.ids.includes(id)
-      ? pair.value.ids.find(tab => tab !== id)
-      : pair.value?.ids[first ? 1 : 0] ??
-        [active.value, previousApp, ...ids].find(tab => tab !== id && ids.includes(tab))
-    if (!other) return
     const ratio = pair.value?.axis === axis ? pair.value.ratio : 0.5
     split.value = { ids: first ? [id, other] : [other, id], axis, ratio }
     navigate(id)
@@ -337,7 +335,6 @@ export const useHub = defineStore('hub', () => {
       void call('appWindow', id).catch(fail)
       return
     }
-    if (active.value !== id && dockedTabs.value.includes(active.value)) previousApp = active.value
     active.value = id
     if (root.value) {
       try {
@@ -603,6 +600,7 @@ export const useHub = defineStore('hub', () => {
     tabGroups,
     pair,
     companion,
+    canSplitTab,
     splitTab,
     endSplit,
     pinnedTabs,
