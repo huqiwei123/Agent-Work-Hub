@@ -8,12 +8,17 @@ import { AgentData } from '../backend/agentData.ts'
 import { cliChat, cliModels, cliSkills, codexPrograms, detect } from '../backend/agentCli.ts'
 import { chat } from '../backend/assistant.ts'
 import { planReply } from '../backend/planDraft.ts'
+import { finishSteps, recordStep, savedSteps } from '../packages/shared/chatActivity.ts'
 import { apiModels, forTurn, newConnection, endpoint } from '../packages/shared/agent.ts'
 
 test('model selection belongs to a turn and cannot change the provider defaults', () => {
   const api = { ...newConnection(), model: 'test', additionalModels: 'fast, test， deep, fast, ' }
   assert.deepEqual(apiModels(api), ['test', 'fast', 'deep'])
   assert.equal(forTurn(api, 'fast').model, 'fast')
+  assert.equal(forTurn(api, 'fast', 'high').effort, 'high')
+  assert.equal(forTurn(api, 'fast').effort, undefined)
+  assert.equal(api.effort, undefined)
+  assert.throws(() => forTurn(api, 'fast', 'max'), /强度/)
   assert.equal(forTurn(api, 'deep').model, 'deep')
   assert.equal(api.model, 'test')
   assert.throws(() => forTurn(api, 'removed'), /移除/)
@@ -21,6 +26,8 @@ test('model selection belongs to a turn and cannot change the provider defaults'
   assert.equal(forTurn(cli, '').model, '')
   assert.equal(forTurn(cli, 'gpt-6.3-astra').model, 'gpt-6.3-astra')
   assert.throws(() => forTurn(cli, '--flag'), /无效/)
+  assert.throws(() => forTurn(cli, 'other', '--flag'), /强度/)
+  assert.throws(() => forTurn({ ...cli, kind: 'claude' }, 'sonnet', 'none'), /强度/)
 })
 
 test('API bases preserve gateways and full URLs are not expanded twice', () => {
@@ -47,11 +54,34 @@ test('conversation history and CLI sessions are isolated by workspace', (t) => {
   assert.deepEqual(other.history(), [])
   assert.equal(other.get('thread:a'), undefined)
   assert.equal(db.history()[0].title, '历史')
+  const chat = { id: 'a', connection: 'one', model: 'fast', effort: 'high', messages: [{ ask: '你好' }] }
+  db.save(chat)
+  db.save({ ...chat, model: 'deep', effort: 'medium' })
+  assert.throws(() => db.save({ ...chat, connection: 'two' }), /固定提供商/)
+  assert.throws(() => db.checkConnection('a', 'two'), /固定提供商/)
+  assert.equal(db.history()[0].effort, 'medium')
   db.remove('a')
   assert.equal(db.get('thread:a'), undefined)
   assert.deepEqual(db.history(), [])
   db.close()
   other.close()
+})
+
+test('activity preserves event order, stops timers and keeps summaries out of saved history', () => {
+  const steps = []
+  recordStep(steps, { type: 'thinking' })
+  recordStep(steps, { type: 'summary', text: '摘' })
+  recordStep(steps, { type: 'summary', text: '要' })
+  const tool = { type: 'tool', name: 'Read', id: 'a', state: 'running' }
+  recordStep(steps, tool, 4)
+  recordStep(steps, { ...tool, state: 'done' }, 4)
+  recordStep(steps, { type: 'thinking' }, 4)
+  finishSteps(steps)
+  assert.deepEqual(steps.map(s => s.offset), [0, 4, 4])
+  assert.equal(steps[1].state, 'done')
+  assert.ok(steps[0].seconds >= 0 && steps[2].seconds >= 0)
+  assert.doesNotMatch(JSON.stringify(savedSteps(steps)), /摘要/)
+  assert.equal(steps[0].summary, '摘要')
 })
 
 test('streaming handles split events, validated tool calls and cancellation', async (t) => {
@@ -70,6 +100,7 @@ test('streaming handles split events, validated tool calls and cancellation', as
       })
       event({ tool_calls: [{ index: 0, function: { arguments: '"会议"}' } }] })
     } else {
+      event({ reasoning_summary: '公开摘要', reasoning_content: '内部内容' })
       event({ content: '你' })
       if (req.url === '/stop') return
       event({ content: '好' })
@@ -90,7 +121,9 @@ test('streaming handles split events, validated tool calls and cancellation', as
       delta: (v) => chunks.push(v),
       ...extra,
     })
-  assert.deepEqual(await ask('/'), { text: '你好' })
+  const activity = []
+  assert.deepEqual(await ask('/', { report: event => activity.push(event) }), { text: '你好' })
+  assert.deepEqual(activity, [{ type: 'summary', text: '公开摘要' }])
   assert.deepEqual(chunks, ['你', '好'])
   assert.deepEqual(await ask('/tool'), { action: { name: 'plan_find_tasks', args: { keyword: '会议' } } })
   for (const active of ['bot', 'notes'])
@@ -205,7 +238,9 @@ else if (codex) {
     }
     if (method === 'model/list') {
       const data = params.cursor ? [{model:'cli-default',isDefault:true}] :
-        [{model:'other',displayName:'Other'},{model:'internal',hidden:true}]
+        [{model:'other',displayName:'Other',defaultReasoningEffort:'medium',
+          supportedReasoningEfforts:[{reasoningEffort:'medium'},{reasoningEffort:'high'},{reasoningEffort:'unknown'}]},
+          {model:'internal',hidden:true}]
       emit({id,result:{data,nextCursor:params.cursor?null:'next'}})
     }
     if ((method === 'thread/start' || method === 'thread/resume' && params.threadId === 'abc') && args.includes('features.shell_tool=false')) {
@@ -213,6 +248,8 @@ else if (codex) {
       emit({id,result:{model:params.model,thread:{id:'abc'},sandbox:{type:'readOnly'},approvalPolicy:'never'}})
     }
     if (method === 'turn/start') {
+      if (params.threadId !== 'abc') process.exit(1)
+      if (params.effort !== (params.input[0].text === '深度思考' ? 'high' : undefined)) process.exit(1)
       if (params.input[0].text === '$simplify 测试') {
         const skill = params.input[1]
         if (skill?.type !== 'skill' || skill.name !== 'simplify' || skill.path !== '/private/simplify/SKILL.md') process.exit(1)
@@ -221,9 +258,23 @@ else if (codex) {
       if (mode==='unavailable') return emit({method:'turn/completed',params:{turn:{status:'failed',
         error:{message:"The model is not supported when using Codex with a ChatGPT account."}}}})
       emit({id,result:{turn:{id:'t'}}})
+      emit({method:'item/started',params:{item:{type:'reasoning'}}})
+      emit({method:'item/reasoning/textDelta',params:{delta:'内部内容'}})
+      emit({method:'item/reasoning/summaryTextDelta',params:{delta:'公开摘要'}})
+      emit({method:'item/completed',params:{item:{type:'reasoning',summary:['公开摘要']}}})
+      emit({method:'item/started',params:{item:{type:'webSearch',id:'search'}}})
+      emit({method:'item/completed',params:{item:{type:'webSearch',id:'search',status:'completed'}}})
       emit({method:'item/agentMessage/delta',params:{delta:reply(params.input[0].text)}})
       emit({method:'turn/completed',params:{turn:{status:'completed'}}})
     }
+  })
+} else if (args.includes('协作规则')) {
+  if (!args.includes('--no-session-persistence') || !args.includes('--input-format')) process.exit(1)
+  let turns = 0
+  require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+    const req = JSON.parse(line)
+    if (req.message.content !== '协作' + ++turns) process.exit(1)
+    emit({ type:'result', session_id:'abc', result:req.message.content })
   })
 } else if (!args.includes('--disable-slash-commands')) {
   if (!args.includes('--strict-mcp-config') || args[args.indexOf('--tools')+1] !== '' ||
@@ -241,6 +292,7 @@ else if (codex) {
   })
 } else {
   const prompt = require('node:fs').readFileSync(0,'utf8')
+  if (prompt === '深度思考' ? args[args.indexOf('--effort')+1] !== 'max' : args.includes('--effort')) process.exit(1)
   if (!args.includes('--strict-mcp-config') || args[args.indexOf('--tools')+1] !== '') process.exit(1)
   if (prompt === '应用提问' && args[args.indexOf('--append-system-prompt') + 1] !== '专属助手') process.exit(1)
   if (args.includes('--input-format')) {
@@ -254,12 +306,15 @@ else if (codex) {
     }
     if (req.request.subtype !== 'initialize') process.exit(1)
     emit({type:'control_response',response:{request_id:req.request_id,response:{models:[
-      {value:'default'}, {value:'sonnet',displayName:'Sonnet'}
+      {value:'default'}, {value:'sonnet',displayName:'Sonnet',supportsEffort:true,supportedEffortLevels:['low','max','unknown']}
     ]}}})
     return
   }
   const session_id = args.includes('--resume') ? args[args.indexOf('--resume')+1] : 'new'
   emit({type:'system',subtype:'init',session_id,tools:prompt==='reject'?['Bash']:[]})
+  emit({type:'stream_event',event:{type:'content_block_start',content_block:{type:'thinking'}}})
+  emit({type:'stream_event',event:{type:'content_block_delta',delta:{type:'thinking_delta',thinking:'内部内容'}}})
+  emit({type:'stream_event',event:{type:'content_block_stop'}})
   emit({type:'stream_event',event:{delta:{text:reply(prompt)}}})
   emit({type:'result',session_id,result:reply(prompt)})
 }`
@@ -267,8 +322,9 @@ else if (codex) {
       const path = join(root, kind)
       writeFileSync(path, fake, { mode: 0o700 })
       const chunks = []
+      const events = []
       const run = (prompt, model = '') =>
-        cliChat({ kind, path, model }, prompt, root, 'abc', AbortSignal.timeout(5000), (x) => chunks.push(x))
+        cliChat({ kind, path, model, report: e => events.push(e) }, prompt, root, 'abc', AbortSignal.timeout(5000), (x) => chunks.push(x))
       writeFileSync(join(root, 'mode'), 'list')
       assert.deepEqual(await cliSkills(kind, path, root, AbortSignal.timeout(5000)), [
         { name: 'simplify', description: '精简代码' },
@@ -278,12 +334,19 @@ else if (codex) {
         models,
         kind === 'codex'
           ? [
-              { id: 'other', label: 'Other', isDefault: false },
+              { id: 'other', label: 'Other', isDefault: false, efforts: ['medium','high'], defaultEffort: 'medium' },
               { id: 'cli-default', label: 'cli-default', isDefault: true },
             ]
-          : [{ id: 'sonnet', label: 'Sonnet', isDefault: false }]
+          : [{ id: 'sonnet', label: 'Sonnet', isDefault: false, efforts: ['low','max'] }]
       )
       writeFileSync(join(root, 'mode'), 'disabled')
+      const turns = []
+      const multi = await cliChat({ kind, path, model: '', followUp(text) {
+        turns.push(text)
+        if (turns.length < 3) return '协作' + (turns.length + 1)
+      } }, '协作1', root, undefined, AbortSignal.timeout(5000), () => {}, [], undefined, '协作规则', true)
+      assert.deepEqual(turns, ['协作1', '协作2', '协作3'])
+      assert.equal(multi.session, 'abc')
       const skillTurn = skill => cliChat({ kind, path, model: '' }, kind === 'codex' ? '$simplify 测试' : '测试',
         root, 'abc', AbortSignal.timeout(5000), () => {}, [], skill)
       assert.equal((await skillTurn('simplify')).text, (kind === 'codex' ? '$' : '/') + 'simplify 测试')
@@ -292,6 +355,11 @@ else if (codex) {
       assert.equal(result.text, '测试 消息')
       assert.equal(result.session, 'abc')
       assert.deepEqual(chunks, ['测试 消息'])
+      assert.doesNotMatch(JSON.stringify(events), /内部内容/)
+      assert.deepEqual(events.map(e => e.type), kind === 'codex'
+        ? ['thinking', 'summary', 'summary', 'end', 'tool', 'tool'] : ['thinking', 'end'])
+      const deep = forTurn({ kind, path }, models[0].id, kind === 'codex' ? 'high' : 'max')
+      assert.equal((await cliChat(deep, '深度思考', root, 'abc', AbortSignal.timeout(5000), () => {})).session, 'abc')
       if (kind === 'claude') {
         const answer = await cliChat({ kind, path, model: '' }, '应用提问', root, 'abc',
           AbortSignal.timeout(5000), () => {}, [], undefined, '专属助手')

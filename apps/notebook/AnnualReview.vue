@@ -4,16 +4,16 @@ import { CalendarDays, Files, Images, LayoutGrid, Orbit, Pause, Play, RotateCcw,
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
 import { annualReview } from './annual'
 import { cover } from './art'
-import type { Note } from './book'
+import type { Folder, Note } from './book'
 import I from './NoteIcon.vue'
 
-const props = defineProps<{ notes: Note[] }>()
+const props = defineProps<{ notes: Note[]; folders: Map<string, Folder> }>()
 const year = defineModel<number>('year', { required: true })
 const emit = defineEmits<{ open: [id: string]; create: [] }>()
 const now = new Date().getFullYear()
 const filters = ['全部', '照片', '记录', '数据']
 const filter = ref('全部')
-const review = computed(() => annualReview(props.notes, year.value))
+const review = computed(() => annualReview(props.notes, year.value, props.folders))
 const metrics = [
   { name: '笔记', unit: '篇', icon: Files, color: '#e29065' },
   { name: '照片', unit: '张', icon: Images, color: '#609adc' },
@@ -41,7 +41,8 @@ const tiles = computed(() => {
 const stage = ref<HTMLElement>()
 const deck = ref<HTMLElement>()
 const motion = matchMedia('(prefers-reduced-motion: reduce)')
-const reduced = ref(false)
+const reduceMotion = () => motion.matches || document.documentElement.hasAttribute('data-awh-reduce')
+const reduced = ref(reduceMotion())
 const paused = ref(false)
 const stars = Array.from({ length: 112 }, () => ({
   left: Math.random() * 100 + '%', top: Math.random() * 100 + '%',
@@ -54,7 +55,8 @@ let drag: { x: number; y: number; yaw: number; pitch: number } | undefined
 let moved = false
 
 function motionChanged() {
-  reduced.value = motion.matches || document.documentElement.hasAttribute('data-awh-reduce')
+  if (reduced.value === reduceMotion()) return
+  reduced.value = reduceMotion()
   paused.value = reduced.value
   schedule()
 }
@@ -69,7 +71,7 @@ function draw(time: number) {
   last = time
   const target = wall.value ? 1 : 0
   const rotating = !paused.value && !drag && !wall.value && tiles.value.length > 1
-  if (rotating) yaw += dt * .00042
+  if (rotating) yaw += dt * (reduced.value ? .00012 : .00042)
   // Both layouts meet in one stack halfway through the transition.
   phase += reduced.value ? target - phase : Math.sign(target - phase) * Math.min(Math.abs(target - phase), dt / 960)
   layout.value = phase === target ? (wall.value ? 'wall' : 'sphere') : 'moving'
@@ -161,7 +163,7 @@ onMounted(() => {
   resize.observe(stage.value!)
   motion.addEventListener('change', motionChanged)
   observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-awh-reduce'] })
-  motionChanged()
+  schedule()
 })
 onBeforeUnmount(() => {
   cancelAnimationFrame(frame)
@@ -238,7 +240,6 @@ onBeforeUnmount(() => {
         <div><strong>{{ review.totals[i].toLocaleString() }}</strong> {{ m.unit }}<small>{{ m.name }}</small></div>
       </div>
     </div>
-    <p v-if="tiles.length" class="year-hint">{{ wall ? '向上滚动至顶部收拢' : '拖动旋转 · 向下滚动展开' }}<template v-if="filter !== '数据'"> · 点击卡片查看原笔记</template></p>
   </section>
 </template>
 
@@ -340,10 +341,10 @@ onBeforeUnmount(() => {
   background: linear-gradient(110deg, light-dark(#d77a35,#f5c480), light-dark(#b87798,#e9bbdf), light-dark(#578bc6,#91cbff));
   color: transparent; background-clip: text; letter-spacing: .015em;
 }
-.year-sub, .year-hint { text-align: center; font-size: 13px; letter-spacing: .06em; margin: 8px 12px 0; color: var(--year-soft) }
-.year-stage { flex: 1; min-height: 0; overflow: clip; cursor: grab; touch-action: none; overscroll-behavior: contain }
-.year-stage:active { cursor: grabbing }
-.year-stage.spread { overflow: hidden auto; touch-action: pan-y; cursor: auto }
+.year-sub { text-align: center; font-size: 13px; letter-spacing: .06em; margin: 8px 12px 0; color: var(--year-soft) }
+.year-stage { flex: 1; min-height: 0; overflow: clip; touch-action: none; overscroll-behavior: contain }
+.year-stage:not(.spread):active, .year-stage:not(.spread):active .year-tile { cursor: grabbing }
+.year-stage.spread { overflow: hidden auto; touch-action: pan-y }
 .year-deck { position: relative; overflow: clip; isolation: isolate }
 .year-tile { position: absolute; left: 0; top: 0; width: 160px; text-align: left; color: var(--year-ink); opacity: 0 }
 .year-paper {
@@ -381,12 +382,11 @@ onBeforeUnmount(() => {
 .year-tile.number small { font-size: 11px; color: var(--year-soft); margin-left: 3px }
 button.year-tile:is(:hover, :focus-visible) { z-index: 2001 !important; opacity: 1 !important; color: var(--year-ink) }
 button.year-tile:is(:hover, :focus-visible) .year-paper { transform: scale(1.075) }
-.year-totals { margin: 4px auto 0; padding: 13px 0; border-radius: 19px; min-width: min(610px, 94%); justify-content: space-around }
+.year-totals { margin: 4px auto 16px; padding: 13px 0; border-radius: 19px; min-width: min(610px, 94%); justify-content: space-around }
 .year-totals > div { gap: 10px; padding: 0 16px; font-size: 11px; line-height: 1.3; color: var(--year-soft) }
 .year-totals svg { box-sizing: content-box; padding: 9px; border-radius: 12px; color: var(--tone); background: color-mix(in srgb, var(--tone) 15%, transparent) }
 .year-totals strong { font-weight: 680; font-size: 20px; color: var(--year-ink) }
 .year-totals small { display: block; color: inherit; font-size: 11px }
-.year-hint { font-size: 11px; margin: 12px 0 16px }
 .year-empty { display: grid; height: 100%; justify-items: center; align-content: center; gap: 14px; color: var(--year-soft); cursor: default }
 .year-empty button { color: var(--blue); font-size: 14px }
 @container (max-width: 660px) {

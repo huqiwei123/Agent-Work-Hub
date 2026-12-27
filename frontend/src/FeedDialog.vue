@@ -7,9 +7,10 @@ import { call, useHub } from './store'
 const props = defineProps<{ provider?: 'official' | 'custom' }>()
 const emit = defineEmits<{ close: [] }>()
 const s = useHub()
-const modelHost = URL.canParse(s.model.url) ? new URL(s.model.url).hostname : s.model.name
 const kind = props.provider ?? s.feed.connection
 const ai = props.provider ? undefined : s.feed.prompt
+const model = ai?.task === '翻译' ? s.model : s.feed.model
+const modelHost = model && (URL.canParse(model.url) ? new URL(model.url).hostname : model.name)
 function close() {
   if (props.provider) emit('close')
   else s.modal = ''
@@ -41,7 +42,7 @@ async function submit(test = false) {
   busy.value = true
   try {
     if (ai) {
-      if (!s.model.id) {
+      if (!model?.id) {
         s.modal = ''
         s.show('model')
         return
@@ -50,10 +51,11 @@ async function submit(test = false) {
         const { id, text } = ai.posts[0]
         const data = { id, source: text, language: language.value, defaultLanguage: ai.language }
         if (cached.value) await s.feed.tell('translated', data)
-        else void call('feedTranslate', s.model.id, data).catch(s.fail)
+        else void call('feedTranslate', model.id, data).catch(s.fail)
         close()
         return
       }
+      if (model.id !== s.feed.model?.id) throw Error('模型连接已变化，请重新确认。')
       const instruction = ai.task === '解读'
         ? '用中文解读这条推文，区分原文与推断。'
         : '用中文总结下列推文，标注来源序号。'
@@ -69,7 +71,7 @@ async function submit(test = false) {
         reply: '',
       })
       try {
-        const text = await call('feedChat', s.model.id, instruction + '\n\n' + content)
+        const text = await s.feed.chat(instruction + '\n\n' + content)
         if (conversation === s.feed.conversation) conversation.at(-1)!.reply = text
       } catch (e) {
         if (conversation === s.feed.conversation)
@@ -112,14 +114,14 @@ async function submit(test = false) {
 <template>
   <form :class="provider ? 'api-form' : 'modal'" @submit.prevent="submit()">
     <div v-if="!provider" class="r titlebar">
-      <h2>{{ kind ? titles[kind] : !s.model.id ? '尚未连接模型' : ai?.task }}</h2>
+      <h2>{{ kind ? titles[kind] : !model?.id ? '尚未连接模型' : ai?.task }}</h2>
       <span class="sp"></span
       ><button type="button" aria-label="关闭对话框" @click="s.modal = ''">
         <I name="close" />
       </button>
     </div>
     <template v-if="ai">
-      <template v-if="s.model.id">
+      <template v-if="model?.id">
         <label v-if="ai.task === '翻译'"
           >翻译成<select v-model="language">
             <option>简体中文</option>
@@ -133,7 +135,7 @@ async function submit(test = false) {
         </div>
         <p v-if="cached" class="muted">已缓存此语言的译文，将直接在本机显示。</p>
         <p v-else class="muted">
-          确认后仅将以上 {{ ai.posts.length }} 条正文发送给 {{ s.model.model || '自动选择' }}（{{
+          确认后仅将以上 {{ ai.posts.length }} 条正文发送给 {{ model.model || '自动选择' }}（{{
             modelHost
           }}），不附加个人资料或图片。
         </p>
@@ -206,7 +208,7 @@ async function submit(test = false) {
           busy
             ? '正在处理…'
             : ai
-              ? !s.model.id
+              ? !model?.id
                 ? '连接模型'
                 : ai.task === '翻译'
                   ? cached ? '显示译文' : '翻译'

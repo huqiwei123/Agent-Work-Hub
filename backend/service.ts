@@ -1,11 +1,17 @@
+import { mentions } from '../packages/shared/collaboration'
+import { collaborate } from './collaboration'
 import { watch } from 'chokidar'
 import { dayKey } from '../packages/shared/model'
 import { feedId } from '../packages/shared/feed'
+import { Github } from './githubSync'
+import { SyncData } from './syncData'
+import { WorkspaceSync } from './sync'
 import { AgentData } from './agentData'
 import { appendAttachments, FileCenter } from './fileCenter'
 import { cliChat, cliModels, cliSkills, codexPrograms, detect } from './agentCli'
 import { chat, planInstructions } from './assistant'
 import { planReply } from './planDraft'
+import { finishSteps, recordStep, type ChatEvent, type ChatStep, type Report } from '../packages/shared/chatActivity'
 import { readingInput } from './readerContext'
 import { appInstructions, readCliProposal } from './appTools'
 import { createHash } from 'node:crypto'
@@ -23,16 +29,33 @@ let studio: Workshop
 let timer: NodeJS.Timeout
 let agent: AgentData
 let library: FileCenter
+let sync: WorkspaceSync
 let cliFolder: string
 const runs = new Map<string, AbortController>()
 
+// IPC replies can overtake queued renderer events. Return the complete timeline with the answer too.
+function chatStream(id: string, signal: AbortSignal, channel: 'delta' | 'workshop', building = false) {
+  const steps: ChatStep[] = []
+  let offset = 0
+  function send({ event, chunk, stage }: { event?: ChatEvent; chunk?: string; stage?: string }) {
+    if (signal.aborted) return
+    const last = steps.at(-1)
+    if (chunk && last?.type === 'thought' && last.seconds === undefined) event = { type: 'end' }
+    if (event) recordStep(steps, event, offset)
+    if (chunk && !building) offset += chunk.length
+    port.postMessage({ event: channel, data: { id, chunk, stage, steps: event && steps } })
+  }
+  return { steps, send }
+}
+
 async function reply(c: Connection, text: string, options: {
   turn?: Turn; testing?: boolean; instructions?: string; articleId?: string; feedHash?: string
-  attachments?: Turn['attachments']
+  attachments?: Turn['attachments']; feedRequest?: string; feedQuestion?: string
 } = {}) {
   const { turn, testing, articleId, feedHash } = options
-  const id = articleId ?? turn?.id ?? crypto.randomUUID()
+  const id = articleId ?? turn?.id ?? options.feedRequest ?? crypto.randomUUID()
   const controller = new AbortController()
+  const { steps, send } = chatStream(id, controller.signal, 'delta')
   runs.set(id, controller)
   try {
     const { prompt: role, tools } = ws.assistantContext(
@@ -44,16 +67,18 @@ async function reply(c: Connection, text: string, options: {
     const planContext = planMode && '当前本地时间为' + now.toTimeString().slice(0, 5) + '。' + planMode
     // Stream ordinary replies, but keep a structured rewrite private until it is validated.
     let structured: boolean | undefined
+    const report: Report | undefined = turn || options.feedRequest ? event => send({ event }) : undefined
     const emit = (chunk: string) => {
-      if (!turn || controller.signal.aborted) return
+      if (!report || controller.signal.aborted) return
       if (tools.length) {
         if (structured === undefined && !chunk.trim()) return
         structured ??= chunk.trimStart().startsWith('{')
         if (structured) return
       }
-      port.postMessage({ event: 'delta', data: { id, chunk } })
+      send({ chunk })
     }
-    const reading = turn?.active === 'reader' && ws.app('reader').info.builtin
+    const notebook = turn?.active === 'notebook' && ws.app('notebook').info.builtin
+    const reading = notebook || (turn?.active === 'reader' && ws.app('reader').info.builtin)
     const instructions = reading ? '' : turn?.instructions ?? options.instructions
     const skill = turn?.skill
     if (skill) {
@@ -63,30 +88,56 @@ async function reply(c: Connection, text: string, options: {
       if (c.kind === 'claude') text = text.slice(marker.length).trimStart()
     }
     const attachments = turn?.attachments ?? options.attachments
-    const temporary = !!attachments?.length
+    const temporary = !!attachments?.length || notebook || !!articleId?.startsWith('notebook:')
     const content = reading ? readingInput(turn) : turn
       ? await library.attach(text, turn.files, c.kind === 'api')
       : { text, images: [] }
-    if (temporary) appendAttachments(content, attachments, reading ? text.length : content.text.length)
+    if (attachments?.length) appendAttachments(content, attachments, reading ? text.length : content.text.length)
     const { text: prompt, images } = content
     controller.signal.throwIfAborted()
-    if (c.kind === 'api') {
-      const system = [role, instructions].filter(Boolean).join('\n')
-      const result = await chat({ ...c, url: endpoint(c), fullArticle: !!articleId || reading }, prompt, system, turn ? {
-        active: turn.active, tools, history: turn.history, images, planMode: planContext, today,
-        delta: emit,
-      } : feedHash && temporary ? { active: feedId, tools: [], images } : undefined, controller.signal)
-      if (planMode && 'text' in result)
-        return { ...await planReply(result.text, tools, today, c, cliFolder, controller.signal), model: c.model }
-      if (turn) return { ...result, model: c.model }
-      if ('text' in result) return testing ? {} : result.text
-      throw Error('此请求不支持工具调用')
+    if (reading && turn.reading) {
+      const count = turn.reading.sources?.length
+      report?.({ type: 'tool', id: 'reading', name: count ? 'Search' : 'Read',
+        detail: count ? count + ' 篇笔记' : turn.reading.title, state: 'done' })
     }
+    for (const file of turn?.files ?? [])
+      report?.({ type: 'tool', id: 'file:' + file.id, name: 'Read', detail: file.path, state: 'done' })
+    if (attachments?.length)
+      report?.({ type: 'tool', id: 'attachments', name: 'Read', detail: attachments.length + ' 个临时附件', state: 'done' })
     const key = 'thread:' + turn?.thread
     const protocol = planMode || (tools.length ? appInstructions(tools) : '')
     const signature = createHash('sha256').update(JSON.stringify([
       c.id, instructions, ...(role ? [turn?.active, turn?.appHash, role, protocol] : []),
     ])).digest('hex')
+    const source = turn?.active ?? (feedHash ? feedId : 'bot')
+    const question = turn?.input ?? options.feedQuestion ?? ''
+    if (report && source !== 'bot' && question.includes('@')) {
+      const routes = mentions(question, [...ws.bundles.values()].map(b => b.info), source)
+      if (routes.length) {
+        const result = await collaborate({
+          connection: c, source: ws.app(source).info, routes, input: question, prompt, images,
+          history: turn?.history ?? [], cwd: cliFolder, signal: controller.signal, report, skill,
+          context: app => app.id === source ? ws.assistantContext(source, turn?.appHash ?? feedHash)
+            : ws.assistantContext(app.id, app.hash, true),
+        })
+        // The next regular turn resumes from saved Q&A, never from the last guest's CLI role.
+        if (turn && c.kind !== 'api') agent.set(key, JSON.stringify({ signature }))
+        return { ...result, steps }
+      }
+    }
+    report?.({ type: 'thinking' })
+    if (c.kind === 'api') {
+      const system = [role, instructions].filter(Boolean).join('\n')
+      const result = await chat({ ...c, url: endpoint(c), fullArticle: !!articleId || reading }, prompt, system, turn ? {
+        active: turn.active, tools, history: turn.history, images, planMode: planContext, today,
+        delta: emit, report,
+      } : feedHash ? { active: feedId, tools: [], images, delta: emit, report } : undefined, controller.signal)
+      if (planMode && 'text' in result)
+        return { ...await planReply(result.text, tools, today, c, cliFolder, controller.signal, report), steps, model: c.model }
+      if (turn || options.feedRequest) return { ...result, model: c.model, steps }
+      if ('text' in result) return testing ? {} : result.text
+      throw Error('此请求不支持工具调用')
+    }
     const saved = turn && JSON.parse(agent.get(key) || 'null')
     // A CLI session containing a dropped file must never be resumed.
     const session = !temporary && saved?.signature === signature ? saved.id : undefined
@@ -104,18 +155,19 @@ async function reply(c: Connection, text: string, options: {
       instructions, turn && '本地日期：' + today + '。' + mode,
       history.length && '此前问答（仅作参考）\n' + JSON.stringify(history), prompt,
     ].filter(Boolean).join('\n')
-    const result = await cliChat(c, input, cliFolder, session,
+    const result = await cliChat({ ...c, report }, input, cliFolder, session,
       AbortSignal.any([controller.signal, AbortSignal.timeout(articleId || reading ? 600000 : 120000)]), emit, images, skill, role, temporary)
     controller.signal.throwIfAborted()
     if (testing) return { model: result.model }
-    if (!turn) return result.text
+    if (!turn) return options.feedRequest ? { text: result.text, steps } : result.text
     agent.set(key, JSON.stringify({ signature, id: temporary ? undefined : result.session }))
     if (planMode)
-      return { ...await planReply(result.text, tools, today, c, cliFolder, controller.signal), model: result.model }
+      return { ...await planReply(result.text, tools, today, c, cliFolder, controller.signal, report), steps, model: result.model }
     const action = tools.length && readCliProposal(result.text, tools)
-    if (action) return { action, model: result.model }
-    return { text: result.text, model: result.model }
+    if (action) return { action, steps, model: result.model }
+    return { text: result.text, steps, model: result.model }
   } finally {
+    finishSteps(steps)
     runs.delete(id)
   }
 }
@@ -134,6 +186,7 @@ function handle(action: string, args: any[]) {
       studio = new Workshop(ws)
       agent = new AgentData(ws.historyPath(), extra, id)
       library = new FileCenter(id, extra)
+      sync = new WorkspaceSync(new SyncData(ws, agent, library), extra, (event, data) => port.postMessage({ event, data }))
       cliFolder = join(extra, 'agent-runtime')
       watch(ws.appsDir, {
         ignoreInitial: true,
@@ -148,6 +201,41 @@ function handle(action: string, args: any[]) {
         .on('error', (e) => port.postMessage({ event: 'error', data: String(e) }))
       return ws.scan()
     }
+    case 'syncConnect':
+      return new Github(id.repo, id.token).connect(id.create, id.secret)
+    case 'syncSetup':
+      return sync.setup(id, data)
+    case 'syncConfigure':
+      return sync.configure(id, data, extra)
+    case 'syncGuard':
+      return sync.views(id)
+    case 'syncWake':
+      return sync.wake()
+    case 'syncModels':
+      sync.data.models = id
+      if (data) {
+        const templates = ws.settings().syncModels
+        if (Array.isArray(templates) && templates.some(row => row.id === data))
+          ws.settings({ syncModels: templates.filter(row => row.id !== data) })
+        sync.dirty()
+      }
+      return
+    case 'syncPrefs':
+      sync.data.prefs = id
+      if (data && sync.state.options.appearance) sync.dirty()
+      return
+    case 'syncStatus':
+      return sync.status()
+    case 'syncPreview':
+      return sync.preview(id)
+    case 'syncRun':
+      return sync.run(id, data)
+    case 'syncRestoreApps':
+      return sync.restoreApps(id)
+    case 'syncRestore':
+      return sync.restore(id)
+    case 'syncPackage':
+      return sync.importPackage(id)
     case 'files':
       return library.list()
     case 'fileInfo':
@@ -183,9 +271,10 @@ function handle(action: string, args: any[]) {
     case 'testConnection':
       return reply(id, '连接测试，请回复 OK。', { testing: true })
     case 'assistant':
-      return reply(forTurn(id, data.model), data.input, { turn: data })
+      agent.checkConnection(data.thread, id.id)
+      return reply(forTurn(id, data.model, data.effort), data.input, { turn: data })
     case 'feedChat':
-      return reply(id, data, { feedHash: extra, attachments: args[3] })
+      return reply(forTurn(id, data.model, data.effort), data.input, { feedHash: extra, feedRequest: data.id, feedQuestion: data.question, attachments: args[3] })
     case 'model':
       return reply(id, data, { instructions: extra, articleId: args[3] })
     case 'stopChat':
@@ -205,9 +294,13 @@ function handle(action: string, args: any[]) {
       const controller = new AbortController()
       const key = data.id
       runs.set(key, controller)
-      return developApplication(studio, library, cliFolder, id, data, controller.signal, event => {
-        if (!controller.signal.aborted) port.postMessage({ event: 'workshop', data: { id: key, ...event } })
-      }).finally(() => runs.delete(key))
+      const { steps, send } = chatStream(key, controller.signal, 'workshop', data.phase === 'build')
+      return developApplication(studio, library, cliFolder, id, data, controller.signal, send)
+        .then(result => ({ ...result, steps }))
+        .finally(() => {
+          finishSteps(steps)
+          runs.delete(key)
+        })
     }
     case 'workshopSource':
       return studio.source(id)
@@ -248,7 +341,7 @@ function handle(action: string, args: any[]) {
     case 'put':
       return ws.storage(id, true, data)
     case 'confirmAppTool':
-      return ws.confirmAppTool(id, data, extra)
+      return ws.confirmAppTool(id, data, extra, args[3] === true)
     case 'confirmTask':
       return ws.confirmTask(id)
     case 'confirmSchedule':
@@ -288,9 +381,15 @@ function handle(action: string, args: any[]) {
       throw Error('无效操作')
   }
 }
+const mutations = new Set(['put', 'confirmAppTool', 'confirmTask', 'confirmSchedule', 'widgetCheck', 'saveChat',
+  'deleteChat', 'uploadFiles', 'renameFile', 'deleteFile', 'importAppData', 'toggle', 'removeApp', 'importApp',
+  'create', 'workshopPublish', 'workshopRestore'])
 port.on('message', async ({ data: { seq, action, args } }) => {
   try {
-    port.postMessage({ seq, data: await handle(action, args) })
+    const data = await handle(action, args)
+    if (mutations.has(action) || (['settings', 'widgets'].includes(action) && args[0] !== undefined) ||
+        (action === 'localOptions' && args[2] !== undefined)) sync.dirty()
+    port.postMessage({ seq, data })
   } catch (error) {
     port.postMessage({ seq, error: (error as Error).message })
   }

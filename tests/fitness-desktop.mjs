@@ -53,11 +53,9 @@ const shot = async name => {
 try {
   await start()
   await page.locator('.sidebar button:has-text("应用市场")').first().click()
-  await choose(resolve('build/local-apps/fitness/manifest.json'))
-  await button(page, '上传应用').click()
-  await button(page.locator('.product').filter({ hasText: '健身计划' }), '安装').click()
-  await page.locator('.modal').getByText(/导入和播放所选本地视频/).waitFor()
-  await page.locator('.modal .primary').click()
+  const card = page.locator('[data-app="fitness"]')
+  await card.getByText('官方应用', { exact: true }).waitFor()
+  assert.equal(await button(card, '卸载').count(), 0)
   await open()
   assert.equal(await view.locator('.day').count(), 7)
   await shot('first')
@@ -216,7 +214,7 @@ try {
   await view.getByText('还没有健身视频').waitFor()
   assert.deepEqual(readFileSync(path), Buffer.from(bytes))
   assert.deepEqual(errors, [])
-  console.log('健身计划安装、周计划、肌群、标签、视频导入、播放及重启检查通过')
+  console.log('内置健身计划、周计划、肌群、标签、视频导入、播放及重启检查通过')
 } catch (error) {
   console.error(root, errors)
   console.error((await (view?.isClosed() === false ? view : page).locator('body').innerText({ timeout: 1500 }).catch(() => '')).slice(-800))

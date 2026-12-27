@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { constants, lstatSync, mkdirSync, readFileSync, realpathSync, unlinkSync } from 'node:fs'
+import { openSync, closeSync, readSync, writeFileSync, constants, lstatSync, mkdirSync, readFileSync, realpathSync, unlinkSync } from 'node:fs'
 import { copyFile, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -11,6 +11,16 @@ function regular(path: string) {
   if (stat?.isDirectory()) throw Error('请拖入文件夹中的文件')
   if (!stat?.isFile() || stat.nlink !== 1) throw Error('文件不存在或为链接文件')
   return stat
+}
+
+// Check a small header even when a video was renamed. Never read the video body.
+export function videoFile(name: string, bytes: Buffer) {
+  const four = (offset: number) => bytes.toString('latin1', offset, offset + 4)
+  if (/\.(mp4|mov|m4v|webm|mkv|avi|wmv|flv|mpeg|mpg|3gp[p2]?|mts|m2ts|vob|ogv|asf|rm(vb)?|divx|mxf|f4v|h26[45]|hevc|m2v|mpv|vdo|m3u8)$/i.test(name)) return true
+  if (four(4) === 'ftyp') return !/^(avif|avis|heic|heix|mif1|M4A |M4B )$/.test(four(8))
+  return ['1a45dfa3', '000001ba', '000001b3', '3026b275', '00000001'].includes(bytes.toString('hex', 0, 4)) ||
+    ['moov', 'mdat', 'wide'].includes(four(4)) || four(8) === 'AVI ' || four(0).startsWith('FLV') ||
+    four(0) === '.RMF' || (bytes[0] === 71 && bytes[188] === 71 && bytes[376] === 71)
 }
 
 function validName(name: string) {
@@ -76,6 +86,46 @@ export class FileCenter {
     if (!file) throw Error('文件已删除，请重新选择或移除引用')
     validName(file.name)
     return file
+  }
+
+  syncFile(id: string) {
+    const file = this.info(id)
+    const path = join(this.dir, id)
+    const stat = regular(path)
+    const fd = openSync(path, 'r')
+    const header = Buffer.alloc(512)
+    try { readSync(fd, header, 0, header.length, 0) } finally { closeSync(fd) }
+    if (videoFile(file.name, header)) return
+    if (stat.size !== file.size) throw Error('文件大小已变化，请核对文件中心')
+    if (stat.size > 256 * 1024 ** 2) return null
+    return { ...file, bytes: readFileSync(path).toString('base64') }
+  }
+
+  syncReplace(id: string, file?: LibraryFile & { bytes: string }) {
+    if (!/^[a-f0-9-]{36}$/.test(id)) throw Error('文件标识无效')
+    const exists = this.db.prepare('SELECT id FROM files WHERE id=?').get(id)
+    if (exists && !this.syncFile(id)) throw Error('本机视频不能被同步操作修改')
+    if (!file) {
+      if (exists) this.delete(id)
+      return
+    }
+    const bytes = Buffer.from(file.bytes, 'base64')
+    if (file.id !== id || bytes.length !== file.size || videoFile(validName(file.name), bytes))
+      throw Error('不能同步视频或无效的文件')
+    if (exists) {
+      // FileCenter file IDs are immutable. Only names can change.
+      if (this.syncFile(id)?.bytes !== file.bytes) throw Error('文件内容与原有标识不一致')
+      if (this.info(id).name !== file.name) this.rename(id, file.name)
+      return
+    }
+    const path = join(this.dir, id)
+    writeFileSync(path, bytes, { flag: 'wx' })
+    try {
+      this.db.prepare('INSERT INTO files (id,name,size,created) VALUES (?,?,?,?)').run(id, file.name, file.size, file.created)
+    } catch (error) {
+      unlinkSync(path)
+      throw error
+    }
   }
 
   private checkExternal(path: string) {

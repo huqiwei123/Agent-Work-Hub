@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import {
   endpoint,
+  newConnection,
   providerName,
   type CliModel,
   type CodexProgram,
@@ -13,6 +14,12 @@ import { call, useHub } from './store'
 import { errorText, useAgent } from './agent'
 const s = useHub()
 const agent = useAgent()
+const templates = ref<Connection[]>([])
+call('settings').then(settings => {
+  templates.value = (settings.syncModels || []).map(({ id, kind, name, model, additionalModels }: Connection) =>
+    ({ ...newConnection(), id, kind, name, model, additionalModels, primary: !s.connections.length }))
+}).catch(s.fail)
+const pending = computed(() => templates.value.filter(row => !s.connections.some(c => c.id === row.id)))
 const c = defineModel<Connection>({ required: true })
 defineProps<{ dirty: boolean }>()
 defineEmits<{ select: [c?: Connection]; remove: [] }>()
@@ -135,6 +142,11 @@ async function run(action: 'detect' | 'browse' | 'test') {
 
 <template>
   <div class="models">
+    <div v-if="pending.length" class="block">
+      <p>来自同步的模型偏好。请先确认本机程序或填写接口地址和密钥，再保存连接。</p>
+      <button v-for="row in pending" :key="row.id" type="button" class="btn" :disabled="busy || dirty"
+        @click="$emit('select', row)">{{ row.name }} · {{ row.model || providerName[row.kind] }}</button>
+    </div>
     <button
       v-if="s.connections.length"
       type="button"
@@ -167,7 +179,7 @@ async function run(action: 'detect' | 'browse' | 'test') {
     <div class="between">
       <h2>{{ c.id ? providerName[c.kind] + ' · 连接详情' : '新增连接' }}</h2>
       <button
-        v-if="c.id"
+        v-if="c.id && !pending.some(row => row.id === c.id)"
         type="button"
         class="plain danger"
         :disabled="busy"

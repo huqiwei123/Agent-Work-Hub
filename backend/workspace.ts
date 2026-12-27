@@ -1,5 +1,5 @@
 import { previewElements } from '../apps/whiteboard/preview.ts'
-import { optionValue } from '../packages/shared/workshop.ts'
+import { localAppFileMiB, optionValue } from '../packages/shared/workshop.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
   existsSync,
@@ -92,8 +92,10 @@ export function directory(parent: string, child: string) {
   checked(path, true)
   return path
 }
-function bytes(path: string) {
-  if (checked(path).size > 4194304) throw Error(basename(path) + ' 文件过大，最大支持 4 MiB')
+function bytes(path: string, maxMiB = 4) {
+  const size = checked(path).size
+  if (size > maxMiB * 1024 ** 2)
+    throw Error(basename(path) + ' 文件过大（' + size.toLocaleString('zh-CN') + ' 字节），最大支持 ' + maxMiB + ' MiB')
   return readFileSync(path)
 }
 // A missing or unsupported cover should not prevent installation.
@@ -207,9 +209,7 @@ function legacyChecklist(bundle: Bundle) {
     bundle.js.subarray(0, 32).toString().startsWith('globalThis.initialChecklist=')
 }
 
-function dataBucket(info: AppInfo) {
-  return info.builtin ? info.id : 'local-' + info.id
-}
+export const formerLocalApps = ['daily-weekly-report', 'fitness', 'mosaic-pomodoro', 'xmind']
 
 export function storageLimit(info: AppInfo) {
   return isCreativeApp(info) || (info.builtin && info.id === 'bookmarks') ? 32 * 1024 * 1024 : 2000000
@@ -269,11 +269,18 @@ export class Workspace {
     if (data && typeof data === 'object') save(file, { ...json(file, {}), ...data })
     return json(file, {})
   }
+  optionsFile(info: AppInfo, create: boolean) {
+    const bucket = this.dataBucket(info)
+    if (!create && !existsSync(join(this.data, bucket, 'options.json'))) return
+    checked(this.data, true)
+    const file = join(directory(this.data, bucket), 'options.json')
+    if (existsSync(file)) checked(file)
+    return file
+  }
   localOptions(id: string, hash: string, values?: Record<string, unknown>) {
     const { info } = this.app(id)
     if (info.builtin || !info.settings || info.hash !== hash) throw Error('应用配置已变化，请重新打开')
-    checked(this.data, true)
-    const file = join(directory(this.data, dataBucket(info)), 'options.json')
+    const file = this.optionsFile(info, true)!
     const stored = json(file, {})
     const result = Object.fromEntries(info.settings.map(field => {
       const value = (values ?? stored)?.[field.key]
@@ -320,7 +327,7 @@ export class Workspace {
     const entry = packaged ? join(source, 'main.js') : file
     if (!existsSync(entry))
       throw Error(packaged ? '请将 main.js 放在 manifest.json 所在目录' : '找不到所选脚本，请重新选择')
-    const js = bytes(entry)
+    const js = bytes(entry, localAppFileMiB)
     if (!isUtf8(js) || !js.toString().trim() || js.includes(0))
       throw Error('请选择有内容的 UTF-8 脚本')
     const manifest = declared ?? scriptManifest(file, js)
@@ -331,14 +338,14 @@ export class Workspace {
     if (existsSync(join(this.builtin, id)))
       throw Error('应用 ID 与随软件分发的应用冲突')
     if (existsSync(target)) throw Error('该应用已在应用目录中，未覆盖已有文件')
+    const styles = join(source, 'styles.css')
+    const css = packaged && existsSync(styles) ? bytes(styles, localAppFileMiB) : undefined
 
     // The watcher ignores hidden folders until the complete package is published.
     const stage = mkdtempSync(join(this.appsDir, '.import-'))
     try {
       writeFileSync(join(stage, 'main.js'), js)
       writeFileSync(join(stage, 'manifest.json'), JSON.stringify(manifest))
-      const styles = join(source, 'styles.css')
-      const css = packaged && existsSync(styles) ? bytes(styles) : undefined
       if (css) writeFileSync(join(stage, 'styles.css'), css)
       const icon = packaged && readIcon(source)
       if (icon) writeFileSync(join(stage, 'icon.png'), icon)
@@ -372,18 +379,20 @@ export class Workspace {
       checked(base, true)
       for (const dir of readdirSync(base, { withFileTypes: true })) {
         if (!dir.isDirectory() || dir.name.startsWith('.')) continue
-        // Leave old uploaded copies on disk. Only the built-in reader owns the existing database.
-        if (!builtin && dir.name === feedId) continue
+        // Ignore superseded packages without running or deleting the user's local code.
+        if (!builtin && (dir.name === feedId ||
+            (formerLocalApps.includes(dir.name) && existsSync(join(this.builtin, dir.name))))) continue
         try {
           const location = join(base, dir.name)
           checked(location, true)
           const manifest = readManifest(join(location, 'manifest.json'), dir.name, builtin)
           const { id } = manifest
           if (next.has(id)) throw Error('应用 ID 冲突')
-          const js = bytes(join(location, 'main.js'))
+          const limit = builtin ? 4 : localAppFileMiB
+          const js = bytes(join(location, 'main.js'), limit)
           if (!js.length) throw Error('缺少脚本内容')
           const styles = join(location, 'styles.css')
-          const css = existsSync(styles) ? bytes(styles) : Buffer.alloc(0)
+          const css = existsSync(styles) ? bytes(styles, limit) : Buffer.alloc(0)
           const hash = appHash(builtin, manifest, js, css)
           const approved = Array.isArray(enabled) && enabled.includes(id) && trust[id] === hash
           const info: AppInfo = { ...manifest, builtin, enabled: builtin || approved, hash }
@@ -402,7 +411,7 @@ export class Workspace {
     this.bundles = next
     const apps = Array.from(next.values(), (b) => b.info)
     // Keep 工作规划 first in the sidebar and app settings as built-ins are added.
-    const order = ['plan', 'routine', 'notebook', ...creativeApps, feedId, 'browser', 'bookmarks', 'vault']
+    const order = ['plan', 'routine', 'notebook', ...creativeApps, feedId, 'browser', 'bookmarks', 'vault', ...formerLocalApps]
     const rank = (app: AppInfo) => app.builtin && order.includes(app.id) ? order.indexOf(app.id) : order.length
     apps.sort((a, b) => rank(a) - rank(b))
     if (enabled === null) {
@@ -423,21 +432,21 @@ export class Workspace {
   planTools() {
     return availableTools(this.bundles.get('plan')?.info)
   }
-  assistantContext(id: string, hash?: string) {
+  assistantContext(id: string, hash?: string, delegated = false) {
     if (id === 'bot') return { prompt: '', tools: [] }
     const { info } = this.app(id)
     if (info.hash !== hash || !info.assistant)
       throw Error('应用或智能体接入设置已变化，请重新打开助手。')
     const prompt = info.assistantPrompt?.trim() || '你是「' + info.name + '」的专属助手。围绕这个应用回答问题，仅使用本轮提供的工具。'
-    const tools = toolsForApp(info).map(tool => typeof tool === 'string' ? tool :
+    const tools = toolsForApp(info, delegated).map(tool => typeof tool === 'string' ? tool :
       { name: tool.name, description: tool.description, parameters: tool.parameters })
     return { prompt, tools }
   }
   assistantTools(id: string, hash?: string) {
     return this.assistantContext(id, hash).tools
   }
-  confirmAppTool(id: string, hash: string, call: { tool: string; args: unknown }) {
-    return validateAppCall(this.assistantTools(id, hash), call.tool, call.args)
+  confirmAppTool(id: string, hash: string, call: { tool: string; args: unknown }, delegated = false) {
+    return validateAppCall(this.assistantContext(id, hash, delegated).tools, call.tool, call.args)
   }
   confirmTask(change: TaskChange) {
     const name = 'tasks' in change ? 'plan_create_tasks' :
@@ -496,7 +505,7 @@ export class Workspace {
       if (path) targets.push({ path, label: '应用文件' })
     }
     if (options?.removeData === true) {
-      const path = removalTarget(this.data, dataBucket(bundle.info))
+      const path = removalTarget(this.data, this.dataBucket(bundle.info))
       if (path) targets.push({ path, label: '应用数据' })
       if (legacyChecklist(bundle)) {
         checked(this.config, true)
@@ -533,7 +542,7 @@ export class Workspace {
     const seed = this.seedPlan && info.builtin && id === 'plan'
     const reset = legacyChecklist(bundle) && existsSync(join(this.config, 'reset-' + id + '.json'))
     const initial = seed ? initialItems(id) : info.builtin || reset ? [] : null
-    const result = this.accessState(dataBucket(info), write, write ? value : initial, storageLimit(info), usesImages(info), info.permissions.includes('video.import'))
+    const result = this.accessState(this.dataBucket(info), write, write ? value : initial, storageLimit(info), usesImages(info), info.permissions.includes('video.import'))
     if (seed) this.seedPlan = false
     return result
   }
@@ -545,7 +554,7 @@ export class Workspace {
   widgetData(id: string) {
     const { info } = this.app(id)
     if (!info.permissions.includes('storage.read')) throw Error('该应用没有所需的存储权限')
-    const bucket = dataBucket(info)
+    const bucket = this.dataBucket(info)
     if (!existsSync(join(this.data, bucket, 'data.db'))) return []
     const db = this.database(bucket, true)
     try {
@@ -578,8 +587,16 @@ export class Workspace {
     checked(this.data, true)
     return mkdtempSync(join(this.data, '.import-'))
   }
+  private dataBucket(info: AppInfo) {
+    const local = 'local-' + info.id
+    if (!info.builtin) return local
+    // Reuse the old database in place, including any videos. A native database always takes precedence.
+    if (formerLocalApps.includes(info.id) && !existsSync(join(this.data, info.id, 'data.db')) &&
+        existsSync(join(this.data, local, 'data.db'))) return local
+    return info.id
+  }
   dataFile(id: string, create: boolean) {
-    const bucket = dataBucket(this.app(id).info)
+    const bucket = this.dataBucket(this.app(id).info)
     if (!create && !existsSync(join(this.data, bucket, 'data.db'))) return
     return this.databasePath(bucket)
   }
@@ -597,7 +614,7 @@ export class Workspace {
   private videoDatabase(id: string, hash: string) {
     const { info } = this.app(id)
     if (info.hash !== hash || !info.permissions.includes('video.import')) throw Error('没有视频权限')
-    return this.database(dataBucket(info))
+    return this.database(this.dataBucket(info))
   }
   importVideo(id: string, hash: string, path: string) {
     return importVideo(this.videoDatabase(id, hash), path, () => this.app(id).info.hash === hash)
@@ -615,7 +632,7 @@ export class Workspace {
     const { info } = this.app(id)
     if (!usesImages(info) || !info.permissions.includes('storage.write')) throw Error('不允许保存图片')
     checkImage(bytes)
-    const db = this.database(dataBucket(info))
+    const db = this.database(this.dataBucket(info))
     try {
       const key = crypto.randomUUID()
       db.prepare('INSERT INTO images VALUES (?, ?)').run(key, bytes)
@@ -628,7 +645,7 @@ export class Workspace {
     const { info } = this.app(id)
     if (!usesImages(info) || !info.permissions.includes('storage.read') || !mediaKey.test(key))
       throw Error('不允许读取图片')
-    const db = this.database(dataBucket(info))
+    const db = this.database(this.dataBucket(info))
     try {
       return db.prepare('SELECT bytes FROM images WHERE id = ?').get(key)?.bytes
     } finally {

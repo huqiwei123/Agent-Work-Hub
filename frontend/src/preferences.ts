@@ -13,6 +13,7 @@ export type Page =
   | 'alerts'
   | 'model'
   | 'workspace'
+  | 'sync'
   | 'apps'
   | 'permissions'
   | 'data'

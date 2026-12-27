@@ -4,6 +4,7 @@
 .rail-label .line small { font-weight: 400 }
 .rail-label svg, .rail-link small ~ svg { width: 14px; height: 14px }
 .starred { color: light-dark(#cf7800, #ffbf55); fill: currentColor }
+.sync-status { margin-left: auto; gap: 5px }
 .spin, .read-layout :deep(.spin) { animation: spin 1.2s linear infinite }
 @keyframes spin { to { transform: rotate(360deg) } }
 .discovery { padding: 5px var(--gutter) 32px; scrollbar-gutter: stable }

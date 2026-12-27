@@ -57,6 +57,13 @@ h2 {
   color: var(--secondary);
   overflow-wrap: anywhere;
 }
+.x-error p {
+  word-break: keep-all;
+  text-wrap: balance;
+}
+.x-error > button {
+  white-space: nowrap;
+}
 .x-danger {
   color: var(--danger);
 }

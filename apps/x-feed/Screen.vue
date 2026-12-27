@@ -21,7 +21,10 @@ const {
   now,
   syncing,
   translating,
-  resume,
+  resetSource,
+  queue,
+  readPublic,
+  waiting,
   error,
   failures,
   pending,
@@ -79,11 +82,37 @@ const byGroup = computed(() => {
 function count(group: string) {
   return byGroup.value.get(group)?.reduce((n, a) => n + (counts.value.get(a.id) || 0), 0)
 }
-const failed = computed(() => data.authors.filter(a => failures.has(a.id)))
-function retry() {
-  resume()
-  void sync(failed.value)
-}
+const scope = computed(() => {
+  if (page.value === 'author') return current.value ? [current.value] : []
+  if (page.value === 'group') return byGroup.value.get(group.value) || []
+  return data.authors
+})
+const refreshing = computed(() => scope.value.some(a => queue.has(a.id)))
+const failed = computed(() => scope.value.filter(a => failures.has(a.id) && !queue.has(a.id)))
+const retryable = computed(() => scope.value.filter(a =>
+  !queue.has(a.id) && (failures.has(a.id) || Number.isFinite(waiting.value.get(a.id)?.until))))
+const canRetry = computed(() => retryable.value.some(a => {
+  const issue = waiting.value.get(a.id)
+  return !issue || issue.retryAt <= now.value || issue.retryAt < issue.until
+}))
+const dismissed = ref(false)
+watch([failed, waiting], () => { dismissed.value = false })
+const sourceNotices = computed(() => {
+  const issues = new Map<string, { count: number; at: number }>()
+  for (const a of scope.value) {
+    const item = waiting.value.get(a.id)
+    if (!item) continue
+    const group = issues.get(item.reason) || { count: 0, at: item.until }
+    group.count++
+    group.at = Math.min(group.at, item.until)
+    issues.set(item.reason, group)
+  }
+  return [...issues].map(([reason, { count, at }]) => {
+    if (!Number.isFinite(at)) return reason + ' · ' + count + ' 个订阅需要检查配置'
+    const time = new Date(at).toLocaleTimeString('zh-CN', { hour12: false })
+    return reason + ' · ' + count + ' 个订阅等待补同步 · ' + time + ' 自动重试'
+  })
+})
 const scroller = ref<HTMLElement>(),
   search = ref<HTMLInputElement>()
 const narrow = matchMedia('(max-width: 875px)')
@@ -143,7 +172,7 @@ const empty = computed(() =>
         ? '未读已清空'
         : page.value === 'post'
           ? '这条推文已不在本地缓存中'
-          : syncing.value
+          : refreshing.value
             ? '正在同步…'
             : '暂无动态'
 )
@@ -369,16 +398,16 @@ const stop = window.awh.listen(({ type, payload }) => {
       break
     case 'configured': {
       error.value = ''
-      resume()
       if (payload.rss) {
         const { author, posts } = payload.rss
         add([author], payload.group || '')
         const a = authors.value.get(author.id)!
-        failures.delete(a.id)
+        resetSource(a.id)
         mergePosts(data, a, posts, author.avatar)
         expanded.value.add(a.group)
         go('all')
       } else {
+        resetSource('api')
         api.value = payload.kind
         void sync(data.authors.filter((a) => /^\d+$/.test(a.id)))
       }
@@ -418,7 +447,7 @@ const stop = window.awh.listen(({ type, payload }) => {
       go(type)
       break
     case 'sync':
-      void sync()
+      sync(undefined, 'manual')
       break
     case 'summary':
       ai('今日摘要')
@@ -526,8 +555,8 @@ onUnmounted(() => {
           <button class="btn primary" @click="manage('add')"><I name="plus" />添加订阅</button>
         </template>
         <template v-else-if="page === 'author' && current">
-          <button title="刷新" :disabled="syncing" @click="sync([current])">
-            <I name="refresh" :class="{ 'x-spin': syncing }" />
+          <button title="刷新" :disabled="refreshing" @click="sync(scope, 'manual')">
+            <I name="refresh" :class="{ 'x-spin': refreshing }" />
           </button>
           <button class="btn" @click="manage('edit', current)">编辑订阅</button>
           <button title="博主资料" @click="panel(current.id)"><I name="panel" /></button>
@@ -553,10 +582,10 @@ onUnmounted(() => {
           <template v-if="['all', 'recent', 'group'].includes(page)">
             <button
               title="刷新"
-              :disabled="syncing"
-              @click="sync(page === 'group' ? byGroup.get(group) || [] : undefined)"
+              :disabled="refreshing"
+              @click="sync(scope, 'manual')"
             >
-              <I name="refresh" :class="{ 'x-spin': syncing }" />
+              <I name="refresh" :class="{ 'x-spin': refreshing }" />
             </button>
             <button
               v-if="page !== 'recent'"
@@ -573,11 +602,19 @@ onUnmounted(() => {
         <span class="sp">{{ error }}</span>
         <button title="关闭提示" @click="error = ''"><I name="close" /></button>
       </div>
-      <div v-else-if="failed.length && !syncing" role="alert" class="r x-error">
-        <span class="sp" v-if="failed.length === 1">{{ failed[0].name }} · {{ failures.get(failed[0].id) }}</span>
-        <span class="sp" v-else>{{ failed.length }} 个订阅更新失败{{ data.posts.length ? '，已保留上次的内容' : '，请稍后重试' }}</span>
-        <button class="blue" @click="retry">重试</button>
-        <button title="关闭提示" @click="failures.clear()"><I name="close" /></button>
+      <div v-else-if="!dismissed && (sourceNotices.length || failed.length)" role="alert" class="r x-error">
+        <div class="sp">
+          <p v-for="notice in sourceNotices" :key="notice">{{ notice }}</p>
+          <p v-if="failed.length">
+            {{ failed[0].name }} 更新失败 · {{ failures.get(failed[0].id) }}
+            <span v-if="failed.length > 1">（共 {{ failed.length }} 个订阅失败）</span>
+            <button v-if="failed.length > 1" class="blue" @click="go('manage')">查看详情</button>
+          </p>
+        </div>
+        <button v-if="retryable.length" class="blue" :disabled="!canRetry" @click="sync(retryable, 'manual')">
+          {{ !canRetry ? '等待限流解除' : sourceNotices.length ? '立即重试' : '重试' }}
+        </button>
+        <button title="关闭提示" @click="dismissed = true"><I name="close" /></button>
       </div>
       <div
         v-if="page === 'manage' || page === 'search' || page === 'discover'"
@@ -636,7 +673,10 @@ onUnmounted(() => {
                 />
                 {{ a.group || '未分组' }}</span
               >
-              <span v-if="failures.has(a.id)" class="x-danger" :title="failures.get(a.id)">更新失败</span>
+              <span v-if="waiting.has(a.id)" class="muted" :title="waiting.get(a.id)?.reason">
+                {{ waiting.get(a.id)?.until === Infinity ? '检查连接配置' : '等待补同步' }}
+              </span>
+              <span v-else-if="failures.has(a.id)" class="x-danger">{{ failures.get(a.id) }}</span>
               <span v-else class="muted">{{ displayTime(a.synced || 0, now) || '尚未同步' }}</span>
               <div class="r x-gap">
                 <button title="编辑订阅" @click="manage('edit', a)"><I name="edit" /></button
@@ -729,6 +769,7 @@ onUnmounted(() => {
   <Subscriptions
     v-if="subs"
     :mode="subs"
+    :read-public="readPublic"
     :suggestion="suggestion"
     :target="target"
     :group="page === 'group' ? group : ''"

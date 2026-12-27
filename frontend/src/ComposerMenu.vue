@@ -3,11 +3,16 @@ import { computed, nextTick, onMounted, ref, useId, watch } from 'vue'
 import type { CliSkill, Connection, LibraryFile, Source } from '../../packages/shared/agent'
 import I from '../../packages/ui/Icon.vue'
 import { errorText } from './agent'
-import { call } from './store'
+import { call, useHub } from './store'
+import { candidates } from '../../packages/shared/collaboration'
+import type { AppInfo } from '../../packages/shared/model'
+import AssistantBadge from './AssistantBadge.vue'
 
-type Option = { name: string; description?: string; file?: LibraryFile }
-const props = defineProps<{ token: string; files: Source[]; cli?: Connection }>()
-const emit = defineEmits<{ choose: [name: string, file?: LibraryFile] }>()
+const s = useHub()
+
+type Option = { name: string; description?: string; file?: LibraryFile; app?: AppInfo }
+const props = defineProps<{ token: string; files: Source[]; cli?: Connection; source?: string; assistantsOnly?: boolean }>()
+const emit = defineEmits<{ choose: [name: string, file?: LibraryFile]; dismiss: [] }>()
 const id = useId()
 const panel = ref<HTMLElement>()
 const library = ref<LibraryFile[]>([])
@@ -20,12 +25,14 @@ const options = computed(() => {
   const rows: Option[] = mention.value
     ? library.value.filter(f => !props.files.some(source => source.id === f.id)).map(file => ({ name: file.name, file }))
     : skills.value
-  return rows.filter(row => row.name.toLowerCase().includes(query) || row.description?.toLowerCase().includes(query))
+  if (mention.value && props.source) rows.unshift(...candidates(s.loaded, props.source))
+  return rows.filter(row => row.app?.name.toLowerCase().includes(query) || row.name.toLowerCase().includes(query) || row.description?.toLowerCase().includes(query))
 })
 const activeId = computed(() => options.value.length ? id + '-' + index.value : undefined)
 
 onMounted(async () => {
   panel.value?.showPopover()
+  if (props.assistantsOnly) return
   status.value = mention.value ? '正在读取文件列表…' : '正在读取 CLI 技能…'
   try {
     if (mention.value) {
@@ -52,22 +59,35 @@ function move(delta: number) {
   nextTick(() => panel.value?.children[index.value]?.scrollIntoView({ block: 'nearest' }))
 }
 function choose(row = options.value[index.value]) {
-  if (row) emit('choose', row.name, row.file)
+  if (row) emit('choose', row.app ? '@' + row.name : row.name, row.file)
 }
-defineExpose({ id, activeId, move, choose })
+function handleKey(event: KeyboardEvent) {
+  if (event.isComposing || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return false
+  if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) emit('dismiss')
+  if (event.key !== 'Escape' && (!options.value.length || !['ArrowUp', 'ArrowDown', 'Enter', 'Tab'].includes(event.key))) return false
+  event.preventDefault()
+  event.stopPropagation()
+  if (event.key === 'Escape') emit('dismiss')
+  else if (event.key === 'Enter' || event.key === 'Tab') choose()
+  else move(event.key === 'ArrowDown' ? 1 : -1)
+  return true
+}
+defineExpose({ id, activeId, handleKey })
 </script>
 
 <template>
-  <div ref="panel" :id="id" popover="manual" role="listbox" :aria-label="mention ? '引用文件' : '引用 CLI 技能'"
+  <div ref="panel" :id="id" popover="manual" role="listbox" :aria-label="!mention ? '引用 CLI 技能' : assistantsOnly ? '选择助手' : source ? '选择助手或引用文件' : '引用文件'"
     class="menu-panel suggestions scroll" @mousedown.prevent>
-    <button v-for="(row, i) in options" :key="row.file?.id ?? row.name" :id="id + '-' + i"
+    <button v-for="(row, i) in options" :key="row.app?.id ?? row.file?.id ?? row.name" :id="id + '-' + i"
       type="button" role="option" :aria-selected="index === i" tabindex="-1" :title="row.description || row.name"
       @mousemove="index = i" @click="choose(row)">
-      <I v-if="row.file" name="file" :size="17" />
+      <AssistantBadge v-if="row.app" :app="row.app" icon-only />
+      <I v-else-if="row.file" name="file" :size="17" />
       <span class="cut">{{ row.name }}</span>
+      <span v-if="row.app" class="cut muted app-label">{{ row.app.name }}</span>
       <small v-if="row.description" class="cut">{{ row.description }}</small>
     </button>
-    <div v-if="!options.length" role="status">{{ status || (mention ? '没有匹配的可添加文件' : '没有匹配的技能') }}</div>
+    <div v-if="!options.length" role="status">{{ source && mention ? '没有匹配的' + (assistantsOnly ? '助手' : '助手或文件') : status || (mention ? '没有匹配的可添加文件' : '没有匹配的技能') }}</div>
   </div>
 </template>
 
@@ -90,6 +110,7 @@ defineExpose({ id, activeId, move, choose })
   gap: 9px;
   padding-block: 7px;
 }
+.app-label { margin-left: auto; font-size: 12px }
 .suggestions button:has(small) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

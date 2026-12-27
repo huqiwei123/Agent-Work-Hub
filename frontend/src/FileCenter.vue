@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, shallowRef } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import {
   ArrowDown, ArrowLeft, ArrowUp, Download, Ellipsis, File, FileImage, FileSpreadsheet, FileText,
   FolderOpen, LayoutGrid, List, Pencil, Presentation, Search, Trash2, Upload,
 } from 'lucide-vue-next'
 import I from '../../packages/ui/Icon.vue'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
-import { type FileLayout, type LibraryFile, type Source, sourceName, sourceSize } from '../../packages/shared/agent'
+import { type FileLayout, type LibraryFile, type Source, selectionLines, sourceName, sourceSize } from '../../packages/shared/agent'
 import { useHub, call } from './store'
 import { confirmReference, errorText, useAgent } from './agent'
 import ConfirmDialog from './ConfirmDialog.vue'
@@ -125,6 +125,10 @@ async function reference(file: LibraryFile) {
   }
 }
 
+onUnmounted(window.desktop.listen(({ type, payload }) => {
+  if (type === 'sync-applied' && payload.keys.some((key: string) => key.startsWith('file:')))
+    void load()
+}))
 async function load(focus?: Source) {
   busy.value = true
   notice.value = ''
@@ -277,6 +281,7 @@ async function select(file: LibraryFile, part = false, event?: Event) {
     error.value = ''
     selected.value.push({
       id: file.id, path: file.name, image: !!data.image, version: data.version, start, end, pinned: pinned.value,
+      selectedLines: part ? selectionLines(data.text.slice(start, end)) : undefined,
     })
     await nextTick()
     checkbox?.closest('.entry')?.scrollIntoView({ block: 'nearest' })

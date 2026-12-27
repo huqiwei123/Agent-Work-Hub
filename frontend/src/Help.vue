@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick, ref } from 'vue'
+import { localAppFileMiB } from '../../packages/shared/workshop'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
 import I from '../../packages/ui/Icon.vue'
 import sample from '../../docs/examples/我的便签.js?raw'
@@ -97,12 +98,12 @@ async function copy(text: string) {
           <p>AWH 提供一个空的 <code>#app</code> 容器。示例先用 <code>root.innerHTML</code> 放入标题、输入框和按钮，再用 <code>querySelector</code> 找到它们。可先改标题、占位文字和颜色。</p>
           <p>打开时，<code>await window.awh.read()</code> 读取上次保存的对象。首次读取返回 <code>null</code>，所以示例用空字符串填充输入框。点击保存时，<code>window.awh.save({ text: input.value })</code> 写入新内容。</p>
           <p>想增加标题字段，可以再放一个输入框，保存时同时写入 <code>title</code> 和 <code>text</code>，读取时分别填回两个输入框。最后调用 <code>window.awh.ready()</code> 通知工作台页面已就绪。</p>
-          <p>入口按浏览器 ES 模块运行，可直接使用顶层 <code>await</code>。请把依赖打包进同一个脚本，使用 UTF-8 编码，大小不超过 4 MiB。</p>
+          <p>入口按浏览器 ES 模块运行，可直接使用顶层 <code>await</code>。请把依赖打包进同一个脚本，使用 UTF-8 编码，大小不超过 {{ localAppFileMiB }} MiB。</p>
         </template>
 
         <template v-else-if="chapter === 2">
           <h3>把脚本整理成应用包</h3>
-          <p>需要固定应用 ID、自定义名称或单独维护样式时，创建一个文件夹。把便签脚本改名为 <code>main.js</code>，再新建 <code>manifest.json</code>。这两个文件就能组成应用包。</p>
+          <p>需要固定应用 ID、自定义名称或单独维护样式时，创建一个文件夹。把便签脚本改名为 <code>main.js</code>，再新建 <code>manifest.json</code>。这两个文件就能组成应用包。脚本和样式文件各不超过 {{ localAppFileMiB }} MiB。</p>
           <pre class="tree">my-notes/
 ├─ manifest.json    应用清单 · 必需
 ├─ main.js          入口脚本 · 必需

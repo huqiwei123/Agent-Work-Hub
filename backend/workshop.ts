@@ -1,7 +1,7 @@
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { Script } from 'node:vm'
-import { builtinError, type Artwork, type Draft, type Project, type Target, type WorkshopHistory } from '../packages/shared/workshop.ts'
+import { builtinError, localAppFileMiB, type Artwork, type Draft, type Project, type Target, type WorkshopHistory } from '../packages/shared/workshop.ts'
 import { directory, json, save, verifyManifest, type Workspace } from './workspace.ts'
 
 function copy(from: string, to: string) {
@@ -26,8 +26,8 @@ export function checkProject(project: Project, id: string) {
   const { js, css } = project
   verifyManifest(project.manifest, id)
   for (const text of [js, css]) {
-    if (typeof text !== 'string' || text.includes('\0') || Buffer.byteLength(text) > 4194304)
-      throw Error('脚本和样式必须为文本，每份最多 4 MiB')
+    if (typeof text !== 'string' || text.includes('\0') || Buffer.byteLength(text) > localAppFileMiB * 1024 ** 2)
+      throw Error('脚本和样式必须为文本，每份最多 ' + localAppFileMiB + ' MiB')
   }
   if (!js.trim() || !/\bready\s*\(/.test(js)) throw Error('初始化完成后须调用 window.awh.ready()')
   if (/\bimport\s*\(|\b(?:require|eval)\s*\(|\bawh\.(?:builtin|feed)\s*\(/.test(js) || /@import\b/i.test(css))

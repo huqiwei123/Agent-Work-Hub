@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch, watchEffect } from 'vue'
 import type { Editor } from '@tiptap/core'
+import { DOMSerializer } from '@tiptap/pm/model'
 import { Plugin, TextSelection, type Transaction } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { closeHistory } from '@tiptap/pm/history'
@@ -12,6 +13,7 @@ import { writeClipboard } from '../../packages/sdk/clipboard'
 import { complete, custom, writingGroups } from '../../packages/shared/notebookAI'
 import { label, plain, type Note } from './book'
 import { writingTarget, writingTransaction } from './writing'
+import { markdownTable } from './markdownTable'
 
 const props = defineProps<{ editor: Editor; automatic: boolean; notes: Note[]; note: Note }>()
 const emit = defineEmits<{ notify: [text: string] }>()
@@ -32,10 +34,17 @@ const instruction = ref('')
 const reference = ref('')
 const answer = ref('')
 const hasResult = ref(false)
+const editingTable = ref(false)
+const preview = ref<HTMLElement>()
+const table = computed(() => action.value === '转为表格' && hasResult.value && markdownTable(editor.schema, answer.value))
+watchEffect(() => {
+  if (preview.value && table.value)
+    preview.value.replaceChildren(DOMSerializer.fromSchema(editor.schema).serializeNode(table.value))
+})
 const error = ref('')
 const pending = ref('')
 const copied = ref(false)
-const canReplace = computed(() => target.value?.replace && !writingGroups['AI 百宝箱'].includes(action.value))
+const canReplace = computed(() => target.value?.replace && (!!table.value || !writingGroups['AI 百宝箱'].includes(action.value)))
 const shortcut = /Mac/.test(navigator.platform) ? '⌘ J' : 'Ctrl J'
 let timer = 0
 let ghost = ''
@@ -204,6 +213,7 @@ async function run(silent = false, prefix?: string) {
       editor.view.dispatch(editor.state.tr.scrollIntoView())
     } else {
       answer.value = output.trim()
+      editingTable.value = false
       hasResult.value = true
     }
   } catch (e) {
@@ -285,13 +295,15 @@ async function apply(replace: boolean) {
       </div>
       <template v-else>
         <div v-if="error" role="alert">{{ error }}</div>
-        <textarea v-if="hasResult" v-model="answer" class="ai-result" aria-label="AI 结果" rows="5"
-          @input="copied = false" />
+        <div v-if="table && !editingTable" ref="preview" class="ai-table" role="region" aria-label="AI 结果"></div>
+        <textarea v-else-if="hasResult" v-model="answer" class="ai-result" aria-label="AI 结果" rows="5"
+          @input="copied = false; error = ''" />
         <div v-if="answer || error" class="r ai-actions">
           <button v-if="action !== custom" class="square" title="重新生成" @click="run()"><RefreshCw :size="16" /></button>
           <button v-if="answer" class="r" @click="copy">
             <Copy :size="15" />{{ copied ? '已复制' : '复制' }}
           </button>
+          <button v-if="table" @click="editingTable = !editingTable">{{ editingTable ? '预览表格' : '编辑' }}</button>
           <span class="sp"></span>
           <button v-if="answer" class="btn r" :class="{ primary: !canReplace }" :disabled="!answer.trim()" @click="apply(false)">
             <ArrowDownToLine :size="15" />
@@ -337,6 +349,9 @@ async function apply(replace: boolean) {
   max-height: min(389px, 100vh - 96px); overflow-y: auto; overscroll-behavior: contain;
 }
 .notebook dialog.ai-panel { width: min(540px, 94vw); padding: 18px 20px; max-height: 88vh; background-color: var(--paper) }
+.notebook dialog.ai-panel:has(.ai-table) { width: min(840px, 94vw) }
+.ai-table { margin-top: 16px; overflow: auto; max-height: 45vh; user-select: text; line-height: 1.65 }
+.ai-table p { margin: 0 }
 .ai-heading { gap: 9px; font-size: 16px }
 .ai-source {
   margin-top: 14px; max-height: 12vh; overflow: auto; white-space: pre-wrap; user-select: text;

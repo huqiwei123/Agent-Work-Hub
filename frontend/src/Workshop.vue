@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { ArrowLeft, ArrowUp, History, Paperclip, Plus, Square, WandSparkles } from 'lucide-vue-next'
-import type { Source } from '../../packages/shared/agent'
+import type { Effort, Source } from '../../packages/shared/agent'
 import type { AppInfo } from '../../packages/shared/model'
 import { builtinError, type Artwork, type Draft, type Project, type WorkshopHistory, type WorkshopMessage } from '../../packages/shared/workshop'
 import { call, icon, useHub } from './store'
@@ -11,6 +11,8 @@ import FileCenter from './FileCenter.vue'
 import WorkshopOutput from './WorkshopOutput.vue'
 import ConfirmDialog from './ConfirmDialog.vue'
 import { drawArt } from './workshopArt'
+import { savedSteps, type ChatStep } from '../../packages/shared/chatActivity'
+import ChatReply from './ChatReply.vue'
 
 const props = defineProps<{ mode: 'create' | 'edit' }>()
 const emit = defineEmits<{ back: []; imported: [id: string, install: boolean] }>()
@@ -24,9 +26,11 @@ const target = computed(() => selected.value && ({ id: selected.value.id, hash: 
 const previous = ref('')
 const withData = ref(false)
 const connection = ref(s.model.id), model = ref(s.model.model)
+const effort = ref<Effort>()
 const provider = computed(() => s.connections.find(c => c.id === connection.value))
 const conversation = ref<string>(crypto.randomUUID())
 const messages = ref<WorkshopMessage[]>([])
+const steps = ref<ChatStep[]>([])
 const history = ref<WorkshopHistory[]>()
 const text = ref(''), error = ref(''), stage = ref(''), stream = ref(''), running = ref('')
 const building = ref(false), saving = ref(false), confirming = ref(false), picking = ref(false)
@@ -50,10 +54,11 @@ let disposed = false
 watch(() => s.model.id, () => {
   if (!messages.value.length && !provider.value) choose(s.model.id, s.model.model)
 })
-function choose(id: string, name: string) {
+function choose(id: string, name: string, level?: Effort) {
   if (connection.value !== id) original.value = undefined
   connection.value = id
   model.value = name
+  effort.value = level
 }
 function resize(e: PointerEvent) {
   const bar = e.currentTarget as HTMLElement
@@ -86,7 +91,8 @@ async function start(app?: AppInfo, row?: WorkshopHistory) {
   conversation.value = row?.id ?? crypto.randomUUID()
   selected.value = app
   picker.value = !app && !row && props.mode === 'edit'
-  choose(row?.connection ?? s.model.id, row?.messages.at(-1)?.model ?? s.model.model)
+  const last = row?.messages.at(-1)
+  choose(row?.connection ?? s.model.id, last?.model ?? s.model.model, last?.effort)
   if (app) {
     try { previous.value = await call('workshopPrevious', target.value) }
     catch (e) { error.value = errorText(e) }
@@ -99,7 +105,8 @@ async function showHistory() {
 }
 async function saveHistory(app = selected.value?.id) {
   await call('workshopHistory', plain({
-    id: conversation.value, app, connection: connection.value, updated: Date.now(), messages: messages.value,
+    id: conversation.value, app, connection: connection.value, updated: Date.now(),
+    messages: messages.value.map(m => ({ ...m, steps: savedSteps(m.steps) })),
   }))
 }
 function stop() {
@@ -109,6 +116,7 @@ function stop() {
 const unlisten = window.desktop.listen(({ type, payload }) => {
   if (type !== 'workshop' || payload.id !== running.value) return
   if (payload.stage) stage.value = payload.stage
+  if (payload.steps) steps.value = payload.steps
   if (payload.chunk) stream.value += payload.chunk
 })
 onUnmounted(() => { disposed = true; stop(); unlisten() })
@@ -128,6 +136,7 @@ async function send(generate = false, instruction = '') {
     attachments.length && '本轮将附带所选文件内容，服务商可能保留记录。',
   ].filter(Boolean)
   if (consent.length && !(await ask('确认发送至 ' + provider.value.name, consent.join('\n')))) return
+  steps.value = []
   running.value = requestId
   building.value = generate
   stage.value = '准备应用规范'
@@ -142,7 +151,7 @@ async function send(generate = false, instruction = '') {
     if (running.value !== requestId) return
     const last = draft.value
     const result = await call('workshopTurn', connection.value, plain({
-      id: requestId, model: model.value, input, target: target.value, phase: generate ? 'build' : 'plan',
+      id: requestId, model: model.value, effort: effort.value, input, target: target.value, phase: generate ? 'build' : 'plan',
       history: messages.value.slice(-12), files: attachments,
       draft: last && { manifest: last.manifest, js: last.js, css: last.css },
     }))
@@ -163,7 +172,7 @@ async function send(generate = false, instruction = '') {
       }
       draft.value = { ...next, color, symbol }
     }
-    messages.value.push({ ask: input, answer: result.answer, model: model.value })
+    messages.value.push({ ask: input, answer: result.answer, model: model.value, effort: effort.value, steps: result.steps })
     if (!instruction) text.value = ''
     files.value = []
     await saveHistory()
@@ -248,12 +257,12 @@ async function back() {
             </template>
           </div>
           <article v-for="(m, index) in messages" :key="index">
-            <div class="question">{{ m.ask }}</div>
-            <div>{{ m.answer }}</div>
+            <div class="chat-question">{{ m.ask }}</div>
+            <ChatReply :steps="m.steps" :text="m.answer" />
           </article>
           <article v-if="running">
             <b class="blue">{{ stage }}{{ building && stream ? ' · ' + stream.length + ' 字符' : '' }}</b>
-            <div v-if="!building">{{ stream }}</div>
+            <ChatReply :steps="steps" :text="building ? '' : stream" />
           </article>
         </div>
         <button v-if="messages.length && !draft && !busy" class="btn primary build" @click="send(true, selected ? '按以上方案修改应用' : '按以上方案创建应用')">
@@ -268,7 +277,7 @@ async function back() {
             @keydown.enter.exact="!$event.isComposing && ($event.preventDefault(), send(!!draft))"></textarea>
           <div class="r controls">
             <button title="引用文件和图片" :disabled="busy" @click="picking = true"><Paperclip :size="17" /></button>
-            <ModelPicker v-if="s.connections.length" :workshop="{ connection, model, running, messages }" @choose="choose" @fresh="start()" />
+            <ModelPicker v-if="s.connections.length" :session="{ connection, model, effort, running, messages }" @choose="choose" />
             <button v-else class="blue" @click="s.show('model')">配置模型</button>
             <span class="sp"></span>
             <button v-if="running" class="send" aria-label="停止生成" @click="stop"><Square :size="14" /></button>
@@ -305,7 +314,6 @@ async function back() {
 .example { font-size: 13px; color: var(--secondary); text-align: left }
 .example:hover { color: var(--blue) }
 article { line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text }
-.question { margin: 18px 0 16px auto; width: fit-content; max-width: 92%; padding: 10px 14px; border-radius: 16px 16px 4px; background: color-mix(in srgb, var(--blue) 13%, var(--paper)) }
 .build { align-self: flex-end }
 .composer { border-radius: 17px; padding: 12px; border: 1px solid var(--border); background: color-mix(in srgb, var(--paper) 80%, transparent); backdrop-filter: blur(18px) }
 .refs { flex-wrap: wrap; font-size: 12px }

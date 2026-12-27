@@ -13,6 +13,17 @@ export const mediaPrefix = 'awh://app/media/'
 export const mediaKey = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 export type Source = { url: string; text: string }
 export type ReaderTranslation = { id: string; title: string; texts: string[] }
+export type NotebookOutline = {
+  noteId: string
+  title: string
+  headings: { level: number; text: string }[]
+  active: number
+}
+export type NotebookAnnotations = {
+  noteId: string
+  title: string
+  entries: { id: string; text: string; image?: string; comment: string }[]
+}
 export type ReaderNotes = {
   articleId: string
   title: string

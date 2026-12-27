@@ -4,13 +4,14 @@ import I from '../../packages/ui/Icon.vue'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
 import type { Recommendation } from './discovery'
 import { publicId, username, type Author, type FeedSource, type Post } from '../../packages/shared/feed'
-import { readPublic } from './useFeed'
+import type { createSources } from './sources'
 import { colors, message, type FeedState, type Subscription } from './state'
 import Portrait from './Portrait.vue'
 const props = defineProps<{
   mode: 'add' | 'edit' | 'remove' | 'group' | 'import'
   target?: Subscription
   suggestion?: Recommendation
+  readPublic: ReturnType<typeof createSources>['readPublic']
   group: string
   data: FeedState
   api?: FeedSource
@@ -77,7 +78,7 @@ async function lookup() {
     if (useApi.value) {
       found.value = await window.awh.feed('lookup', { name })
     } else {
-      const feed = await readPublic(name)
+      const feed = await props.readPublic(name)
       found.value = feed.author
       posts = feed.posts
     }

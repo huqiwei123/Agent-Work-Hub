@@ -1,43 +1,57 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import type { ChatAttachment } from '../../packages/shared/agent'
+import ComposerMenu from './ComposerMenu.vue'
+import CollaborationCard from './CollaborationCard.vue'
+import { assistantToken } from '../../packages/shared/collaboration'
+import { computed, nextTick, ref, toRef } from 'vue'
 import I from '../../packages/ui/Icon.vue'
 import Portrait from '../../packages/ui/FeedPortrait.vue'
-import { call, useHub } from './store'
+import { useHub } from './store'
+import ChatReply from './ChatReply.vue'
+import ModelPicker from './ModelPicker.vue'
 import VoiceInput from './VoiceInput.vue'
 import ChatAttachments from './ChatAttachments.vue'
+import AssistantBadge from './AssistantBadge.vue'
 
 defineProps<{ tab: string }>()
 const s = useHub()
 const a = computed(() => s.feed.preview?.author)
-const input = ref('')
+const input = toRef(s.feed, 'draft')
 const field = ref<HTMLInputElement>()
 const dictating = ref(false)
-const attachments = ref<ChatAttachment[]>([])
+const attachments = toRef(s.feed, 'attachments')
 const drops = ref<InstanceType<typeof ChatAttachments>>()
 const confirming = ref(false)
-watch(() => s.feed.conversation, () => {
-  attachments.value = []
-  input.value = ''
-})
+const menu = ref<InstanceType<typeof ComposerMenu>>()
+const token = ref<string>()
+function change() {
+  const el = field.value!
+  token.value = assistantToken(el.value.slice(0, el.selectionStart!), s.loaded, 'x-feed')
+}
+function choose(name: string) {
+  if (!token.value) return
+  const end = field.value!.selectionStart!
+  const start = end - token.value.length
+  input.value = input.value.slice(0, start) + name + ' ' + input.value.slice(end)
+  token.value = undefined
+  const cursor = start + name.length + 1
+  nextTick(() => field.value?.setSelectionRange(cursor, cursor))
+}
 async function send() {
+  token.value = undefined
   if (dictating.value || drops.value?.busy || confirming.value) return
-  if (!s.model.id) {
-    s.show('model')
-    return
-  }
-  if (!input.value.trim() || s.feed.working) return
+  const provider = s.feed.model
+  if (!provider?.id || !input.value.trim() || s.feed.working) return
   const rows = s.feed.conversation
   const question = input.value.trim()
   const files = attachments.value.map(file => ({ ...file }))
   if (files.length) {
     confirming.value = true
     const confirmed = await drops.value?.ask('确认发送',
-      '将本次附件发送至 ' + (s.model.url || s.model.name) + '。CLI 或服务商可能保留记录。')
+      '将本次附件发送至 ' + (provider.url || provider.name) + '。CLI 或服务商可能保留记录。')
     confirming.value = false
     if (!confirmed) return
   }
-  if (rows !== s.feed.conversation || s.feed.working) return
+  if (rows !== s.feed.conversation || s.feed.working || provider.id !== s.feed.model?.id) return
   attachments.value = []
   input.value = ''
   const previous = rows.at(-1)
@@ -45,11 +59,9 @@ async function send() {
   rows.push({ question, reply: '', posts: [] })
   s.feed.working = true
   try {
-    rows.at(-1)!.reply = await call(
-      'feedChat',
-      s.model.id,
+    rows.at(-1)!.reply = await s.feed.chat(
       context ? '上次回复（仅供参考）\n' + context + '\n\n用户问题\n' + question : question,
-      files
+      files, question
     )
   } catch (e) {
     rows.at(-1)!.reply = String(e)
@@ -88,17 +100,18 @@ async function send() {
       <button class="sm" :disabled="s.feed.working || dictating || drops?.busy || confirming" @click="s.feed.conversation = []">
         <I name="edit" :size="15" />新对话
       </button>
-      <span class="sp"></span
-      ><button class="sm" @click="s.show('model')"><I name="settings" :size="15" />模型设置</button>
     </div>
     <div class="scroll sp" role="log">
-      <button class="btn" v-if="!s.feed.conversation.length" @click="s.openFeed('summary')">
-        今日摘要
-      </button>
+      <div v-if="!s.feed.conversation.length && s.activeApp" class="greeting">
+        <AssistantBadge :app="s.activeApp" :size="42" icon-only />
+        <h2>想了解哪些动态？</h2>
+        <button class="btn" @click="s.openFeed('summary')">今日摘要</button>
+      </div>
       <section v-for="(msg, index) in s.feed.conversation" :key="index">
-        <p class="question">{{ msg.question }}</p>
-        <strong><I name="spark" class="blue" /> X 订阅助手</strong>
-        <p>{{ msg.reply || '正在生成…' }}</p>
+        <strong v-if="!index && s.activeApp"><AssistantBadge :app="s.activeApp" /></strong>
+        <div class="chat-question">{{ msg.question }}</div>
+        <ChatReply :steps="msg.steps" :text="msg.reply || (msg.steps?.length ? '' : '正在生成…')" />
+        <CollaborationCard v-for="p in msg.proposals" :key="p.ticket" :proposal="p" />
         <button
           class="src"
           v-for="(p, n) in msg.posts"
@@ -109,13 +122,23 @@ async function send() {
         </button>
       </section>
     </div>
-    <ChatAttachments ref="drops" v-model="attachments" @ready="field?.focus()" />
-    <form class="r fields" @submit.prevent="send">
-      <input v-show="!dictating" ref="field" class="sp" v-model="input" :readonly="confirming" placeholder="继续提问…" aria-label="继续提问" />
-      <VoiceInput v-if="!s.feed.working && !confirming" v-model="dictating" :field="field" />
-      <button v-show="!dictating" class="btn primary" :disabled="s.feed.working || drops?.busy || confirming || !input.trim()" title="发送">
-        <I name="arrow" />
-      </button>
+    <small v-if="!s.feed.model?.id" class="muted">请先在「设置 → 模型连接」中配置模型。</small>
+    <form class="compose" @submit.prevent="send">
+      <ComposerMenu v-if="token && !dictating" ref="menu" source="x-feed" :files="[]" assistants-only :token="token" @choose="choose" @dismiss="token = undefined" />
+      <ChatAttachments ref="drops" v-model="attachments" @ready="field?.focus()" />
+      <div class="r fields">
+        <input v-show="!dictating" ref="field" @input="change" @keydown="menu?.handleKey($event)" @blur="token = undefined" @click="token = undefined"
+          aria-autocomplete="list" :aria-controls="menu?.id" :aria-activedescendant="menu?.activeId" class="sp" v-model="input" :readonly="confirming" placeholder="继续提问…" aria-label="继续提问" />
+        <VoiceInput v-if="!s.feed.working && !confirming" v-model="dictating" :field="field" />
+        <button v-show="!dictating" class="btn primary" :disabled="!s.feed.model?.id || s.feed.working || drops?.busy || confirming || !input.trim()" title="发送">
+          <I name="arrow" />
+        </button>
+      </div>
+      <div v-if="!dictating && s.feed.model?.id" class="r choices">
+        <ModelPicker compact :session="{ connection: s.feed.model.id, model: s.feed.model.model, effort: s.feed.choice?.effort,
+          running: s.feed.working || confirming, messages: s.feed.conversation }"
+          @choose="s.feed.choose" />
+      </div>
     </form>
   </section>
 </template>
@@ -129,14 +152,37 @@ async function send() {
   font-size: 19px;
   margin-top: 12px;
 }
-.profilebox p,
-.feedchat p {
+.profilebox p {
   margin: 12px 0 16px;
   line-height: 1.7;
   white-space: pre-wrap;
 }
 .profilebox .fields {
   margin-top: 25px;
+}
+.compose {
+  anchor-name: --composer;
+  padding: 8px 10px;
+  border-color: var(--border);
+}
+.compose .fields {
+  color: inherit;
+}
+.choices {
+  gap: 8px;
+  font-size: 12px;
+  color: var(--secondary);
+}
+.choices :deep(.picker) {
+  max-width: 100%;
+  padding-inline: 0;
+  background: transparent;
+}
+.compose .fields input {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  outline: none;
 }
 .feedchat {
   display: flex;
@@ -146,12 +192,16 @@ async function send() {
   flex-direction: column;
   gap: 18px;
 }
-.question {
-  background: var(--tint);
-  border-radius: 14px 14px 3px 14px;
-  padding: 10px 14px;
-  width: fit-content;
-  margin-left: auto !important;
+.greeting {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.greeting h2 {
+  font-size: 18px;
+  margin: 14px 0 19px;
 }
 .src {
   display: block;

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { annual, archive, monday, report, reportText, weekNumber } from '../local-apps/daily-weekly-report/report.ts'
+import { annual, archive, monday, report, reportText, weekNumber } from '../apps/daily-weekly-report/report.ts'
 
 function sample() {
   return {

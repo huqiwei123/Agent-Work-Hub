@@ -8,6 +8,7 @@ import {
   protocol,
   shell,
   nativeTheme,
+  powerMonitor,
   utilityProcess,
 } from 'electron'
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
@@ -18,6 +19,7 @@ import { FeedAccess } from './feedAccess'
 import { feedId, isFeed, validId } from '../packages/shared/feed'
 import { WorkshopPreview } from './workshopPreview'
 import { AppViews } from './views'
+import { SyncHost } from './syncHost'
 import { Connections } from './connections'
 
 protocol.registerSchemesAsPrivileged([
@@ -108,6 +110,9 @@ async function start() {
   function emit(type: string, payload: any) {
     if (!win.isDestroyed()) win.webContents.send('event', { type, payload })
   }
+  const sync = new SyncHost(device, root, request)
+  let pendingSync = false, leaving = false
+  const wake = () => void request('syncWake').catch(() => {})
   const feed = new FeedAccess(device, root)
   const preview = new WorkshopPreview(win)
   const views = new AppViews(win, request, emit, root, connections, builtin, backgroundTest)
@@ -124,6 +129,17 @@ async function start() {
   }
   service.on('message', ({ seq, data, event, error }) => {
     if (event) {
+      if (event === 'sync-state') pendingSync = !!data.repo && (data.dirty || data.busy)
+      if (event === 'sync-check') {
+        void request('syncGuard', [...views.entries.keys()]).catch(() => {})
+        return
+      }
+      if (event === 'sync-applied') {
+        for (const name of data.keys) if (/^(app|local):/.test(name)) emit('changed', name.split(':')[1])
+        if (data.keys.includes('app:whiteboard')) views.tell('notebook', 'whiteboards-changed', null)
+      }
+      if (event === 'sync-applied' && data.keys.includes('setting:browser'))
+        void request('settings').then(settings => views.browser.configure(settings.browser)).catch(() => {})
       if (event === 'catalog') syncViews(data.apps)
       emit(event, data)
       return
@@ -139,7 +155,26 @@ async function start() {
     pending.clear()
     emit('error', '本地服务已退出，请重启软件')
   })
-  win.on('close', () => {
+  win.on('close', event => {
+    if (pendingSync && !backgroundTest) {
+      event.preventDefault()
+      if (leaving) return
+      leaving = true
+      void dialog.showMessageBox(win, {
+        type: 'question', message: '还有同步操作未完成',
+        detail: '已保存的数据会保留在本机，下次同步时继续处理。',
+        buttons: ['返回工作台', '仍然退出'], cancelId: 0,
+      }).then(({ response }) => {
+        leaving = false
+        if (response === 1) {
+          pendingSync = false
+          win.close()
+        }
+      })
+      return
+    }
+    powerMonitor.off('resume', wake)
+    views.tabDrag(false)
     if (rememberBounds) {
       try {
         writeFileSync(boundsFile, JSON.stringify(win.getNormalBounds()))
@@ -159,17 +194,47 @@ async function start() {
   win.webContents.on('did-start-navigation', (event) => {
     if (!event.isMainFrame || event.isSameDocument) return
     backup = undefined
+    views.tabDrag(false)
     feed.reset()
     connections.reset()
     void request('cancelAll').catch(() => {})
     for (const key of views.entries.keys()) views.close(key)
   })
   await request('init', root, builtin, device)
+  function updateModels(changed?: string) {
+    const models = connections.list().filter(c => c.remember).map(({ id, name, kind, model, additionalModels }) =>
+      ({ id, name, kind, model, additionalModels: additionalModels || '' }))
+    return request('syncModels', models, changed)
+  }
+  await updateModels()
+  await sync.init()
+  win.on('focus', wake)
+  powerMonitor.on('resume', wake)
   ipcMain.handle('host', async (e, action, ...args) => {
     if (e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame)
       throw Error('无权访问')
     const [id, data, value] = args
     switch (action) {
+      case 'syncPrefs':
+        return request('syncPrefs', id, data)
+      case 'syncWake':
+        return wake()
+      case 'workspaceSync': {
+        const reopen: string[] = []
+        try {
+          const result = await sync.command(id, data, ids => {
+            for (const key of ids) if (views.entries.has(key)) {
+              views.close(key)
+              reopen.push(key)
+            }
+          })
+          if (id === 'package') emit('catalog', result.catalog)
+          else return result
+        } finally {
+          for (const key of reopen) await views.open(key)
+        }
+        return
+      }
       case 'min':
         if (!backgroundTest) win.minimize()
         return
@@ -194,8 +259,7 @@ async function start() {
         })
         if (canceled || !filePath) return false
         if (!filePath.toLowerCase().endsWith('.awhbackup')) throw Error('请使用 .awhbackup 文件扩展名')
-        await request(action, filePath, id)
-        return true
+        return request(action, filePath, id)
       }
       case 'previewAppData': {
         backup = undefined
@@ -261,7 +325,11 @@ async function start() {
         if (id === 'browser' && views.entries.get(id)?.info.builtin) views.browser.open()
         return
       case 'place':
-        return views.place(id, data)
+        return views.place(id, data, value)
+      case 'tabDrag':
+        return views.tabDrag(id === true)
+      case 'splitPreview':
+        return views.splitPreview(id)
       case 'appWindow':
         return views.openWindow(id)
       case 'navigate':
@@ -282,7 +350,7 @@ async function start() {
       case 'feedChat': {
         const info = views.entries.get(feedId)?.info
         if (!info?.assistant || !isFeed(info)) throw Error('X 订阅助手已停用')
-        return request(action, connections.resolve(id), data, info.hash, value)
+        return views.offer(feedId, info.hash, await request(action, connections.resolve(id), data, info.hash, value))
       }
       case 'feedTranslate':
       case 'clearFeedTranslations': {
@@ -321,11 +389,19 @@ async function start() {
       }
       case 'connections':
         return connections.list()
-      case 'saveConnection':
+      case 'saveConnection': {
         if (id.kind !== 'api') id.path = (await request('detect', id.kind, id.path)).path
-        return connections.save(id)
-      case 'deleteConnection':
-        return connections.remove(id)
+        const preset = id.id && !connections.list().some(c => c.id === id.id) &&
+          (await request('settings')).syncModels?.some((row: { id: string; kind: string }) => row.id === id.id && row.kind === id.kind)
+        const result = connections.save(id, !!preset)
+        await updateModels(result.id)
+        return result
+      }
+      case 'deleteConnection': {
+        const rows = connections.remove(id)
+        await updateModels(id)
+        return rows
+      }
       case 'pickProgram': {
         const { canceled, filePaths } = await dialog.showOpenDialog(win, {
           title: '选择 CLI 程序',
@@ -379,10 +455,22 @@ async function start() {
       case 'model':
       case 'assistant':
         if (typeof id !== 'string') throw Error('请选择已保存的连接')
+        if (action === 'assistant' && data.active === 'notebook') {
+          const connection = connections.resolve(id)
+          const reading = await views.readNotebook(data, value, connection)
+          views.active('notebook', data.appHash)
+          const reply = await request(action, connection, { ...data, reading })
+          return { ...views.offer(data.active, data.appHash, reply), sources: reading.sources }
+        }
         if (action === 'assistant' && data.active === 'reader') data.reading = await views.readArticle(data.id, data.appHash, value)
-        if (action === 'assistant' && data.active !== 'bot') views.active(data.active, data.appHash)
+        if (action === 'assistant' && data.active !== 'bot') {
+          views.active(data.active, data.appHash)
+          return views.offer(data.active, data.appHash, await request(action, connections.resolve(id), data))
+        }
         return request(action, connections.resolve(id), data, action === 'model' ? value : undefined)
       case 'stopChat': {
+        const notebook = views.entries.get('notebook')
+        if (notebook?.retrieval?.id === id) return notebook?.modelTasks?.get(id)?.abort()
         const question = views.entries.get('reader')?.question
         if (question && question.id === id) return question.finish()
         return request(action, id)
@@ -404,6 +492,8 @@ async function start() {
       case 'saveChat':
       case 'deleteChat':
         return request(action, ...args)
+      case 'confirmCollaboration':
+        return views.confirmCollaboration(id, data, value)
       case 'confirmAppTool':
         return views.confirmTool(id, data, value)
       case 'confirmSchedule':

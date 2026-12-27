@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
-import { Archive, ArchiveRestore, Pin, PinOff, Trash2 } from 'lucide-vue-next'
+import { Archive, ArchiveRestore, Pencil, Pin, PinOff, Trash2 } from 'lucide-vue-next'
 import { dayKey, offset } from '../../packages/shared/model'
 import I from '../../packages/ui/Icon.vue'
 import ConfirmDialog from './ConfirmDialog.vue'
+import ChatTitleEditor from './ChatTitleEditor.vue'
 import { useHub } from './store'
 import { useAgent } from './agent'
 
@@ -68,8 +69,6 @@ const target = shallowRef<Session>()
 const toolbar = ref(false)
 const confirmation = ref<InstanceType<typeof ConfirmDialog>>()
 const editing = ref('')
-const title = ref('')
-const editor = ref<HTMLInputElement[]>([])
 let trigger: HTMLElement | undefined
 
 async function showMenu(event: Event, row?: Session) {
@@ -96,19 +95,6 @@ function closeMenu() {
   menu.value?.hidePopover()
   trigger?.focus({ preventScroll: true })
 }
-function rename(row: Session) {
-  if (toolbar.value) return emit('rename')
-  editing.value = row.id
-  title.value = row.title
-  nextTick(() => editor.value[0]?.select())
-}
-function commit(row: Session, event: KeyboardEvent) {
-  if (event.isComposing) return
-  event.preventDefault()
-  editing.value = ''
-  const name = title.value.trim()
-  if (name && name !== row.title) return a.updateChat(row, { title: name })
-}
 async function remove(row: Session) {
   const duplicate = a.list.some(other => other.id !== row.id && other.title === row.title)
   const detail = duplicate
@@ -121,7 +107,7 @@ async function remove(row: Session) {
 </script>
 
 <template>
-  <aside v-if="open" class="history">
+  <aside v-if="open" class="history" :class="{ reader }">
     <button title="新对话" class="btn new" @click="choose()"><I name="edit" :size="17" />新建对话</button>
     <label class="search">
       <I name="search" :size="15" />
@@ -138,16 +124,7 @@ async function remove(row: Session) {
           @contextmenu="showMenu($event, row)"
           @keydown.shift.f10.stop="showMenu($event, row)"
         >
-          <input
-            v-if="editing === row.id"
-            ref="editor"
-            v-model="title"
-            aria-label="对话标题"
-            maxlength="60"
-            @keydown.enter="commit(row, $event)"
-            @keydown.esc.stop="editing = ''"
-            @blur="editing = ''"
-          />
+          <ChatTitleEditor v-if="editing === row.id" :chat="row" @close="editing = ''" />
           <template v-else>
             <button
               class="r sp title"
@@ -162,7 +139,16 @@ async function remove(row: Session) {
               </span>
             </button>
             <button
-              v-if="!reader"
+              v-if="reader"
+              class="rename"
+              title="重命名"
+              :aria-label="'重命名「' + row.title + '」'"
+              @click="editing = row.id"
+            >
+              <Pencil :size="14" />
+            </button>
+            <button
+              v-else
               class="more"
               :aria-label="row.title + '的选项'"
               :aria-expanded="!toolbar && target === row"
@@ -177,9 +163,9 @@ async function remove(row: Session) {
         {{ filter ? '没有匹配的对话' : '暂无归档对话' }}
       </div>
     </div>
-    <div class="r settings">
+    <div v-if="!reader" class="r settings">
       <button
-        v-if="!reader" class="r sp"
+        class="r sp"
         :aria-label="archived ? '返回历史对话' : '已归档'"
         @click="toggleArchive"
       >
@@ -189,7 +175,7 @@ async function remove(row: Session) {
         <small v-if="!archived && archiveCount">{{ archiveCount }}</small>
       </button>
       <button class="r" title="模型连接" aria-label="模型连接" @click="s.show('model')">
-        <I name="settings" :size="17" /><span v-if="reader">模型连接</span>
+        <I name="settings" :size="17" />
       </button>
     </div>
   </aside>
@@ -215,7 +201,7 @@ async function remove(row: Session) {
           <PinOff v-if="target.pinned" :size="16" /><Pin v-else :size="16" />
           {{ target.pinned ? '取消置顶' : '置顶对话' }}
         </button>
-        <button @click="rename(target)"><I name="edit" :size="16" />重命名</button>
+        <button @click="toolbar ? emit('rename') : (editing = target.id)"><I name="edit" :size="16" />重命名</button>
         <button
           :disabled="!!target.running"
           @click="a.updateChat(target, { archived: !target.archived, pinned: false }, neighbor(target))"
@@ -273,6 +259,7 @@ async function remove(row: Session) {
   color: var(--muted);
 }
 .topic {
+  min-height: 36px;
   margin: 1px 0;
   border-radius: 8px;
   font-size: 13px;
@@ -312,14 +299,17 @@ async function remove(row: Session) {
   font-size: 12px;
   font-weight: 400;
 }
+.reader .topic,
 .topic:has(small) .title {
   min-height: 50px;
 }
-.topic input {
-  width: 100%;
-  height: 36px;
-  padding: 0 9px;
-  outline-offset: -2px;
+.topic .rename {
+  flex: 0 0 36px;
+  text-align: center;
+  color: var(--muted);
+}
+.topic .rename:hover {
+  color: var(--blue);
 }
 .more {
   width: 48px;

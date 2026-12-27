@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, renameSync, symlinkSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, truncateSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { isFeed } from '../packages/shared/feed.ts'
@@ -30,7 +30,7 @@ function add(base, id, permissions = ['storage.read', 'storage.write']) {
 test('sidebar roles follow the approved app version and keep reading and X text-only', () => {
   const { w, builtin } = setup()
   const prompts = new Set()
-  for (const id of ['plan', 'routine', 'whiteboard', 'reader', 'x-feed']) {
+  for (const id of ['plan', 'routine', 'whiteboard', 'reader', 'notebook', 'x-feed']) {
     const dir = add(builtin, id)
     const manifest = readFileSync(new URL('../apps/' + id + '/manifest.json', import.meta.url), 'utf8')
     writeFileSync(join(dir, 'manifest.json'), manifest)
@@ -40,11 +40,18 @@ test('sidebar roles follow the approved app version and keep reading and X text-
     const { prompt, tools } = w.assistantContext(id, info.hash)
     assert.ok(prompt.includes(info.name))
     assert.equal(prompt, info.assistantPrompt)
-    assert.equal(tools.length, ({ plan: 9, routine: 1, whiteboard: 1, reader: 0, 'x-feed': 0 })[id])
+    assert.equal(tools.length, ({ plan: 9, routine: 1, whiteboard: 1, reader: 0, notebook: 0, 'x-feed': 0 })[id])
+    if (id === 'notebook') {
+      const call = { tool: 'notebook_create', args: { title: '摘要', body: '正文' } }
+      assert.throws(() => w.confirmAppTool(id, info.hash, call), /工具不可用/)
+      assert.throws(() => w.confirmAppTool(id, 'stale', call, true), /接入/)
+      assert.deepEqual(w.confirmAppTool(id, info.hash, call, true), call)
+      assert.throws(() => w.confirmAppTool(id, info.hash, { ...call, tool: 'whiteboard_create' }, true), /工具不可用/)
+    }
     prompts.add(prompt)
     assert.throws(() => w.assistantContext(id, 'stale'), /接入/)
   }
-  assert.equal(prompts.size, 5)
+  assert.equal(prompts.size, 6)
   assert.deepEqual(w.assistantContext('bot'), { prompt: '', tools: [] })
   const file = join(add(w.appsDir, 'notes'), 'manifest.json')
   const manifest = JSON.parse(readFileSync(file, 'utf8'))
@@ -63,7 +70,7 @@ test('sidebar roles follow the approved app version and keep reading and X text-
 test('local mind map previews require an approved app and cannot hide extra arguments', () => {
   const { w } = setup()
   const file = join(add(w.appsDir, 'xmind'), 'manifest.json')
-  const manifest = JSON.parse(readFileSync('local-apps/xmind/manifest.json'))
+  const manifest = JSON.parse(readFileSync('apps/xmind/manifest.json'))
   const save = () => {
     writeFileSync(file, JSON.stringify(manifest))
     return w.scan()
@@ -87,6 +94,47 @@ test('local mind map previews require an approved app and cannot hide extra argu
   manifest.version = '1.0.1'
   assert.equal(save().apps[0].enabled, false)
   assert.throws(() => w.assistantContext(app.id, app.hash), /停用/)
+})
+test('promoted apps use packaged code and keep existing data and older backups', () => {
+  const { w, root, builtin } = setup()
+  const fresh = setup()
+  const ids = ['daily-weekly-report', 'fitness', 'mosaic-pomodoro', 'xmind']
+  const file = join(root, 'before.awhbackup')
+  for (const id of ids) {
+    const manifest = readFileSync('apps/' + id + '/manifest.json')
+    writeFileSync(join(add(w.appsDir, id), 'manifest.json'), manifest)
+    writeFileSync(join(add(fresh.builtin, id), 'manifest.json'), manifest)
+  }
+  for (const app of w.scan().apps) {
+    w.enable(app.id, app.hash, true)
+    w.storage(app.id, true, { version: 1, saved: app.id })
+  }
+  exportAppData(w, file, ids)
+  for (const id of ids) {
+    const dir = add(builtin, id)
+    writeFileSync(join(dir, 'manifest.json'), readFileSync('apps/' + id + '/manifest.json'))
+    writeFileSync(join(dir, 'main.js'), '/* bundled */')
+  }
+  const { apps, issues } = w.scan()
+  assert.deepEqual(issues, [])
+  assert.deepEqual(apps.map(app => app.id), ids)
+  for (const { id, hash, builtin, enabled } of apps) {
+    assert.ok(builtin && enabled)
+    assert.equal(w.app(id).js.toString(), '/* bundled */')
+    assert.ok(existsSync(join(w.appsDir, id, 'main.js')))
+    assert.deepEqual(w.storage(id, false), { version: 1, saved: id })
+    assert.equal(w.dataFile(id, false), join(w.data, 'local-' + id, 'data.db'))
+    assert.throws(() => w.enable(id, hash, false), /无法卸载/)
+    assert.throws(() => w.removeApp(id, hash, true, true), /无法卸载/)
+  }
+  assert.ok(previewAppData(w, file).matches.every(app => app.existing))
+  const preview = previewAppData(fresh.w, file)
+  assert.deepEqual(preview.matches.map(app => app.id), ids)
+  importAppData(fresh.w, file, preview, ids)
+  for (const id of ids) {
+    assert.equal(fresh.w.dataFile(id, false), join(fresh.w.data, id, 'data.db'))
+    assert.deepEqual(fresh.w.storage(id, false), { version: 1, saved: id })
+  }
 })
 test('selected app backups restore settings and data across workspaces without importing trust', () => {
   const source = setup(), target = setup()
@@ -138,6 +186,100 @@ test('selected app backups restore settings and data across workspaces without i
   assert.deepEqual(dest.storage('plan', false), tasks)
   assert.ok(!existsSync(join(dest.data, 'local-missing')))
   assert.ok(!existsSync(join(dest.appsDir, 'missing')))
+})
+test('notebook backups show names in 2.0 and restore original folder IDs, hierarchy and preferences', () => {
+  const source = setup(), dest = setup()
+  for (const { w, builtin } of [source, dest]) {
+    add(builtin, 'notebook')
+    w.scan()
+  }
+  const folders = [{ id: 'a', name: '旅行手记' }, { id: 'b', name: '项目', parent: 'a' },
+    { id: 'c', name: '项目' }, { id: 'd', name: '旅行手记 / 项目' }]
+  const notes = [...folders, { id: '' }].map(({ id }, i) => ({
+    id: String(i), folder: id, title: '笔记 📓 ' + i, body: { type: 'doc' }, deleted: i === 2, changed: i,
+  }))
+  const book = [{ notes, folders, current: '0', folderSort: { 'f:b': 'oldest' }, encrypted: { ciphertext: 'unchanged' } }]
+  const prefs = { notebookFont: '苹方', notebookFontSize: 18, notebookCover: '', notebookAutoComplete: false,
+    notebookCallouts: [{ name: '提示', color: '#123456' }] }
+  source.w.settings({ ...prefs, name: 'private-user-name' })
+  source.w.storage('notebook', true, book)
+  const file = join(source.root, 'book.awhbackup')
+  exportAppData(source.w, file, ['notebook'])
+  const db = new DatabaseSync(file)
+  const row = db.prepare('SELECT content, config FROM apps').get()
+  const [flat] = JSON.parse(row.content)
+  assert.ok(flat.folders.every(name => typeof name === 'string'))
+  assert.equal(flat.folders[0], '旅行手记')
+  assert.equal(new Set(flat.folders).size, 4)
+  assert.deepEqual(flat.notes.map(n => n.folder), [...flat.folders, ''])
+  assert.deepEqual(source.w.storage('notebook', false), book)
+  const restore = () => importAppData(dest.w, file, previewAppData(dest.w, file), ['notebook'])
+  restore()
+  assert.deepEqual(dest.w.storage('notebook', false), book)
+  assert.deepEqual(dest.w.settings(), prefs)
+  const update = db.prepare('UPDATE apps SET content=?, config=?')
+  update.run(row.content, JSON.stringify({ notebookFolders: folders.slice(1) }))
+  assert.throws(restore, /文件夹/)
+  assert.deepEqual(dest.w.storage('notebook', false), book)
+  for (const previous of [[flat], book]) {
+    update.run(JSON.stringify(previous), '{}')
+    restore()
+    assert.deepEqual(dest.w.storage('notebook', false), previous)
+    assert.deepEqual(dest.w.settings(), prefs)
+  }
+  db.close()
+})
+test('local app settings restore without a database and use the installed manifest', () => {
+  const { w, root } = setup()
+  const id = 'local-timer'
+  const path = join(add(w.appsDir, id), 'manifest.json')
+  const settings = [{ key: 'goal', label: '目标', type: 'number', default: 10 }]
+  writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path)), settings }))
+  w.scan()
+  const { hash } = w.bundles.get(id).info
+  w.enable(id, hash, true)
+  w.localOptions(id, hash, { goal: 25 })
+  const file = join(root, 'options.awhbackup')
+  exportAppData(w, file, [id])
+  const preview = previewAppData(w, file)
+  assert.ok(preview.matches[0].existing)
+  w.localOptions(id, hash, { goal: 30 })
+  importAppData(w, file, preview, [id])
+  assert.deepEqual(w.localOptions(id, hash), { goal: 25 })
+  assert.equal(w.dataFile(id, false), undefined)
+  assert.deepEqual(w.settings(), {})
+  const db = new DatabaseSync(file)
+  db.prepare('UPDATE apps SET config=?').run(JSON.stringify({ options: { goal: 'bad' } }))
+  db.close()
+  assert.throws(() => importAppData(w, file, previewAppData(w, file), [id]), /配置/)
+  assert.deepEqual(w.localOptions(id, hash), { goal: 25 })
+})
+test('empty app placeholders are reported and cannot replace existing entries', () => {
+  const { w, builtin, root } = setup()
+  const id = 'daily-weekly-report'
+  add(builtin, id)
+  add(builtin, 'vault')
+  add(builtin, 'notebook')
+  add(builtin, 'browser', [])
+  w.scan()
+  w.storage('vault', true, [])
+  w.storage('notebook', true, [])
+  const file = join(root, 'empty.awhbackup')
+  for (const empty of [null, []]) {
+    w.storage(id, true, empty)
+    assert.deepEqual(exportAppData(w, file, [id, 'vault', 'notebook', 'browser']).empty, [id, 'vault', 'notebook'])
+    const saved = readFileSync(file)
+    assert.throws(() => exportAppData(w, file, [id]), /没有可导出/)
+    assert.deepEqual(readFileSync(file), saved)
+    const db = new DatabaseSync(file)
+    db.prepare('UPDATE apps SET content=? WHERE id=?').run(JSON.stringify(empty), id)
+    db.close()
+    w.storage(id, true, { version: 1, entries: ['保留'] })
+    const preview = previewAppData(w, file)
+    assert.deepEqual(preview.empty, [id, 'vault', 'notebook'])
+    assert.throws(() => importAppData(w, file, preview, [id]))
+    assert.deepEqual(w.storage(id, false).entries, ['保留'])
+  }
 })
 test('bookmark backups keep full addresses and reject invalid or duplicate links before replacing data', () => {
   const { w, root, builtin } = setup()
@@ -195,7 +337,7 @@ test('changed or damaged backups cannot partially overwrite earlier apps', () =>
   add(builtin, 'notebook')
   w.scan()
   w.storage('plan', true, [])
-  w.storage('notebook', true, [])
+  w.storage('notebook', true, [{ notes: [], folders: [], current: '' }])
   const file = join(root, 'data.awhbackup')
   const ids = ['plan', 'notebook']
   exportAppData(w, file, ids)
@@ -253,6 +395,50 @@ test('script upload creates an unapproved workspace copy with independent data',
   assert.equal(readFileSync(file, 'utf8'), '// changed')
   assert.deepEqual(readdirSync(w.appsDir), [])
   assert.deepEqual(readdirSync(w.data), [])
+})
+test('large local scripts and packages keep their contents and approval across restarts', t => {
+  const { root, builtin, w } = setup()
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const source = add(root, 'large-local')
+  const script = join(source, 'main.js')
+  const js = 'const image = "data:image/webp;base64,' + 'A'.repeat(6 * 1024 ** 2) + '"'
+  const css = '/*' + ' '.repeat(5 * 1024 ** 2) + '*/'
+  writeFileSync(script, js)
+  writeFileSync(join(source, 'styles.css'), css)
+  const single = w.importApp(script)
+  const { id, catalog } = w.importApp(join(source, 'manifest.json'))
+  assert.deepEqual(catalog.issues, [])
+  assert.equal(catalog.apps.length, 2)
+  for (const app of catalog.apps) {
+    assert.equal(app.enabled, false)
+    w.enable(app.id, app.hash, true)
+  }
+  const reopened = new Workspace(root, builtin, root)
+  assert.deepEqual(reopened.scan().issues, [])
+  assert.equal(reopened.app(single.id).js.toString(), js)
+  assert.equal(reopened.app(single.id).css.length, 0)
+  assert.equal(reopened.app(id).js.toString(), js)
+  assert.equal(reopened.app(id).css.toString(), css)
+  writeFileSync(join(w.appsDir, id, 'styles.css'), css + ' ')
+  assert.equal(reopened.scan().apps.find(app => app.id === id).enabled, false)
+})
+test('oversized local files fail before publication and manifests retain the smaller limit', t => {
+  const { root, w } = setup()
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const source = add(root, 'too-large')
+  const file = join(source, 'manifest.json')
+  const script = join(source, 'main.js')
+  const styles = join(source, 'styles.css')
+  truncateSync(script, 32 * 1024 ** 2 + 1)
+  assert.throws(() => w.importApp(script), /main\.js.*32 MiB/)
+  assert.throws(() => w.importApp(file), /main\.js.*32 MiB/)
+  writeFileSync(script, 'window.awh.ready()')
+  writeFileSync(styles, '')
+  truncateSync(styles, 32 * 1024 ** 2 + 1)
+  assert.throws(() => w.importApp(file), /styles\.css.*32 MiB/)
+  truncateSync(file, 4 * 1024 ** 2 + 1)
+  assert.throws(() => w.importApp(file), /manifest\.json.*4 MiB/)
+  assert.deepEqual(readdirSync(w.appsDir), [])
 })
 test('package upload copies only declared resources and respects the manifest permissions', () => {
   const { root, w } = setup()
@@ -321,7 +507,7 @@ test('invalid imports and collisions leave no partial app or overwritten files',
     assert.throws(() => w.importApp(file), /冲突|清单/)
   }
   const script = join(source, 'main.js')
-  for (const contents of ['   ', Buffer.from([255]), Buffer.alloc(4194305)]) {
+  for (const contents of ['   ', Buffer.from([255]), Buffer.from('abc\0')]) {
     writeFileSync(script, contents)
     assert.throws(() => w.importApp(script), /脚本|过大/)
   }

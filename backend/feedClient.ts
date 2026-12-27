@@ -34,6 +34,32 @@ export function connection(kind: FeedSource, url: string, key: string): Connecti
     throw Error('请检查 API 根地址与密钥')
   return { kind, url: parsed.href.replace(/\/+$/, ''), key: key.trim() }
 }
+class RequestFailure extends Error {
+  status: number
+  retryAt: number
+  constructor(message: string, status = 0, retryAt = 0) {
+    super(message)
+    this.status = status
+    this.retryAt = retryAt
+  }
+}
+
+// Electron serializes thrown errors as strings. Keep the status and deadline for sync requests.
+export function syncFailure(error: unknown) {
+  if (!(error instanceof RequestFailure)) throw error
+  const { status, message, retryAt } = error
+  return { feedError: { status, message, retryAt } }
+}
+
+function retryDeadline(headers: Headers) {
+  const value = headers.get('retry-after')?.trim()
+  const now = Date.now()
+  const time = value && /^\d+$/.test(value) ? now + Number(value) * 1000 : Date.parse(value || '')
+  if (time > now && time <= 8.64e15) return time
+  const reset = Number(headers.get('x-rate-limit-reset')) * 1000
+  return reset > now && reset <= 8.64e15 ? reset : 0
+}
+
 export async function download(
   url: string,
   signal: AbortSignal,
@@ -50,14 +76,17 @@ export async function download(
       redirect: 'error',
     })
   } catch {
-    throw Error('无法连接数据源，请检查网络和服务地址')
+    throw new RequestFailure('无法连接数据源，请检查网络和服务地址')
   }
   if (!response.ok || !response.body) {
     await response.body?.cancel()
-    if ([401, 403].includes(response.status)) throw Error('授权失效或权限不足，请检查连接')
-    if (response.status === 429) throw Error('请求过于频繁，请稍后再试')
-    if (response.status === 402) throw Error('数据源额度不足，请检查用量')
-    throw Error('数据源返回错误 ' + response.status)
+    const { status, headers } = response
+    const reason = [401, 403].includes(status) ? '授权失效或权限不足，请检查连接'
+      : status === 429 ? '请求过于频繁，已限流'
+      : status === 402 ? '数据源额度不足，请检查用量'
+      : status === 404 ? '未找到博主或订阅地址'
+      : status >= 500 ? '服务暂时不可用' : '数据源返回错误'
+    throw new RequestFailure(reason + '（HTTP ' + status + '）', status, retryDeadline(headers))
   }
   const chunks: Uint8Array[] = []
   let size = 0
@@ -107,7 +136,7 @@ export async function query(
   try {
     return JSON.parse(raw)
   } catch {
-    throw Error('数据源未返回 X API v2 格式')
+    throw new RequestFailure('数据源未返回 X API v2 格式')
   }
 }
 export async function findAuthor(c: Connection, name: string, signal: AbortSignal) {

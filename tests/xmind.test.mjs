@@ -2,15 +2,15 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { strToU8, zipSync } from 'fflate'
-import { createMapTool, exampleSheet, moveTopic, rowsOf } from '../local-apps/xmind/map.ts'
+import { createMapTool, exampleSheet, moveTopic, rowsOf } from '../apps/xmind/map.ts'
 import { mapFromArgs, structures } from '../packages/mindmap/map.ts'
 import { layout } from '../packages/mindmap/layout.ts'
-import { exportXmind, importXmind } from '../local-apps/xmind/file.ts'
+import { exportXmind, importXmind } from '../apps/xmind/file.ts'
 import { readCliProposal, validateAppCall } from '../backend/appTools.ts'
 
 const args = { title: '摄影', outline: '器材\n  相机\n    无反\n  镜头\n构图\n\t光影' }
 test('XMind CLI and API accept the same scoped draft and reject invalid nesting and tools', () => {
-  const { assistantTools } = JSON.parse(readFileSync('local-apps/xmind/manifest.json'))
+  const { assistantTools } = JSON.parse(readFileSync('apps/xmind/manifest.json'))
   const reply = JSON.stringify({ [createMapTool]: args })
   const proposal = readCliProposal(reply, assistantTools)
   assert.deepEqual(proposal, validateAppCall(assistantTools, createMapTool, args))

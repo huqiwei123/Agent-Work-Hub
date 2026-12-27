@@ -11,6 +11,7 @@ import {
   publicTimeline,
   publicVideos,
   readPosts,
+  syncFailure,
   type Connection,
 } from './feedClient'
 import { official, redirectURI, validId, type FeedSource } from '../packages/shared/feed'
@@ -176,7 +177,7 @@ export class FeedAccess {
   }
   async read(action: string, data: any, open: (url: string) => Promise<void>) {
     if (action === 'public-videos') return publicVideos(data?.id, this.controller.signal)
-    if (action === 'public') return publicTimeline(data?.host, data?.name, this.controller.signal)
+    if (action === 'public') return publicTimeline(data?.host, data?.name, this.controller.signal).catch(syncFailure)
     this.load()
     const api = this.live.get('api')
     const signal = this.controller.signal
@@ -194,13 +195,15 @@ export class FeedAccess {
     if (action === 'rss' || action === 'forget') {
       const c = this.live.get(data?.id)
       if (!c && action === 'forget') return
-      if (c?.kind !== 'rss') throw Error('请重新添加此 RSS 地址')
+      if (!c) return { feedError: { configuration: true, message: '请重新添加此 RSS 地址' } }
+      if (c.kind !== 'rss') throw Error('请重新添加此 RSS 地址')
       if (action === 'forget') return this.set(data.id)
-      return download(c.url, signal)
+      return download(c.url, signal).catch(syncFailure)
     }
+    if (!api && action === 'posts') return { feedError: { configuration: true, message: '请先连接 X 官方 API 或兼容服务' } }
     if (!api) throw Error('请先连接 X 官方 API 或兼容服务')
     if (action === 'lookup') return findAuthor(api, data.name, signal)
-    if (action === 'posts') return readPosts(api, data.id, data.since, signal)
+    if (action === 'posts') return readPosts(api, data.id, data.since, signal).catch(syncFailure)
     throw Error('不支持的订阅操作')
   }
 }

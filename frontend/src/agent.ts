@@ -4,7 +4,10 @@ import { call, useHub } from './store'
 import { shareDefaults } from './preferences'
 import { schedule } from '../../packages/shared/schedule'
 import { dayKey, type AppCall, type AppInfo, type Item } from '../../packages/shared/model'
+import { mentions } from '../../packages/shared/collaboration'
+import type { CollaborationPreview } from './CollaborationCard.vue'
 import { localPlan } from '../../packages/shared/localPlan'
+import { finishSteps, savedSteps } from '../../packages/shared/chatActivity'
 import * as routineDraft from '../../packages/shared/routineDraft'
 import { boardFromArgs, createBoardTool } from '../../apps/whiteboard/draft'
 import {
@@ -23,6 +26,7 @@ import type {
   CliModel,
   Connection,
   Conversation,
+  Effort,
   ReadingPreview,
   SavedMessage,
   Source,
@@ -30,6 +34,8 @@ import type {
 } from '../../packages/shared/agent'
 
 type Message = SavedMessage & {
+  proposals?: CollaborationPreview[]
+  progress?: string
   normalized?: string
   appCall?: AppCall
   appHash?: string
@@ -69,8 +75,10 @@ if (import.meta.hot) {
 }
 export const useAgent = defineStore('agent', () => {
   const s = useHub()
-  const reading = ref<ReadingPreview>()
-  const reader = computed(() => s.activeApp?.builtin && s.active === 'reader')
+  const previews = reactive<Record<string, ReadingPreview | undefined>>({})
+  const scoped = (app: string) => app === 'reader' || app === 'notebook'
+  const reader = computed(() => s.activeApp?.builtin && scoped(s.active))
+  const reading = computed(() => reader.value ? previews[s.active] : undefined)
   const catalogs = new Map<string, Promise<CliModel[]>>()
   function catalog(c: Connection, refresh = false): Promise<CliModel[]> {
     const key = c.kind + ':' + c.path
@@ -92,7 +100,7 @@ export const useAgent = defineStore('agent', () => {
       title: '',
       updated: 0,
       app,
-      article: app === 'reader' ? reading.value?.id : undefined,
+      article: scoped(app) ? previews[app]?.id : undefined,
       connection,
       messages: [],
       ...data,
@@ -107,7 +115,7 @@ export const useAgent = defineStore('agent', () => {
   }
   const loaded = ref(false)
   const list = ref<Session[]>([])
-  const general = computed(() => list.value.filter(c => c.app !== 'reader'))
+  const general = computed(() => list.value.filter(c => !scoped(c.app)))
   const page = ref(session('', ''))
   const side = reactive<Record<string, Session>>({})
   const selected = computed(() => (s.activeApp ? (side[s.active] ?? page.value) : page.value))
@@ -130,8 +138,8 @@ export const useAgent = defineStore('agent', () => {
   const scope = () => 'awh:conversation:' + s.root
   const snapshot = () => JSON.stringify([s.find('plan')?.hash, dayKey(), s.items.plan, s.habits])
   function enter(chat: Session) {
-    if (chat.app === 'reader') {
-      if (reader.value && chat.article === reading.value?.id) side.reader = chat
+    if (scoped(chat.app)) {
+      if (reader.value && chat.app === s.active && chat.article === reading.value?.id) side[s.active] = chat
       return
     }
     page.value = chat
@@ -151,33 +159,38 @@ export const useAgent = defineStore('agent', () => {
     chat.skill = undefined
     chat.connection = id
   }
-  function selectModel(id: string, model: string) {
+  function selectModel(id: string, model: string, effort?: Effort) {
     const chat = selected.value
     if (chat.running || (chat.messages.length && chat.connection !== id)) return
     if (id && !s.connections.some((c) => c.id === id)) return
     chat.followsDefault = false
     changeConnection(chat, id)
     chat.model = model
+    chat.effort = effort
     chat.warning = ''
     if (chat.messages.length) return save(chat)
   }
   function save(chat: Session) {
-    const { id, title, pinned, archived, updated, app, article, connection, model } = chat
+    const { id, title, pinned, archived, updated, app, article, connection, model, effort } = chat
     const messages = chat.messages.map(
-      ({ ask, answer, status, time, files, date, tool, model, change, draft, appCall, quote, skill }) => ({
+      ({ ask, answer, status, time, files, date, tool, toolState, steps, model, effort, change, draft, appCall, quote, skill, sources }) => ({
         ask,
+        sources,
         skill,
         quote,
         model,
+        effort,
         time,
         files,
         date,
         tool,
+        toolState: toolState === 'waiting' || toolState === 'running' ? 'expired' : toolState,
+        steps: savedSteps(steps),
         status,
         answer: change || draft?.length || appCall ? '未确认的草稿已失效，请重新生成。' : answer,
       })
     )
-    return call('saveChat', plain({ id, title, pinned, archived, updated, app, article, connection, model, messages }))
+    return call('saveChat', plain({ id, title, pinned, archived, updated, app, article, connection, model, effort, messages }))
   }
   function leave(chat: Session, next?: Session) {
     for (const app of Object.keys(side)) if (side[app] === chat) delete side[app]
@@ -215,8 +228,9 @@ export const useAgent = defineStore('agent', () => {
     if (!side[s.active] || side[s.active].article !== article)
       side[s.active] = list.value.find(c => !c.archived && c.app === s.active && c.article === article) ?? session(s.active, s.model.id)
   }
-  async function load() {
+  async function load(changed?: string[]) {
     const saved: Conversation[] = await call('history')
+    const old = new Map(list.value.map(chat => [chat.id, chat]))
     list.value = saved
       .sort((a, b) => b.updated - a.updated)
       .map((row) => {
@@ -228,9 +242,20 @@ export const useAgent = defineStore('agent', () => {
           delete m.appCall
           delete m.appHash
           if (m.status === 'pending') m.status = 'stopped'
+          if (m.steps) finishSteps(m.steps)
+        }
+        const chat = old.get(row.id)
+        if (changed && chat) {
+          if (changed.includes('chat:' + row.id) && !chat.running) Object.assign(chat, row)
+          return chat
         }
         return session(row.app, row.connection, row)
       })
+    if (changed) {
+      for (const [id, chat] of old) if (!list.value.includes(chat) && changed.includes('chat:' + id)) leave(chat)
+      ensureSide()
+      return
+    }
     const recent = general.value.filter(c => !c.archived)
     const last = localStorage.getItem(scope())
     page.value = recent.find(c => c.id === last) ?? recent[0] ?? session('', s.model.id)
@@ -238,7 +263,8 @@ export const useAgent = defineStore('agent', () => {
     ensureSide()
   }
   watch([() => s.active, () => reading.value?.id], ensureSide, { flush: 'sync' })
-  watch(() => s.tabs.includes('reader'), open => { if (!open) reading.value = undefined })
+  for (const app of ['reader', 'notebook'])
+    watch(() => s.tabs.includes(app), open => { if (!open) delete previews[app] })
   watch([() => s.model.id, () => s.model.model], ([id], [old]) => {
     if (!loaded.value) return
     if (id !== old) {
@@ -305,12 +331,21 @@ export const useAgent = defineStore('agent', () => {
     }
   )
   window.desktop.listen(({ type, payload }) => {
-    if (type === 'action' && payload.id === 'reader' && payload.type === 'reader-context' && s.find('reader')?.builtin)
-      reading.value = payload.data ?? undefined
+    if (type === 'sync-applied' && loaded.value && payload.keys.some((key: string) => key.startsWith('chat:')))
+      void load(payload.keys).catch(s.fail)
+    if (type === 'action' && scoped(payload.id) && payload.type === payload.id + '-context' && s.find(payload.id)?.builtin)
+      previews[payload.id] = payload.data ?? undefined
     if (type !== 'delta') return
     const chat = list.value.find((c) => c.running === payload.id)
     const msg = chat?.messages.at(-1)
-    if (msg?.status === 'pending') msg.answer += payload.chunk
+    if (msg?.status === 'pending') {
+      if (payload.progress) msg.progress = payload.progress
+      else {
+        msg.progress = ''
+        if (payload.steps) msg.steps = plain(payload.steps)
+        if (payload.chunk) msg.answer += payload.chunk
+      }
+    }
   })
   function prepare(chat: Session, msg: Message, action: PlanAction | AppCall, app?: AppInfo) {
     const current = app && s.find(app.id)
@@ -328,6 +363,7 @@ export const useAgent = defineStore('agent', () => {
       msg.appCall = action
       msg.appHash = app.hash
       msg.tool = action.tool
+      msg.toolState = 'waiting'
       return
     }
     if (!availableTools(current).includes(action.name))
@@ -356,13 +392,14 @@ export const useAgent = defineStore('agent', () => {
         if (msg.change.operation) msg.tool = msg.change.operation.name
     }
     if (msg.change || msg.draft?.length) msg.appHash = app.hash
+    msg.toolState = msg.appHash ? 'waiting' : 'done'
   }
   async function send(chat: Session, scheduleLocal = false, confirmed = false) {
     if (chat.running) return
     const app = sidebar.value
     if (s.activeApp && (!app || chat !== selected.value)) return
     const preview = reader.value ? reading.value : undefined
-    if (chat.app === 'reader' && (!preview || preview.id !== chat.article)) return
+    if (scoped(chat.app) && (!preview || preview.id !== chat.article || chat.app !== app?.id)) return
     if (scheduleLocal && !canSchedule.value) return
     const useTools = tools.value.length > 0
     const plan = useTools && app?.builtin && app.id === 'plan'
@@ -377,7 +414,8 @@ export const useAgent = defineStore('agent', () => {
     let fallback: PlanAction | undefined
     try {
       if (scheduleLocal) fallback = { name: 'plan_schedule_today', args: {} }
-      else if (!chat.connection && plan && !hasFiles) fallback = localPlan(input, dayKey())
+      else if (!chat.connection && plan && !hasFiles && !mentions(input, s.loaded, 'plan').length)
+        fallback = localPlan(input, dayKey())
     } catch (e) {
       chat.warning = errorText(e)
       return
@@ -407,6 +445,7 @@ export const useAgent = defineStore('agent', () => {
     chat.running = id
     const msg = reactive<Message>({ ask: input, skill, answer: '', time: Date.now(), status: 'pending', files, quote: preview?.selection })
     if (!fallback && chat.model) msg.model = chat.model
+    if (!fallback && chat.effort) msg.effort = chat.effort
     chat.messages.push(msg)
     chat.updated = msg.time
     chat.title ||= input.slice(0, 32)
@@ -426,6 +465,7 @@ export const useAgent = defineStore('agent', () => {
         id,
         thread: chat.id,
         model: chat.model,
+        effort: chat.effort,
         input,
         skill: skill?.slice(1),
         active: app?.id ?? 'bot',
@@ -436,9 +476,17 @@ export const useAgent = defineStore('agent', () => {
         attachments,
         tools: useTools,
       }
-      const reply: AssistantReply & { model?: string } = await call('assistant', chat.connection, plain(turn), preview && plain(preview))
+      const reply: AssistantReply & { proposals?: CollaborationPreview[]; model?: string; sources?: SavedMessage['sources']; steps?: SavedMessage['steps'] } = await call('assistant', chat.connection, plain(turn), preview && plain(preview))
       if (chat.running !== id || msg.status !== 'pending') return
+      msg.steps = reply.steps
       if (reply.model) msg.model = reply.model
+      if (reply.proposals && 'text' in reply) {
+        msg.proposals = reply.proposals
+        msg.answer = reply.text
+        msg.sources = reply.sources
+        msg.status = 'chat'
+        return
+      }
       if ('action' in reply) {
         msg.normalized = reply.normalized
         return prepare(chat, msg, reply.action, app)
@@ -454,10 +502,12 @@ export const useAgent = defineStore('agent', () => {
       } else {
         msg.status = 'chat'
         msg.answer = reply.text
+        msg.sources = reply.sources
       }
     } catch (e) {
       if (msg.status !== 'stopped') {
         msg.status = 'error'
+        if (msg.tool) msg.toolState = 'failed'
         msg.error = errorText(e)
         msg.answer = [msg.answer, msg.error].filter(Boolean).join('\n')
         if (!scheduleLocal && !chat.text && !chat.attachments.length) {
@@ -468,6 +518,7 @@ export const useAgent = defineStore('agent', () => {
         }
       }
     } finally {
+      if (msg.steps) finishSteps(msg.steps, msg.status === 'error' ? 'failed' : 'cancelled')
       chat.running = ''
       await save(chat)
     }
@@ -476,11 +527,13 @@ export const useAgent = defineStore('agent', () => {
     const msg = chat.messages.at(-1)
     if (!chat.running || msg?.status !== 'pending') return
     msg.status = 'stopped'
+    if (msg.steps) finishSteps(msg.steps)
     return call('stopChat', chat.running)
   }
   function cancel(chat: Session, msg: Message, answer: string) {
     msg.change = msg.draft = undefined
     msg.appCall = msg.appHash = undefined
+    msg.toolState = 'cancelled'
     msg.answer = answer
     return save(chat)
   }
@@ -489,6 +542,7 @@ export const useAgent = defineStore('agent', () => {
     if (chat.running || !app || app.id !== chat.app || app.hash !== msg.appHash) return
     if (!msg.appCall && !msg.change && !msg.draft?.length) return
     chat.running = 'saving'
+    msg.toolState = 'running'
     msg.error = ''
     try {
       if (msg.appCall) {
@@ -525,8 +579,10 @@ export const useAgent = defineStore('agent', () => {
         msg.draft = undefined
       }
       msg.appHash = undefined
+      msg.toolState = msg.status === 'error' ? 'failed' : 'done'
       await save(chat)
     } catch (e) {
+      if (msg.appHash) msg.toolState = 'failed'
       msg.error = errorText(e)
     } finally {
       chat.running = ''
@@ -537,7 +593,7 @@ export const useAgent = defineStore('agent', () => {
     updateFile,
     fileQuery,
     pendingPicker,
-    list: computed(() => reader.value ? list.value.filter(c => c.app === 'reader' && c.article === reading.value?.id) : general.value),
+    list: computed(() => reader.value ? list.value.filter(c => c.app === s.active && c.article === reading.value?.id) : general.value),
     reading,
     reader,
     loaded,
