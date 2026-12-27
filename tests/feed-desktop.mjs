@@ -12,6 +12,7 @@ writeFileSync(join(root, 'workspace.txt'), root)
 const token = 'AWH-TEST-TOKEN'
 const avatars = 'https://pbs.twimg.com/profile_images/123/'
 let rssAvatar = 'field_normal.jpg'
+let limitRss = false, rssRetry
 let newer = false,
   app,
   page,
@@ -53,6 +54,12 @@ const server = createServer(async (req, res) => {
   }
   if (url.pathname === '/rss') {
     assert.equal(req.headers.authorization, undefined)
+    if (limitRss) {
+      limitRss = false
+      res.writeHead(429, { 'Retry-After': '65' }).end()
+      return
+    }
+    rssRetry?.resolve()
     res.end(
       `<rss version="2.0"><channel><title>Field Notes</title><image><url><![CDATA[${avatars}${rssAvatar}]]></url></image><item><link>https://x.com/fieldnotes/status/100</link><pubDate>${new Date().toUTCString()}</pubDate><description><![CDATA[<b>清晨的海边</b><img src="https://example.org/leak">]]></description></item><item><link>https://evil.example/fieldnotes/status/102</link><title>伪造链接</title></item></channel></rss>`
     )
@@ -133,25 +140,32 @@ async function start() {
             url: 'https://video.twimg.com/' + name + '.mp4',
           })) },
         } })
-      if (!['teapawt.org', 'nitter.netbub.com'].includes(url.hostname) || options.headers.Authorization)
+      if (!['teapawt.org', 'nitter.netbub.com', 'ruf.st'].includes(url.hostname) || options.headers.Authorization)
         throw Error('Unexpected network request')
       const handle = url.pathname.split('/')[1]
       globalThis.rssCalls.push(address)
-      if (handle === globalThis.offline) return new Response('unavailable', { status: 503 })
+      if (globalThis.outage && url.hostname === 'nitter.netbub.com')
+        return new Response('denied', { status: 403, headers: { 'Retry-After': '120' } })
+      if (globalThis.outage) return url.hostname === 'teapawt.org'
+        ? new Response('rate limit', { status: 429, headers: { 'Retry-After': '90' } })
+        : new Response('unavailable', { status: 503 })
+      if (handle === globalThis.offline) return new Response('missing', { status: 404 })
       if (handle === 'karpathy' && url.hostname === 'teapawt.org')
         return new Response('<rss><channel><title>Other / @other</title></channel></rss>')
       if (!ids.has(handle)) ids.set(handle, 1000 + ids.size)
       const id = ids.get(handle)
       const recent = new Date(Date.now() - (handle === 'karpathy' ? 3600000 : 172800000))
-      const link = url.origin + '/' + handle + '/status/'
+      // Only ruf.st may identify itself with its legacy host, including in quotes.
+      const origin = handle === 'karpathy' ? 'http://nitter.mizuki.st' : url.origin
+      const link = origin + '/' + handle + '/status/'
       const extra = handle === 'karpathy'
         ? '<img src="https://pbs.twimg.com/media/one.jpg"/><img src="https://pbs.twimg.com/media/two.jpg"/>' +
           '<hr/><b>Link</b><br><a href="https://example.com/"><img src="https://pbs.twimg.com/card_img/1"/><b>Low Sun</b></a>' +
           '<hr/><blockquote><b>Other (@other)</b><p><p>引用内容 https://' + url.hostname + '/t.co/example<br>\n<br>\n' +
           '第二段 <a href="https://example.com/path">example.com/…</a></p>' +
-          '<a href="' + url.origin + '/other/status/333#m"><br>Video<br>' +
+          '<a href="' + origin + '/other/status/333#m"><br>Video<br>' +
           '<img src="https://pbs.twimg.com/amplify_video_thumb/77/img/skate.jpg"/></a></p><footer><cite><a href="' +
-          url.origin + '/other/status/333#m">引用链接</a></cite></footer></blockquote>' : ''
+          origin + '/other/status/333#m">引用链接</a></cite></footer></blockquote>' : ''
       return new Response('<rss><channel><title>' + handle + ' / @' + handle + '</title>' +
         '<image><url>https://pbs.twimg.com/profile_images/123/' + handle + '_normal.jpg</url></image>' +
         '<item><link>' + link + id + '#m</link><pubDate>' + recent.toUTCString() +
@@ -224,7 +238,7 @@ try {
   await page.keyboard.press('Escape')
   await enter()
   await reader.getByText('公开推文 karpathy', { exact: true }).waitFor()
-  await reader.locator('[title=刷新]:enabled').waitFor()
+  await reader.locator('[title=刷新]:enabled').waitFor({ timeout: 30000 })
   assert.equal(await reader.locator('article').count(), 15)
   assert.equal(await reader.getByText('一条回复').count(), 0)
   assert.equal(await reader.getByText('错误博主').count(), 0)
@@ -292,7 +306,7 @@ try {
   await browser.getByRole('tab', { name: '/i/status/333', selected: true }).waitFor()
   assert.equal(await browser.getByRole('tab').count(), 1)
   assert.deepEqual(await app.evaluate(() => globalThis.opened), [])
-  assert.equal(await app.evaluate(() => globalThis.rssCalls.length), 16)
+  assert.equal(await app.evaluate(() => globalThis.rssCalls.length), 17)
   await sidebar('X 订阅')
   await reader.locator('[title=刷新]:enabled').waitFor()
   await menu('近 24 小时')
@@ -303,13 +317,14 @@ try {
   await snap('public')
   await app.evaluate(() => { globalThis.offline = 'karpathy' })
   await reader.getByTitle('刷新', { exact: true }).click()
-  await reader.getByRole('alert').getByText(/karpathy/).waitFor()
+  await reader.getByRole('alert').getByText(/karpathy.*404/).waitFor()
+  await reader.locator('[title=刷新]:enabled').waitFor({ timeout: 30000 })
   await reader.getByText('公开推文 karpathy', { exact: true }).waitFor()
   const attempts = await app.evaluate(() => { globalThis.offline = ''; return globalThis.rssCalls.length })
   await button(reader, '重试').click()
   await reader.getByRole('alert').waitFor({ state: 'detached' })
   await reader.locator('[title=刷新]:enabled').waitFor()
-  assert.equal(await app.evaluate(() => globalThis.rssCalls.length), attempts + 2)
+  assert.equal(await app.evaluate(() => globalThis.rssCalls.length), attempts + 3)
   await menu('添加订阅')
   await reader.getByPlaceholder(/输入 @用户名/).fill('@KARPATHY')
   await button(reader, '查找').click()
@@ -499,7 +514,7 @@ try {
     globalThis.restoreX()
     delete globalThis.restoreX
   })
-  await reader.locator('[title=刷新]:enabled').waitFor()
+  await reader.locator('[title=刷新]:enabled').waitFor({ timeout: 30000 })
   await button(page, '关闭X 订阅').click()
   await page.locator('.tab').getByText('X 订阅').waitFor({ state: 'detached' })
   translation.resolve()
@@ -514,31 +529,44 @@ try {
   await reader.getByTitle('AI 解读', { exact: true }).first().click()
   await button(page, '确认发送').click()
   await page.locator('#right-panel-assistant').getByText('模型回复 3').waitFor()
+  await page.locator('.feedchat strong').getByText('X 观察员').waitFor()
   assert.match(messages[2].messages[0].content, /你是 X 订阅助手/)
   assert.equal(messages[2].tools, undefined)
   assert.doesNotMatch(messages[0].messages[0].content, /X 订阅助手/)
   await reader.locator('.x-rail').waitFor({ state: 'hidden' })
   await snap('narrow')
   const panel = page.locator('#right-panel-assistant')
-  await button(panel, '模型设置').click()
+  assert.equal(await button(panel, '模型设置').count(), 0)
+  await button(panel, '选择提供商和模型').click()
+  await panel.locator('.model-menu:popover-open').waitFor()
+  assert.equal(await panel.locator('.providers').count(), 0)
+  await page.keyboard.press('Escape')
+  await panel.locator('.model-menu:popover-open').waitFor({ state: 'hidden' })
+  assert.ok(await panel.isVisible())
+  await page.locator('.workspace').click()
+  await page.locator('#user-menu button:has-text("设置")').click()
+  await pref.locator('nav').getByText('模型连接').click()
   await pref.getByLabel('完整请求地址').fill(url + '/chat/completions?other=1')
   await pref.locator('form .primary').click()
   await pref.locator('fieldset:enabled .primary:disabled').waitFor()
   await page.keyboard.press('Escape')
   await pref.waitFor({ state: 'hidden' })
   await button(panel, '今日摘要').waitFor()
+  assert.equal(await panel.locator('.greeting svg').innerHTML(), await page.locator('#right-tab-assistant svg').innerHTML())
   await panel.getByLabel('继续提问').fill('测试切换连接')
+  await panel.getByLabel('推理强度').selectOption('medium')
   await panel.getByTitle('发送').click()
   await panel.getByText('模型回复 4').waitFor()
   assert.deepEqual(messages[3].messages, [messages[2].messages[0], { role: 'user', content: '测试切换连接' }])
   assert.equal(messages[3].tools, undefined)
+  assert.equal(messages[3].reasoning_effort, 'medium')
   await panel.locator('.feedchat').evaluate(el => {
     const dataTransfer = new DataTransfer()
     dataTransfer.items.add(new File(['本轮对比资料'], '额外内容.md'))
     dataTransfer.items.add(new File([Uint8Array.from(atob('iVBORw0KGgo='), c => c.charCodeAt(0))], '对照.png'))
     el.dispatchEvent(new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }))
   })
-  await panel.locator('.attachment img').waitFor()
+  await panel.locator('form .chat-reference.attachment img').waitFor()
   await panel.getByLabel('继续提问').fill('请对比')
   await panel.getByTitle('发送').click()
   await button(panel, '确认发送').click()
@@ -552,7 +580,7 @@ try {
   // Returning from authorization refreshes the feed and can reorder the posts.
   await reader.locator('article').filter({ hasText: 'A day in sound' }).getByTitle('博主资料', { exact: true }).click()
   await page.locator('#right-panel-profile').getByText('声音实验室').waitFor()
-  assert.deepEqual(await page.locator('#right-sidebar [role=tab]').allInnerTexts(), ['博主资料', 'AI 助手'])
+  assert.deepEqual(await page.locator('#right-sidebar [role=tab]').allInnerTexts(), ['博主资料', 'X 观察员'])
   await checkAvatar(page.locator('#right-panel-profile'), 'orbit_200x200.jpg')
   await page.locator('header [aria-controls="right-sidebar"]').click()
   await reader.locator('.x-rail').waitFor()
@@ -562,7 +590,7 @@ try {
   await enter()
   await menu('全部动态')
   await reader.getByTitle('刷新', { exact: true }).click()
-  await reader.locator('[title=刷新]:enabled').waitFor()
+  await reader.locator('[title=刷新]:enabled').waitFor({ timeout: 30000 })
   assert.equal(
     requests.findLast((u) => u.pathname.endsWith('/42/tweets')).searchParams.get('since_id'),
     '201'
@@ -570,6 +598,7 @@ try {
   newer = true
   await reader.getByTitle('刷新', { exact: true }).click()
   await reader.getByText('1 条新动态').click()
+  await reader.locator('[title=刷新]:enabled').waitFor({ timeout: 30000 })
   await page.locator('.notify').click()
   await page.locator('dialog .result').filter({ hasText: 'Orbit Research' }).waitFor()
   await page.keyboard.press('Escape')
@@ -719,6 +748,50 @@ try {
   await checkAvatar(reader.locator('.account'), 'thsottiaux_200x200.jpg')
   await reader.getByTitle('已订阅 @thsottiaux').click()
   await reader.locator('article').filter({ hasText: '公开推文 thsottiaux' }).waitFor()
+
+  await menu('全部动态')
+  await reader.clock.install()
+  const baseCalls = await app.evaluate(() => { globalThis.outage = true; return globalThis.rssCalls.length })
+  const requestCount = requests.length
+  await reader.getByTitle('刷新', { exact: true }).click()
+  const notice = reader.getByRole('alert')
+  await notice.getByText(/teapawt.org.*429.*nitter.netbub.com.*403.*ruf.st.*503.*17 个订阅等待补同步.*自动重试/).waitFor()
+  assert.ok(requests.slice(requestCount).some(u => u.pathname === '/rss'))
+  assert.ok(requests.slice(requestCount).some(u => u.pathname.endsWith('/42/tweets')))
+  await snap('sources-paused')
+  assert.equal(await app.evaluate(() => globalThis.rssCalls.length), baseCalls + 3)
+  const healthy = requests.length
+  await button(notice, '立即重试').click()
+  await notice.getByText(/17 个订阅等待补同步/).waitFor()
+  assert.deepEqual(await app.evaluate((_, start) => globalThis.rssCalls.slice(start).map(u => new URL(u).hostname), baseCalls + 3),
+    ['ruf.st'])
+  assert.equal(requests.length, healthy)
+  limitRss = true
+  await reader.getByTitle('刷新', { exact: true }).click()
+  await notice.getByText(/自定义 RSS.*429.*1 个订阅等待补同步/).waitFor()
+  await reader.locator('[title=刷新]:enabled').waitFor()
+  assert.equal(await app.evaluate(() => globalThis.rssCalls.length), baseCalls + 5)
+  await reader.getByTitle('关闭提示').click()
+  await app.evaluate(() => { globalThis.outage = false })
+  rssRetry = Promise.withResolvers()
+  const afterManual = requests.length
+  await reader.clock.fastForward(61000)
+  await reader.locator('[title=刷新]:disabled').waitFor()
+  assert.equal(new URL(await app.evaluate((_, i) => globalThis.rssCalls[i], baseCalls + 5)).hostname, 'ruf.st')
+  await reader.clock.fastForward(5000)
+  await withTimeout(rssRetry.promise)
+  assert.ok(await reader.getByTitle('刷新', { exact: true }).isDisabled())
+  // An unrelated author can refresh before the public catch-up queue finishes.
+  await reader.locator('article[data-id="100"]').getByRole('button', { name: 'Field Notes' }).click()
+  await reader.locator('[title=刷新]:enabled').waitFor()
+  await reader.getByTitle('刷新', { exact: true }).click()
+  await reader.locator('[title=刷新]:enabled').waitFor()
+  await reader.getByTitle('返回', { exact: true }).click()
+  assert.ok(await reader.getByTitle('刷新', { exact: true }).isDisabled())
+  await reader.locator('[title=刷新]:enabled').waitFor({ timeout: 30000 })
+  assert.equal(await app.evaluate(() => globalThis.rssCalls.length), baseCalls + 5 + 17)
+  assert.deepEqual(requests.slice(afterManual).map(u => u.pathname), ['/rss', '/rss'])
+  assert.equal(await notice.count(), 0)
   await app.close()
   const db = join(root, '.awh', 'data', 'x-feed', 'data.db')
   assert.ok(existsSync(db))
@@ -732,7 +805,12 @@ try {
     .getByText(/清晨的海边/)
     .first()
     .waitFor()
-  await reader.getByRole('alert').waitFor()
+  await reader.getByRole('alert').getByText(/X API.*请先连接.*需要检查配置/).waitFor()
+  // The previous renderer fast-forwarded past this fresh session's wall clock.
+  await reader.locator('article[data-id="100"]').getByRole('button', { name: 'Field Notes' }).click()
+  await reader.getByTitle('刷新', { exact: true }).click()
+  await reader.getByRole('alert').getByText(/自定义 RSS.*请重新添加.*需要检查配置/).waitFor()
+  await reader.getByTitle('返回', { exact: true }).click()
   await checkAvatar(reader.locator('article'), 'updated_200x200.jpg')
   assert.equal(requests.length, before)
   await reader.locator('article').filter({ hasText: '公开推文 thsottiaux' }).waitFor()

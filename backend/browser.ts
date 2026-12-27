@@ -43,7 +43,7 @@ export class Browser {
   private offer: (login: Login) => void
 
   constructor(win: BrowserWindow, bucket: Electron.Session, update: (state: BrowserState) => void,
-    offer: (login: Login) => void) {
+    offer: (login: Login) => void, private activate: () => void) {
     this.window = win
     this.session = bucket
     this.sessionFile = join(bucket.storagePath!, 'awh-tabs.json')
@@ -161,6 +161,9 @@ export class Browser {
     page.setVisible(false)
     this.window.contentView.addChildView(page)
     const wc = page.webContents
+    wc.on('before-mouse-event', (_, mouse) => {
+      if (mouse.type === 'mouseDown') this.activate()
+    })
     let loginWindow: BrowserWindow | undefined
     wc.setWindowOpenHandler(({ url, postBody, disposition }) => {
       const target = webAddress(url)

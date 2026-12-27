@@ -2,12 +2,13 @@ import { Menu, type BaseWindow, type MenuItemConstructorOptions } from 'electron
 import { marks, paragraphs } from '../apps/notebook/commands'
 import { complete, custom, writingGroups } from '../packages/shared/notebookAI'
 
-export function notebookMenu(win: BaseWindow, checked: string[], disabled: string[],
+export function notebookMenu(win: BaseWindow, checked: string[], disabled: string[], photo: boolean,
   choose: (group: string, key: string) => void) {
   const separator: MenuItemConstructorOptions = { type: 'separator' }
   const labels: Record<string, string> = { 总结: '总结内容', 解释: '解释这段内容' }
   const ai = (key: string) => ({ label: labels[key] ?? key, click: () => choose('ai', key) })
-  Menu.buildFromTemplate([
+  const annotate = { label: '添加批注', click: () => choose('annotation', '') }
+  Menu.buildFromTemplate(photo ? [annotate] : [
     { label: '文本格式', submenu: [
       ...marks.map(([key, label]) => ({
         label, type: 'checkbox' as const, checked: checked.includes(key), enabled: !disabled.includes(key),
@@ -19,7 +20,7 @@ export function notebookMenu(win: BaseWindow, checked: string[], disabled: strin
     { label: '段落设置', submenu: paragraphs.map(([key, label]) => ({
       label, click: () => choose('paragraph', key),
     })) },
-    separator,
+    annotate, separator,
     { label: '剪切', role: 'cut' },
     { label: '复制', role: 'copy' },
     { label: '粘贴', role: 'paste' },

@@ -1,10 +1,49 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { getSchema } from '@tiptap/core'
+import { StarterKit } from '@tiptap/starter-kit'
+import { TableKit } from '@tiptap/extension-table'
 import { Schema } from '@tiptap/pm/model'
 import { EditorState, TextSelection } from '@tiptap/pm/state'
 import { complete, custom, writingGroups } from '../packages/shared/notebookAI.ts'
 import { noteCanvas, writingPrompt } from '../backend/notebookAI.ts'
+import { Columns } from '../apps/notebook/columns.ts'
+import { noteMarkdown, renderNote } from '../apps/notebook/noteMarkdown.ts'
 import { writingTarget, writingTransaction } from '../apps/notebook/writing.ts'
+
+test('从信息订阅收到的纯文本摘要也能生成章节、列表和加粗标签', () => {
+  const source = noteMarkdown('新工具', [
+    '核心摘要', '', '', '介绍本周更新。', '', '一、主要功能', '', '• 资料整理：保留来源',
+    '• 全文搜索：支持多语言', '', '二、性能表现', '实测结果如下。', '• 方案 A：82.7%', '',
+    '原文标题：Introducing the tools',
+  ].join('\n'))
+  assert.equal(noteMarkdown('新工具', source), source)
+  const html = renderNote(source)
+  assert.equal(html.match(/<h2>/g)?.length, 3)
+  assert.equal(html.match(/<ul>/g)?.length, 2)
+  assert.match(html, /<strong>资料整理<\/strong>：保留来源/)
+  assert.match(html, /<strong>方案 A<\/strong>：82.7%/)
+  assert.match(html, /<strong>原文标题<\/strong>：Introducing the tools/)
+  assert.doesNotMatch(html, /<p>\s*<\/p>|•/)
+})
+
+test('笔记助手兼容纯文本小节和项目符号，保留代码里的空行和标点', () => {
+  const source = noteMarkdown('周报', [
+    '# 周报', '', '一、进展', '', '', '• **已完成**', '• 待办', '', '```txt', '• 保留', '', '二、原样', '```',
+  ].join('\r\n'))
+  const html = renderNote(source)
+  assert.doesNotMatch(html, /周报|<p>\s*<\/p>/)
+  assert.match(html, /<h2>一、进展<\/h2>/)
+  assert.match(html, /<li><strong>已完成<\/strong><\/li>/)
+  assert.match(html, /• 保留\n\n二、原样<\/code>/)
+})
+
+test('笔记助手仅解析 Markdown，不执行 HTML 或加载外部图片', () => {
+  const source = noteMarkdown('摘要', '```markdown\n## 详情\n<img src="x"> ![图](https://example.org/a.png) [链接](javascript:alert)\n```')
+  const html = renderNote(source)
+  assert.match(html, /<h2>详情<\/h2>/)
+  assert.doesNotMatch(html, /<img|href="javascript:|<pre>/)
+})
 
 test('笔记 AI 每项指令均有任务，限定上下文，不允许伪造指令或附带额外数据', () => {
   const request = { id: 'test', text: '待编辑', instruction: '自定义要求', suffix: '后文', secret: '其他资料' }
@@ -62,4 +101,68 @@ test('跨段改写保留选区两侧的文字和结果分段', () => {
   assert.equal(tr.doc.childCount, 2)
   assert.equal(tr.doc.firstChild.textContent, '先去登山')
   assert.equal(tr.doc.lastChild.textContent, '然后看海')
+})
+
+test('AI 转为表格插入原生表头和单元格，保留链接、空单元格和转义竖线', () => {
+  const schema = getSchema([StarterKit, TableKit])
+  const original = schema.node('paragraph', null, schema.text('应用清单'))
+  const state = EditorState.create({ doc: schema.node('doc', null, original) })
+  const target = writingTarget(state, '转为表格')
+  const insert = value => writingTransaction(state, target, '转为表格', value, false).doc
+  const md = [
+    '| 序号 | 应用名称 | 核心功能 | 参考产品 | 建议 |',
+    '|---|---|---|---|---|',
+    '| 01 | 🧠 **个人知识库** | 文档\\|笔记 | [示例](https://example.org/) | 内置 |',
+    '| 02 | 智能会议纪要 | <img src=x> | [链接](javascript:bad) | |',
+  ].join('\r\n')
+  const doc = insert(md)
+  doc.check()
+  assert.equal(doc.firstChild, original)
+  const table = doc.child(1)
+  assert.equal(table.type.name, 'table')
+  assert.equal(table.childCount, 3)
+  assert.equal(table.firstChild.childCount, 5)
+  assert.equal(table.firstChild.firstChild.type.name, 'tableHeader')
+  assert.equal(table.child(1).firstChild.type.name, 'tableCell')
+  assert.equal(table.child(1).child(1).textContent, '🧠 个人知识库')
+  assert.equal(table.child(1).child(2).textContent, '文档|笔记')
+  assert.equal(table.child(1).child(3).firstChild.firstChild.marks[0].attrs.href, 'https://example.org/')
+  assert.equal(table.lastChild.child(2).textContent, '<img src=x>')
+  assert.deepEqual(table.lastChild.child(3).firstChild.firstChild.marks, [])
+  assert.equal(table.lastChild.lastChild.textContent, '')
+  assert.ok(insert('```markdown\n' + md + '\n```').eq(doc))
+  assert.throws(() => insert('没有表格'), /表格/)
+  assert.throws(() => insert('A | B\n---|---\n1|2|3'), /表格/)
+  const replaced = writingTransaction(state, target, '转为表格', md, true).doc
+  assert.equal(replaced.childCount, 1)
+  assert.ok(replaced.firstChild.eq(table))
+  assert.throws(() => writingTransaction(state, target, '转为表格', '没有表格', true), /表格/)
+})
+
+test('AI 表格可替换跨段选文和完整分栏，保留两侧内容，不覆盖其他嵌入块', () => {
+  const schema = getSchema([StarterKit, TableKit, Columns])
+  const p = text => schema.node('paragraph', null, schema.text(text))
+  const pair = (a, b) => schema.node('columns', null, [a, b].map(t => schema.node('column', null, p(t))))
+  const replace = (blocks, from, to) => {
+    const doc = schema.node('doc', null, blocks)
+    const state = EditorState.create({ doc, selection: TextSelection.create(doc, from, to) })
+    const target = writingTarget(state, '转为表格')
+    const tr = writingTransaction(state, target, '转为表格', '地点 | 活动\n---|---\n湖畔 | 写生', true)
+    tr.doc.check()
+    return tr.doc
+  }
+  const partial = replace([p('前文湖畔'), p('写生后文')], 3, 9)
+  assert.equal(partial.firstChild.textContent, '前文')
+  assert.equal(partial.child(1).type.name, 'table')
+  assert.equal(partial.lastChild.textContent, '后文')
+  const rows = [pair('湖畔', '写生'), pair('山间', '散步')]
+  const full = replace(rows, 3, rows[0].nodeSize + rows[1].nodeSize - 3)
+  assert.equal(full.childCount, 1)
+  assert.equal(full.firstChild.type.name, 'table')
+  const left = replace(rows, 3, 5)
+  assert.equal(left.firstChild.firstChild.firstChild.type.name, 'table')
+  assert.equal(left.firstChild.lastChild.textContent, '写生')
+  assert.ok(left.lastChild.eq(rows[1]))
+  for (const block of [schema.node('horizontalRule'), full.firstChild])
+    assert.throws(() => replace([p('前'), block, p('后')], 1, block.nodeSize + 5), /笔记内容已变化/)
 })

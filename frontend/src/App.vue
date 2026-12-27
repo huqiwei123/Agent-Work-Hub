@@ -16,16 +16,17 @@ import Preferences from './Preferences.vue'
 import UserAvatar from './UserAvatar.vue'
 import Wallpaper from './Wallpaper.vue'
 import { backgrounds } from './backgrounds'
-import { useHub, call, icon } from './store'
+import { useHub, call, icon, type SplitEdge } from './store'
 import { dayKey } from '../../packages/shared/model'
 import { feedId } from '../../packages/shared/feed'
 import { clock, complete, scheduled } from '../../packages/shared/routine'
 const s = useHub()
 const wallpaper = computed(() => backgrounds.find((item) => item.id === s.appearance.background))
 const agent = useAgent()
+const work = ref<HTMLElement>()
 const host = ref<HTMLElement>()
 const rightSidebar = ref<InstanceType<typeof RightSidebar>>()
-const backdrop = ref<{ id: string; src: string }>()
+const backdrop = ref<Record<string, string>>({})
 const userMenu = ref<HTMLElement>()
 const menuOpen = ref(false)
 const menuOverApp = computed(() => s.mini && menuOpen.value && !!host.value)
@@ -69,7 +70,11 @@ watch(() => s.modal, hideMenu)
 watch(() => s.modal, (current, previous) => {
   if (previous === 'help' && !current && !s.page) opener.value?.focus()
 }, { flush: 'post' })
-onUnmounted(() => window.removeEventListener('blur', hideMenu))
+onUnmounted(() => {
+  window.removeEventListener('blur', hideMenu)
+  observer.disconnect()
+  cancelTab()
+})
 const nav = [
   ['home', 'grid', '工作台'],
   ['widgetBoard', 'layers', '组件台'],
@@ -81,10 +86,18 @@ const title = (id: string) => s.find(id)?.name
 function go(id: string) {
   s.navigate(id)
 }
+function sendNotebookSettings() {
+  return call('tell', 'notebook', 'notebook-settings', {
+    autoComplete: s.notebookAutoComplete, font: s.notebookFont, fontSize: s.notebookFontSize,
+    callouts: s.notebookCallouts, cover: s.notebookCover, sidebarWidth: Number(localStorage.getItem('awh:notebookSidebarWidth')),
+  })
+}
+watch([() => s.notebookFont, () => s.notebookFontSize, () => s.notebookAutoComplete, () => s.notebookCallouts, () => s.notebookCover], () => {
+  if (s.tabs.includes('notebook') && s.find('notebook')?.builtin) void sendNotebookSettings().catch(s.fail)
+})
 async function openApp(id: string) {
   await call('open', id)
-  if (id === 'notebook' && s.find(id)?.builtin)
-    await call('tell', id, 'notebook-completion', s.notebookAutoComplete)
+  if (id === 'notebook' && s.find(id)?.builtin) await sendNotebookSettings()
   if (id === 'plan' && s.find(id)?.builtin) {
     await call('tell', id, 'plan-settings', {
       ...s.habits, clock12: s.general.clock12, categories: s.planCategories, folded: s.timelineFolded.plan,
@@ -92,20 +105,70 @@ async function openApp(id: string) {
   }
 }
 const pulling = ref('')
+let edge: SplitEdge | undefined
+function bounds(x: number, y: number, width: number, height: number) {
+  const scale = s.appearance.zoom / 100
+  const left = Math.round(x * scale), top = Math.round(y * scale)
+  return {
+    x: left, y: top,
+    width: Math.round((x + width) * scale) - left,
+    height: Math.round((y + height) * scale) - top,
+  }
+}
+type TabPoint = Pick<PointerEvent, 'clientX' | 'clientY'>
+function previewTabDrop(e: TabPoint, id: string): SplitEdge | 'detach' | undefined {
+  const area = host.value ?? work.value
+  if (!area) return
+  const { x, y, width, height } = area.getBoundingClientRect()
+  const u = (e.clientX - x) / width, v = (e.clientY - y) / height
+  const distance = Math.min(u, 1 - u, v, 1 - v)
+  if (distance < 0 || distance > 0.25) return 'detach'
+  if (!s.canSplitTab(id)) return
+  const side = distance === u ? 'left' : distance === 1 - u ? 'right' : distance === v ? 'top' : 'bottom'
+  if (edge !== side) {
+    const horizontal = side === 'left' || side === 'right'
+    const ratio = s.pair?.axis === (horizontal ? 'x' : 'y') ? s.pair.ratio : 0.5
+    const dx = side === 'right' ? width * ratio : 0
+    const dy = side === 'bottom' ? height * ratio : 0
+    const w = side === 'left' ? width * ratio : width - dx
+    const h = side === 'top' ? height * ratio : height - dy
+    void call('splitPreview', bounds(x + dx + 6, y + dy + 6, w - 12, h - 12))
+  }
+  return side
+}
 const marker = ref<{ index: number; side: 'before' | 'after' }>()
-let drag: { pointer: number; id: string; bar: DOMRect; x: number; y: number } | undefined
+let drag: { pointer: number; id: string; tab: HTMLElement; bar: DOMRect; x: number; y: number } | undefined
 let suppressClick = false
 let scrollFrame = 0
 function startTab(e: PointerEvent, id: string) {
   if (!e.isPrimary || e.button !== 0) return
+  cancelTab()
   suppressClick = false
   const tab = e.currentTarget as HTMLElement
-  drag = { pointer: e.pointerId, id, bar: tab.closest('header')!.getBoundingClientRect(), x: e.clientX, y: e.clientY }
+  drag = { pointer: e.pointerId, id, tab, bar: tab.closest('header')!.getBoundingClientRect(), x: e.clientX, y: e.clientY }
+  // Capture can be lost when the cursor crosses a native view. Keep tracking the same press.
+  window.addEventListener('pointermove', trackTab, true)
+  window.addEventListener('pointerup', trackTab, true)
+  window.addEventListener('pointercancel', trackTab, true)
+  void call('tabDrag', true)
   tab.setPointerCapture(e.pointerId)
 }
+function trackTab(e: PointerEvent) {
+  if (drag?.pointer !== e.pointerId) return
+  if (e.type === 'pointerup') return dropTab(e)
+  if (e.type === 'pointercancel' || !(e.buttons & 1)) return cancelTab()
+  moveTab(e)
+}
+onUnmounted(window.desktop.listen(({ type, payload }) => {
+  if (type !== 'tab-drag' || !drag) return
+  if (payload.type === 'mouseUp') void dropTab(payload)
+  else if (payload.type === 'mouseMove') moveTab(payload)
+  else cancelTab()
+}))
 function markTab(strip: HTMLElement, clientX: number) {
   if (!drag) return
-  const from = s.dockedTabs.indexOf(drag.id)
+  const { id } = drag
+  const from = s.tabGroups.findIndex(group => group.includes(id))
   let index = 0
   for (const [i, tab] of Array.from(strip.children).entries()) {
     if (i === from) continue
@@ -123,65 +186,91 @@ function markTab(strip: HTMLElement, clientX: number) {
     })
   }
 }
-function moveTab(e: PointerEvent) {
-  if (drag?.pointer !== e.pointerId) return
+function moveTab(e: TabPoint) {
+  if (!drag) return
   const { id, bar, x, y } = drag
   if (!suppressClick && Math.hypot(e.clientX - x, e.clientY - y) <= 6) return
   suppressClick = true
   cancelAnimationFrame(scrollFrame)
   const outside = e.clientY < bar.top - 6 || e.clientY > bar.bottom + 6 ||
     e.clientX < bar.left - 6 || e.clientX > bar.right + 6
-  pulling.value = outside ? id : ''
+  const target = outside ? previewTabDrop(e, id) : undefined
+  pulling.value = target ? id : ''
+  const side = target === 'detach' ? undefined : target
+  if (edge && !side) void call('splitPreview', null)
+  edge = side
   if (outside) marker.value = undefined
-  else markTab((e.currentTarget as HTMLElement).parentElement!, e.clientX)
+  else markTab(drag.tab.closest<HTMLElement>('.tabs')!, e.clientX)
 }
 function cancelTab() {
+  if (!drag) return
+  window.removeEventListener('pointermove', trackTab, true)
+  window.removeEventListener('pointerup', trackTab, true)
+  window.removeEventListener('pointercancel', trackTab, true)
+  if (drag.tab.hasPointerCapture(drag.pointer)) drag.tab.releasePointerCapture(drag.pointer)
   cancelAnimationFrame(scrollFrame)
+  void call('tabDrag', false)
+  edge = undefined
   drag = undefined
   pulling.value = ''
   marker.value = undefined
 }
-async function dropTab(e: PointerEvent) {
-  if (drag?.pointer !== e.pointerId) return
+async function dropTab(e: TabPoint) {
+  if (!drag) return
   moveTab(e)
   const { id } = drag
   const detach = !!pulling.value
+  const side = edge
   const target = marker.value
   cancelTab()
   if (target) return s.reorderTab(id, target.index)
+  if (side) return s.splitTab(id, side)
   if (!detach) return
   try {
     await openApp(id)
     if (s.dockedTabs.includes(id)) await call('appWindow', id)
   } catch (error) { s.fail(error) }
 }
+function resizePair(ratio: number) {
+  if (!s.pair || !host.value) return
+  const { width, height } = host.value.getBoundingClientRect()
+  // Keep the divider movable even when both sidebars leave very little space.
+  const min = Math.min(0.32, s.pair.axis === 'x' ? 220 / width : 140 / height)
+  s.pair.ratio = Math.max(min, Math.min(1 - min, ratio))
+}
+function moveDivider(e: PointerEvent) {
+  if (!host.value || !s.pair || !(e.currentTarget as HTMLElement).hasPointerCapture(e.pointerId)) return
+  const { x, y, width, height } = host.value.getBoundingClientRect()
+  resizePair(s.pair.axis === 'x' ? (e.clientX - x) / width : (e.clientY - y) / height)
+}
 function place() {
   const el = host.value
-  if (!el || s.page || s.modal || (menuOverApp.value && backdrop.value?.id === s.active)) return call('place', '')
-  const { x, y, width, height } = el.getBoundingClientRect()
+  if (!el || s.page || s.modal || (menuOverApp.value && backdrop.value[s.active])) return call('place', '')
   // Keep protected views live beside the menu when no frame is available.
-  const inset = menuOverApp.value ? Math.max(0, userMenu.value!.getBoundingClientRect().right - x + 6) : 0
-  const scale = s.appearance.zoom / 100
-  return call('place', s.active, {
-    x: Math.round((x + inset) * scale),
-    y: Math.round(y * scale),
-    width: Math.round((width - inset) * scale),
-    height: Math.round(height * scale),
-  })
-}
-const observer = new ResizeObserver(() => void place())
-let counted = ''
-watch(
-  () => s.active,
-  () => {
-    counted = ''
+  const menuRight = menuOverApp.value ? userMenu.value!.getBoundingClientRect().right + 6 : 0
+  function measure(pane: Element) {
+    const { x, y, width, height } = pane.getBoundingClientRect()
+    const inset = Math.max(0, menuRight - x)
+    return bounds(x + inset, y, Math.max(0, width - inset), height)
   }
-)
+  if (!s.pair) return call('place', s.active, measure(el))
+  const panes = el.querySelectorAll('.split-pane')
+  const index = s.pair.ids.indexOf(s.active)
+  return call('place', s.active, measure(panes[index]), { id: s.companion, rect: measure(panes[1 - index]) })
+}
+const observer = new ResizeObserver(() => {
+  if (s.pair) resizePair(s.pair.ratio)
+  void place()
+})
+watch(() => s.pair?.ratio, () => void place(), { flush: 'post' })
+let counted: string[] = []
 watch(
   [
     host,
     () => s.active,
     () => s.find(s.active)?.hash,
+    () => s.pair?.ids,
+    () => s.companion && s.find(s.companion)?.hash,
     () => s.modal,
     menuOverApp,
     () => s.mini,
@@ -195,41 +284,48 @@ watch(
     await nextTick()
     if (stale) return
     document.querySelector('.tab.live')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    const ids: string[] = s.pair?.ids ?? (s.activeApp ? [s.active] : [])
+    counted = counted.filter(id => ids.includes(id))
     if (!host.value || s.modal || s.page || menuOverApp.value) {
       // Native app views sit above the host's dialogs and account menu.
       const planDialog = s.active === 'plan' && ['edit', 'timelineTask', 'newTodo'].includes(s.modal)
       const feedDialog = s.active === feedId && s.modal === 'feed'
       if (host.value && !s.page && (planDialog || feedDialog || menuOverApp.value)) {
-        const frame = await call('appBackdrop', s.active).catch(() => '')
+        const frames = await Promise.all(ids.map(id => call('appBackdrop', id).catch(() => '')))
         if (stale) return
-        if (frame) {
-          backdrop.value = { id: s.active, src: frame }
+        backdrop.value = {}
+        if (frames.every(Boolean) || !menuOverApp.value) {
+          backdrop.value = Object.fromEntries(ids.map((id, i) => [id, frames[i]]))
           await nextTick()
-          await host.value?.querySelector('img')?.decode().catch(() => {
-            if (!stale) backdrop.value = undefined
-          })
+          await Promise.all(Array.from(host.value?.querySelectorAll('img') ?? [], img => img.decode().catch(() => {
+            if (!stale) backdrop.value = {}
+          })))
           if (stale) return
         }
-        if (menuOverApp.value && !backdrop.value) observer.observe(host.value)
-      } else backdrop.value = undefined
+        if (menuOverApp.value && !backdrop.value[s.active]) observer.observe(host.value)
+      } else backdrop.value = {}
       await place()
       return
     }
     observer.observe(host.value)
-    const id = s.active
-    try {
-      await openApp(id)
-      await place()
-      if (!stale) backdrop.value = undefined
-      if (id === s.active && counted !== id && !s.page && !s.modal) {
-        counted = id
-        if (id === feedId) void s.feed.tell('opened')
-        s.countVisit(id)
+    for (const id of ids) {
+      try {
+        await openApp(id)
+      } catch (error) {
+        s.appFailed(id)
+        return s.fail(error)
       }
-    } catch (error) {
-      s.appFailed(id)
-      s.fail(error)
+      if (stale) return
     }
+    await place()
+    if (stale) return
+    backdrop.value = {}
+    for (const id of ids) {
+      if (counted.includes(id)) continue
+      if (id === feedId) void s.feed.tell('opened')
+      s.countVisit(id)
+    }
+    counted = ids
   },
   { flush: 'post' }
 )
@@ -241,13 +337,20 @@ onMounted(async () => {
       cancelTab()
       return
     }
-    if (e.key === 'Escape' && document.querySelector('select:open, #avatars:popover-open')) return
+    if (e.key === 'Escape' && document.querySelector('select:open, #avatars:popover-open, .model-menu:popover-open')) return
     if (s.page) {
       if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing) {
         // The same Escape must not cancel the create dialog restored on return.
         e.preventDefault()
         preferences.value?.back()
       }
+      return
+    }
+    if (s.active === 'notebook' && s.activeApp?.builtin && !s.modal && !e.defaultPrevented && !e.isComposing &&
+        (e.metaKey || e.ctrlKey) && !e.altKey && (e.key.toLowerCase() === 'f' || e.code === 'KeyF') &&
+        !document.querySelector('dialog[open], :popover-open')) {
+      e.preventDefault()
+      void call('tell', 'notebook', 'notebook-find', e.shiftKey).catch(s.fail)
       return
     }
     if (e.key === 'Escape' && menuOpen.value) return
@@ -369,37 +472,48 @@ onMounted(async () => {
       <header @dblclick.self="call('max')">
         <GlassTrack v-if="s.ready && s.dockedTabs.length" class="tabs" aria-label="应用标签">
           <div
-            v-for="(id, index) in s.dockedTabs"
-            :key="id"
+            v-for="(group, index) in s.tabGroups"
+            :key="group[0]"
             class="tab"
-            :class="[{ live: id === s.active, pulling: id === pulling }, marker?.index === index && marker.side]"
-            @pointerdown="startTab($event, id)"
-            @pointermove="moveTab"
-            @pointerup="dropTab"
-            @lostpointercapture="cancelTab"
-            @click="(!$event.detail || !suppressClick) && go(id)"
-            @contextmenu.prevent="s.showTabMenu(id)"
+            :class="[{ live: group.includes(s.active), pulling: group.includes(pulling) }, marker?.index === index && marker.side]"
+            @dragstart.prevent
           >
-            <button class="r" :aria-current="id === s.active ? 'page' : undefined">
-              <img class="app-icon" :src="icon(id)" width="16" alt="" draggable="false" />
-              <span class="cut">{{ title(id) }}</span>
-            </button>
-            <span
-              v-if="s.pinnedTabs.includes(id)"
-              class="tab-pin"
-              role="img"
-              aria-label="已固定"
-              title="已固定，右键可取消固定"
+            <div
+              v-for="id in group"
+              :key="id"
+              class="r tab-member"
+              @pointerdown="startTab($event, id)"
+              @click="(!$event.detail || !suppressClick) && go(id)"
+              @contextmenu.prevent="s.showTabMenu(id)"
             >
-              <I name="pin" :size="13" />
-            </span>
-            <button v-else :aria-label="'关闭' + title(id)" @pointerdown.stop @click.stop="s.closeTabs([id])">
-              <I name="close" :size="13" />
-            </button>
+              <button class="r" :aria-current="id === s.active ? 'page' : undefined">
+                <img class="app-icon" :src="icon(id)" width="16" alt="" draggable="false" />
+                <span class="cut">{{ title(id) }}</span>
+              </button>
+              <span
+                v-if="s.pinnedTabs.includes(id)"
+                class="tab-pin"
+                role="img"
+                aria-label="已固定"
+                title="已固定，右键可取消固定"
+              >
+                <I name="pin" :size="13" />
+              </span>
+              <button
+                v-if="id === group.at(-1) && group.some(app => !s.pinnedTabs.includes(app))"
+                class="tab-close"
+                :aria-label="group.length > 1 ? '关闭分屏标签页' : '关闭' + title(id)"
+                @pointerdown.stop
+                @click.stop="s.closeTabs(group)"
+              >
+                <I name="close" :size="13" />
+              </button>
+            </div>
           </div>
         </GlassTrack>
-        <button title="打开应用" @click="s.show('search')"><I name="plus" :size="17" /></button
-        ><span class="sp"></span>
+        <button title="打开应用" @click="s.show('search')"><I name="plus" :size="17" /></button>
+        <button v-if="s.pair" title="退出分屏" @click="s.endSplit"><I name="expand" :size="17" /></button>
+        <span class="sp"></span>
         <button class="notify" title="今日提醒" @click="s.show('alerts')">
           <I name="bell" :size="19" />
         </button>
@@ -416,15 +530,37 @@ onMounted(async () => {
         <div class="sep"></div>
         <WindowControls />
       </header>
-      <div class="work">
+      <div ref="work" class="work">
         <section v-if="!s.ready" class="surface empty">正在读取工作空间…</section>
         <Home v-else-if="s.active === 'home'" />
         <WidgetBoard v-else-if="s.active === 'widgetBoard'" />
         <Market v-else-if="s.active === 'market'" />
         <Assistant v-else-if="s.active === 'bot' && agent.loaded" />
         <FileCenter v-else-if="s.active === 'folder'" />
-        <div v-else-if="s.activeApp" ref="host" class="surface app-view">
-          <img v-if="backdrop?.id === s.active" :src="backdrop.src" alt="" draggable="false" />
+        <div v-else-if="s.activeApp" ref="host" class="surface app-view" :data-split="s.pair?.axis">
+          <template v-if="s.pair">
+            <div class="split-pane" :style="{ flexGrow: s.pair.ratio }">
+              <img v-if="backdrop[s.pair.ids[0]]" :src="backdrop[s.pair.ids[0]]" alt="" draggable="false" />
+            </div>
+            <div
+              class="split-divider"
+              role="separator"
+              tabindex="0"
+              aria-label="调整分屏比例"
+              :aria-orientation="s.pair.axis === 'x' ? 'vertical' : 'horizontal'"
+              :aria-valuenow="Math.round(s.pair.ratio * 100)"
+              title="拖动调整分屏比例，双击均分"
+              @pointerdown.left.prevent="($event.currentTarget as HTMLElement).setPointerCapture($event.pointerId)"
+              @pointermove="moveDivider"
+              @dblclick="resizePair(0.5)"
+              @keydown.left.up.prevent="resizePair(s.pair.ratio - 0.05)"
+              @keydown.right.down.prevent="resizePair(s.pair.ratio + 0.05)"
+            ></div>
+            <div class="split-pane" :style="{ flexGrow: 1 - s.pair.ratio }">
+              <img v-if="backdrop[s.pair.ids[1]]" :src="backdrop[s.pair.ids[1]]" alt="" draggable="false" />
+            </div>
+          </template>
+          <img v-else-if="backdrop[s.active]" :src="backdrop[s.active]" alt="" draggable="false" />
         </div>
         <RightSidebar ref="rightSidebar" />
       </div>

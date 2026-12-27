@@ -73,7 +73,7 @@ export function restore(saved: unknown) {
   return Object.assign(state, input)
 }
 export function refreshDue(author: Subscription, minutes: number, now: number, attempted = 0) {
-  // Both public RSS providers advertise a 40-minute cache lifetime.
+  // Public RSS providers advertise a 40-minute cache lifetime.
   const interval = author.id.startsWith('public-') ? Math.max(40, minutes) : minutes
   return now - Math.max(author.synced || 0, attempted) >= interval * 60000
 }

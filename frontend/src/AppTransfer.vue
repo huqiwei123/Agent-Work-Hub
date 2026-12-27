@@ -8,6 +8,7 @@ const dialog = ref<HTMLDialogElement>()
 const preview = ref<{ ids: string[]; existing: string[]; skipped: string[]; empty: string[] }>()
 const selected = ref<string[]>([])
 const error = ref('')
+const reading = ref(false)
 const apps = computed(() => s.loaded.filter(app => !preview.value || preview.value.ids.includes(app.id)))
 const chosen = computed(() => apps.value.filter(app => selected.value.includes(app.id)).map(app => app.id))
 const all = computed(() => apps.value.length > 0 && chosen.value.length === apps.value.length)
@@ -15,6 +16,7 @@ const replacing = computed(() => chosen.value.filter(id => preview.value?.existi
 
 async function open(importing: boolean) {
   busy.value = true
+  reading.value = importing
   error.value = ''
   try {
     preview.value = importing ? await call('previewAppData') : undefined
@@ -25,6 +27,7 @@ async function open(importing: boolean) {
   } catch (e) {
     s.fail(e)
   } finally {
+    reading.value = false
     busy.value = false
   }
 }
@@ -37,10 +40,14 @@ async function transfer() {
   try {
     if (preview.value) {
       await s.importAppData(ids)
-      s.toast('已导入 ' + ids.length + ' 个应用的数据和配置')
+      const skipped = preview.value.skipped.length + preview.value.empty.length
+      s.toast('已导入 ' + ids.length + ' 个应用的数据和配置' + (skipped ? '，跳过 ' + skipped + ' 个应用' : ''))
     } else {
-      if (!await call('exportAppData', ids)) return
-      s.toast('已导出 ' + ids.length + ' 个应用的数据和配置')
+      const result = await call('exportAppData', ids)
+      if (!result) return
+      const empty: string[] = result.empty
+      s.toast('已导出 ' + (ids.length - empty.length) + ' 个应用的数据和配置' +
+        (empty.length ? '。以下应用暂无数据，已跳过「' + empty.join('、') + '」' : ''))
     }
     dialog.value?.close()
   } catch (e) {
@@ -56,7 +63,7 @@ async function transfer() {
   <div class="setting">
     <span class="sp">当前工作空间<small>支持官方应用和已安装的本地应用</small></span>
     <button type="button" class="btn" :disabled="busy || !s.loaded.length" @click="open(false)">导出数据</button>
-    <button type="button" class="btn" :disabled="busy" @click="open(true)">导入数据</button>
+    <button type="button" class="btn" :disabled="busy" @click="open(true)">{{ reading ? '正在读取备份…' : '导入数据' }}</button>
   </div>
   <dialog ref="dialog" class="transfer" aria-labelledby="transfer-title" @keydown.stop
     @cancel="busy && $event.preventDefault()">
@@ -74,6 +81,8 @@ async function transfer() {
       全选
     </label>
     <div class="entries scroll">
+      <p v-if="preview?.skipped.length">当前版本未提供、未安装或来源不符，已跳过 {{ preview.skipped.length }} 个应用「{{ preview.skipped.join('、') }}」</p>
+      <p v-if="preview?.empty.length">暂无已保存的数据，已跳过 {{ preview.empty.length }} 个应用「{{ preview.empty.join('、') }}」</p>
       <label v-for="app in apps" :key="app.id" class="flex" :title="app.name + ' · ' + app.id">
         <input v-model="selected" type="checkbox" :value="app.id" :aria-label="app.name" :disabled="busy" />
         <img :src="icon(app.id)" width="25" height="25" alt="" />
@@ -81,8 +90,6 @@ async function transfer() {
         <small v-if="preview?.existing.includes(app.id)" class="existing">已有数据</small>
         <small>{{ appSource(app) }}</small>
       </label>
-      <p v-if="preview?.skipped.length">未安装或来源不符，已跳过 {{ preview.skipped.join('、') }}</p>
-      <p v-if="preview?.empty.length">没有已保存的数据，已跳过 {{ preview.empty.join('、') }}</p>
     </div>
     <p v-if="error" role="alert">{{ error }}</p>
     <div class="flex actions">
@@ -119,6 +126,9 @@ async function transfer() {
 }
 .entries {
   min-height: 0;
+}
+.entries p {
+  padding: 0 8px 10px;
 }
 .existing {
   color: var(--blue);

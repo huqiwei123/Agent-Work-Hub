@@ -67,7 +67,7 @@ export function readEnvelope(text: string): { name: string; args: unknown } | un
   if (keys.length === 1) return { name: keys[0], args: value[keys[0]] }
 }
 
-export function appInstructions(tools: AssistantTool[]) {
+export function appInstructions(tools: readonly (string | { name: string; description: string; parameters: object })[]) {
   return '根据用户的问题判断是否需要当前应用的工具。普通问题用文字回答，缺少参数时先追问。' +
     '需要操作时选择一个工具，仅返回单键 JSON {"工具名":{参数}}，不加代码块，等待用户确认，不得声称已执行。' +
     '本轮可用工具及参数：' + JSON.stringify(tools)

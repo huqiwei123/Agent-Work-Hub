@@ -1,0 +1,18 @@
+{
+  "id": "mosaic-pomodoro",
+  "name": "番茄时钟",
+  "version": "1.1.0",
+  "description": "每轮专注 25 分钟，可设置循环轮数和长短休息时间",
+  "apiVersion": 1,
+  "entry": "main.js",
+  "permissions": ["storage.read", "storage.write"],
+  "cardBackground": {
+    "light": "card.webp",
+    "dark": "card-night.webp"
+  },
+  "widget": {
+    "type": "countdown",
+    "size": "medium",
+    "previewSeconds": 1500
+  }
+}

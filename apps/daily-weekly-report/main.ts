@@ -5,7 +5,8 @@ import Screen from './Screen.vue'
 import './style.css'
 
 window.awh.read().then(saved => {
-  const data = saved ?? { version: 1, entries: [], notes: {}, archive: [] }
+  const data = saved == null || (Array.isArray(saved) && !saved.length)
+    ? { version: 1, entries: [], notes: {}, archive: [] } : saved
   if (typeof data !== 'object' || !('version' in data) || data.version !== 1)
     throw Error('无法识别数据版本，原有记录已保留')
   createApp(Screen, { initial: data }).mount('#app')

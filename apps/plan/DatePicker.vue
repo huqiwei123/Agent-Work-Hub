@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, useId } from 'vue'
 import { dayKey, offset, week, weekdays } from '../../packages/shared/model'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
 import I from '../../packages/ui/Icon.vue'
 
 const date = defineModel<string>({ required: true })
 const props = defineProps<{ sunday?: boolean }>()
+const calendarId = useId()
 const panel = ref<HTMLElement>()
 const cursor = ref('')
 const today = ref('')
@@ -59,11 +60,11 @@ function move(event: KeyboardEvent) {
 </script>
 
 <template>
-  <button class="r trigger" popovertarget="plan-calendar" aria-label="选择日期">
+  <button class="r trigger" :popovertarget="calendarId" aria-label="选择日期">
     {{ date.slice(0, 4) }} 年 {{ +date.slice(5, 7) }} 月 <I name="down" :size="15" />
   </button>
   <div
-    id="plan-calendar"
+    :id="calendarId"
     ref="panel"
     popover="auto"
     class="menu-panel calendar"

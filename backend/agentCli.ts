@@ -4,7 +4,8 @@ import { homedir } from 'node:os'
 import { basename, delimiter, dirname, isAbsolute, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { promisify } from 'node:util'
-import type { CliModel, CliSkill, CodexProgram, Connection } from '../packages/shared/agent.ts'
+import type { Report } from '../packages/shared/chatActivity.ts'
+import { apiEfforts, claudeEfforts, type CliModel, type CliSkill, type CodexProgram, type Connection, type Effort } from '../packages/shared/agent.ts'
 
 const run = promisify(execFile)
 const win = process.platform === 'win32'
@@ -195,7 +196,11 @@ const claudeOptions = [
 
 // Claude's initialize response mixes bundled prompt skills and session commands.
 const claudeSkills = new Set(['update-config', 'debug', 'simplify', 'batch', 'fewer-permission-prompts', 'loop', 'claude-api'])
-type CliRequest = Pick<Connection, 'kind' | 'path' | 'model'>
+type CliRequest = Pick<Connection, 'kind' | 'path' | 'model'> & {
+  effort?: Effort
+  report?: Report
+  followUp?: (reply: string) => string | undefined
+}
 type CliResult = { text: string; session: string; model?: string; models?: CliModel[]; skills?: CliSkill[] }
 
 export async function cliModels(kind: 'codex' | 'claude', path: string, cwd: string, signal: AbortSignal) {
@@ -209,7 +214,7 @@ export async function cliSkills(kind: 'codex' | 'claude', path: string, cwd: str
 }
 
 export function cliChat(
-  c: Connection,
+  c: CliRequest,
   prompt: string,
   cwd: string,
   session: string | undefined,
@@ -248,10 +253,11 @@ async function runCli(
         ...claudeOptions,
         ...(role ? ['--append-system-prompt', role] : []),
         ...(withSkills ? [] : ['--disable-slash-commands']),
-        ...(listOnly || withSkills || images.length ? ['--input-format', 'stream-json'] : []),
+        ...(listOnly || withSkills || images.length || c.followUp ? ['--input-format', 'stream-json'] : []),
         ...(listOnly || temporary ? ['--no-session-persistence'] : []),
         ...(session ? ['--resume', session] : []),
         ...(c.model ? ['--model', c.model] : []),
+        ...(c.effort ? ['--effort', c.effort] : []),
       ]
   signal.throwIfAborted()
   return new Promise<CliResult>((resolve, reject) => {
@@ -304,6 +310,17 @@ async function runCli(
         text += chunk
         delta(chunk)
       }
+    }
+    // Keep the same restricted process and thread even for non-persistent notebook and attachment turns.
+    function completeTurn() {
+      if (!c.followUp || !text.trim() || !thread) return finish()
+      let next
+      try { next = c.followUp(text) } catch (e) { return finish((e as Error).message) }
+      if (!next) return finish()
+      text = turn = ''
+      if (codex) send(5, 'turn/start', { threadId: thread, effort: c.effort, summary: c.report && 'auto',
+        input: [{ type: 'text', text: next }] })
+      else sendClaude(next, [])
     }
     function startThread() {
       send(4, session ? 'thread/resume' : 'thread/start', {
@@ -379,11 +396,21 @@ async function runCli(
       } else if (id === 8) {
         for (const row of result.data) {
           if (typeof row.model !== 'string' || !row.model || (listOnly && row.hidden)) continue
-          models.push({ id: row.model, label: row.displayName || row.model, isDefault: !!row.isDefault })
+          const levels = row.supportedReasoningEfforts
+          const efforts = Array.isArray(levels) ? apiEfforts.filter(e => levels.some(l => l?.reasoningEffort === e)) : []
+          models.push({
+            id: row.model, label: row.displayName || row.model, isDefault: !!row.isDefault,
+            ...(efforts.length && { efforts }),
+            ...(efforts.includes(row.defaultReasoningEffort) && { defaultEffort: row.defaultReasoningEffort }),
+          })
         }
         if (result.nextCursor)
           return send(8, 'model/list', { includeHidden: !listOnly, cursor: result.nextCursor })
-        if (listOnly) return finish()
+        if (listOnly) {
+          if (models.some(m => m.id === configured))
+            for (const m of models) m.isDefault = m.id === configured
+          return finish()
+        }
         if (!models.some((m) => m.id === configured)) model = models.find((m) => m.isDefault)?.id || ''
         startThread()
       } else if (id === 4) {
@@ -395,16 +422,33 @@ async function runCli(
           return finish('无法确认 Codex 受限模式。')
         thread = result.thread.id
         model = result.model || model
-        send(5, 'turn/start', { threadId: thread, input: [
+        send(5, 'turn/start', { threadId: thread, effort: c.effort, summary: c.report && 'auto', input: [
           { type: 'text', text: prompt }, ...images.map(url => ({ type: 'image', url })),
           ...(skillPath ? [{ type: 'skill', name: skill, path: skillPath }] : []),
         ] })
       } else if (id === 5) turn = result.turn.id
-      else if (method === 'item/agentMessage/delta') append(params.delta)
+      else if (method === 'item/reasoning/summaryTextDelta')
+        c.report?.({ type: 'summary', text: params.delta })
+      else if (method === 'item/started' && params.item.type === 'reasoning')
+        c.report?.({ type: 'thinking' })
+      else if (method === 'item/completed' && params.item.type === 'reasoning') {
+        const parts = params.item.summary
+        if (Array.isArray(parts) && parts.length && parts.every(s => typeof s === 'string'))
+          c.report?.({ type: 'summary', text: parts.join('\n\n'), replace: true })
+        c.report?.({ type: 'end' })
+      } else if ((method === 'item/started' || method === 'item/completed') &&
+        ['commandExecution', 'webSearch', 'mcpToolCall', 'fileChange'].includes(params.item.type)) {
+        const item = params.item
+        const name = item.type === 'commandExecution' ? 'Bash' : item.type === 'webSearch' ? 'Search' :
+          item.type === 'fileChange' ? 'Edit' : item.tool
+        if (typeof name === 'string' && typeof item.id === 'string')
+          c.report?.({ type: 'tool', id: item.id, name, state: method === 'item/started' ? 'running' :
+            item.status === 'declined' ? 'cancelled' : item.status === 'failed' || item.exitCode ? 'failed' : 'done' })
+      } else if (method === 'item/agentMessage/delta') append(params.delta)
       else if (method === 'item/completed' && params.item.type === 'agentMessage' && !text)
         append(params.item.text)
       else if (method === 'turn/completed') {
-        if (params.turn.status === 'completed') return finish()
+        if (params.turn.status === 'completed') return completeTurn()
         const failure = params.turn.error
         diagnostics += failure?.message || ''
         if (
@@ -419,16 +463,19 @@ async function runCli(
         finish('Codex 回复失败，请检查网络或稍后重试。')
       }
     }
-    function sendClaude(input: string) {
-      const content = images.length ? [
+    function sendClaude(input: string, pictures = images) {
+      const content = pictures.length ? [
         { type: 'text', text: input },
-        ...images.map(url => ({ type: 'image', source: {
+        ...pictures.map(url => ({ type: 'image', source: {
           type: 'base64', media_type: url.slice(5, url.indexOf(';')), data: url.slice(url.indexOf(',') + 1),
         } })),
       ] : input
-      child.stdin.end(JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n')
+      child.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n')
+      if (!c.followUp) child.stdin.end()
     }
     function onClaude(event: any) {
+      if (c.followUp && thread && event.session_id && event.session_id !== thread)
+        return finish('协作会话已变化，请重新提问。')
       if (withSkills && event.type === 'control_response' && event.response?.request_id === 'skills') {
         const rows = event.response.response?.commands
         if (!Array.isArray(rows)) return finish('无法获取 Claude Code 技能列表。')
@@ -444,8 +491,10 @@ async function runCli(
         const rows = event.response.response?.models
         if (!Array.isArray(rows)) return finish('无法获取 Claude Code 模型列表。')
         for (const row of rows) {
-          if (typeof row.value === 'string' && row.value && row.value !== 'default')
-            models.push({ id: row.value, label: row.displayName || row.value, isDefault: false })
+          if (typeof row.value !== 'string' || !row.value || row.value === 'default') continue
+          const levels = row.supportedEffortLevels
+          const efforts = row.supportsEffort !== false && Array.isArray(levels) ? claudeEfforts.filter(e => levels.includes(e)) : []
+          models.push({ id: row.value, label: row.displayName || row.value, isDefault: false, ...(efforts.length && { efforts }) })
         }
         return finish()
       }
@@ -455,7 +504,12 @@ async function runCli(
         thread = event.session_id
         model = event.model || model
       }
-      if (event.type === 'stream_event') append(event.event.delta?.text)
+      if (event.type === 'stream_event') {
+        const { type, content_block, delta } = event.event
+        if (type === 'content_block_start' && content_block?.type === 'thinking') c.report?.({ type: 'thinking' })
+        if (type === 'content_block_stop') c.report?.({ type: 'end' })
+        if (!delta?.type || delta.type === 'text_delta') append(delta?.text)
+      }
       if (event.type === 'result') {
         if (event.is_error) {
           diagnostics += event.result
@@ -463,7 +517,7 @@ async function runCli(
         }
         thread = event.session_id || thread
         text = event.result || text
-        finish()
+        completeTurn()
       }
     }
     signal.addEventListener('abort', stop, { once: true })
@@ -493,7 +547,7 @@ async function runCli(
         }) + '\n'
       )
       if (listOnly) child.stdin.end()
-    } else if (images.length) sendClaude(prompt)
+    } else if (images.length || c.followUp) sendClaude(prompt)
     else child.stdin.end(prompt)
   })
 }

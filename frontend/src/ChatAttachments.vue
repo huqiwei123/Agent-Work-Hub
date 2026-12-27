@@ -78,15 +78,16 @@ defineExpose({ busy, ask, events: { dragenter: drag, dragover: drag, dragleave, 
   <div v-if="error" role="alert" class="attachment-note">
     {{ error }} <button type="button" class="blue" @click="error = ''">知道了</button>
   </div>
-  <div v-if="files.length || busy" class="chat-attachments r scroll" aria-live="polite">
-    <span class="muted">{{ busy ? '正在读取…' : '仅本次' }}</span>
-    <span v-for="(file, i) in files" :key="i" class="attachment r" :title="file.name">
+  <div class="chat-attachments scroll" aria-live="polite">
+    <slot />
+    <span v-for="(file, i) in files" :key="i" class="chat-reference attachment" :title="file.name">
       <img v-if="file.image" :src="file.image" alt="" draggable="false" />
       <I v-else name="file" :size="16" />
       <span class="cut">{{ file.name }}</span>
-      <button type="button" title="移除附件" :aria-label="'移除附件 ' + file.name" :disabled="!!confirmation"
+      <button type="button" class="remove" title="移除附件" :aria-label="'移除附件 ' + file.name" :disabled="!!confirmation"
         @click="files = files.filter((_, index) => index !== i)"><I name="close" :size="14" /></button>
     </span>
+    <span v-if="files.length || busy" class="attachment-status">{{ busy ? '正在读取…' : '仅本次' }}</span>
   </div>
 </template>
 <style scoped>
@@ -108,27 +109,24 @@ defineExpose({ busy, ask, events: { dragenter: drag, dragover: drag, dragleave, 
   overflow-wrap: anywhere;
 }
 .chat-attachments {
+  display: flex;
+  align-items: center;
   flex: none;
   flex-wrap: wrap;
   gap: 6px;
-  font-size: 12px;
-  max-height: 108px;
+  max-height: 96px;
 }
-.attachment {
-  gap: 6px;
-  padding: 4px 7px;
-  background: var(--tint);
-  border-radius: 8px;
-  max-width: min(100%, 220px);
+.chat-attachments:empty {
+  display: none;
 }
 .attachment img {
-  width: 26px;
-  height: 26px;
-  border-radius: 5px;
+  width: 17px;
+  height: 17px;
+  border-radius: 4px;
   object-fit: cover;
 }
-.attachment button {
-  color: var(--secondary);
-  padding: 3px;
+.attachment-status {
+  color: var(--muted);
+  font-size: 12px;
 }
 </style>

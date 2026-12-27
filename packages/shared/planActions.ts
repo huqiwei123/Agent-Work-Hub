@@ -17,6 +17,59 @@ export type TaskChange =
   | { hash: string; tasks: TaskFields[]; original?: never; operation?: never }
 export type AssistantReply = { text: string } | { action: PlanAction | AppCall; normalized?: string }
 
+const planToolDescriptions: Record<PlanTool, string> = {
+  plan_find_tasks: '用户要查看日程、搜索标题或了解完成状态时，按日期和标题关键词查询。结果仅在本机显示。执行操作时直接调用对应工具，无需先查。',
+  plan_create_task: '根据整理后的新事项生成一张待确认卡片。未说明日期默认今天，未指定时间则省略时间。不能用于取消或修改已有任务。',
+  plan_create_tasks: '一次新建多个时段的计划。按原顺序把每个时段分别放入 tasks，同名活动也不合并。每项填写标题、本地日期和用户给出的起止时间。仅用于新建，整组由用户确认。',
+  plan_update_task: '用户要改名、改期或调整时间时，按原完整标题和可选的原日期定位。只填写变化的字段。仅改开始时间会保留时长。完成状态使用专用工具。',
+  plan_schedule_today: '用户要安排今天的工作时，按工作习惯为已有待办预排时间，避开固定日程。不能用于单项新建、改期或取消。',
+  plan_cancel_task: '用户说“取消会议”“会议取消”“这场会不开了”等，未明确要求删除或撤销完成标记时使用。本机读取唯一匹配任务的实际状态，未完成则提议删除，已完成则只撤销完成标记并保留日程。不要追问两者选哪一个。',
+  plan_delete_task: '仅用于明确要求“删除”“删掉”“移除”一项任务，即使已完成也删除。普通的“取消会议”交给 plan_cancel_task。',
+  plan_complete_task: '用户明确表示任务已做完或要求打勾时，保留原日程并标记完成。不能因时间已过就推断已完成。',
+  plan_reopen_task: '仅在用户明确要取消完成标记、撤销勾选、恢复未完成时使用。始终保留日程，若原本未完成则无需操作。',
+}
+
+const title = { type: 'string', minLength: 1, maxLength: 100, pattern: '\\S' }
+const date = { type: 'string', description: '本地日期 YYYY-MM-DD', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }
+const time = { type: 'string', description: '24 小时制 HH:mm', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' }
+const fields = { title, date, time, end: { ...time, description: '同日结束时间 HH:mm，按时长计算' } }
+const target = {
+  title: { ...title, description: '用户说出的原任务标题，去掉指代词和操作用语。仅按时间或指代定位时可省略。' },
+  date: { ...date, description: '原任务的本地日期 YYYY-MM-DD，按当前日期换算今天、明天等相对日期。' },
+  time: { ...time, description: '原任务开始时间 HH:mm，今晚十一点为 23:00。' },
+  end: { ...time, description: '用户明确给出的同日结束时间 HH:mm，与 time 一起传入，不能假设默认时长。' },
+  reference: {
+    type: 'string', enum: ['last', 'current', 'next'],
+    description: 'last 指本次对话上一次唯一查到或确认的任务，current 指正在进行的一项，next 指接下来最早的未完成日程。仅在有相应指代时填写。',
+  },
+}
+function define<T extends object>(description: string, properties: T, required: string[] = []) {
+  return { description, parameters: { type: 'object', properties, required, additionalProperties: false } }
+}
+
+const createTask = define(planToolDescriptions.plan_create_task, fields, ['title', 'date'])
+export const planToolRegistry = {
+  plan_find_tasks: define(planToolDescriptions.plan_find_tasks, { date, keyword: title }),
+  plan_create_task: createTask,
+  plan_create_tasks: define(
+    planToolDescriptions.plan_create_tasks,
+    { tasks: { type: 'array', minItems: 2, items: createTask.parameters } }, ['tasks']
+  ),
+  plan_update_task: define(
+    planToolDescriptions.plan_update_task,
+    { originalTitle: title, originalDate: date, ...fields }, ['originalTitle']
+  ),
+  plan_schedule_today: define(planToolDescriptions.plan_schedule_today, {}),
+  plan_cancel_task: define(planToolDescriptions.plan_cancel_task, target),
+  plan_delete_task: define(planToolDescriptions.plan_delete_task, target),
+  plan_complete_task: define(planToolDescriptions.plan_complete_task, target),
+  plan_reopen_task: define(planToolDescriptions.plan_reopen_task, target),
+} satisfies Record<PlanTool, ReturnType<typeof define>>
+
+export function toolDefinition(tool: AssistantTool) {
+  return typeof tool === 'string' ? { name: tool, ...planToolRegistry[tool] } : tool
+}
+
 export function availableTools(app?: AppInfo): PlanTool[] {
   if (!app?.builtin || app.id !== 'plan' || !app.enabled || !app.assistant || !app.permissions.includes('storage.read'))
     return []
@@ -28,8 +81,9 @@ export function availableTools(app?: AppInfo): PlanTool[] {
   )
 }
 
-export function toolsForApp(app: AppInfo): AssistantTool[] {
+export function toolsForApp(app: AppInfo, delegated = false): AssistantTool[] {
   if (!app.enabled || !app.assistant || app.id === 'x-feed' || (app.builtin && app.id === 'reader')) return []
+  if (app.builtin && app.id === 'notebook' && (!delegated || !app.permissions.includes('storage.write'))) return []
   if (app.builtin && app.id === 'plan') return availableTools(app)
   return (app.assistantTools ?? []).filter(tool => typeof tool !== 'string')
 }

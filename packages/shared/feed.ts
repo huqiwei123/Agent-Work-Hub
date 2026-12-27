@@ -5,7 +5,7 @@ export const isFeed = (app?: AppInfo) =>
   !!(app?.enabled && app.builtin && app.id === feedId && app.permissions.includes('feed.read'))
 
 export type FeedSource = 'official' | 'custom' | 'rss'
-export const publicHosts = ['teapawt.org', 'nitter.netbub.com']
+export const publicHosts = ['teapawt.org', 'nitter.netbub.com', 'ruf.st']
 export const publicId = (handle: string) => 'public-' + username(handle).toLowerCase()
 export const feedDefaults = {
   refreshOnOpen: true,
@@ -237,6 +237,8 @@ function rssContent(node: DocumentFragment | Element, id: string, mirror?: strin
 // The HTML stays in an inert template. Only text, validated links and X media leave it.
 export function parseFeed(xml: string, id: string, mirror?: string) {
   if (/<!DOCTYPE|<!ENTITY/i.test(xml)) throw Error('不支持带有文档类型声明的订阅源')
+  // ruf.st still publishes item and quote links under its former hostname.
+  if (mirror === 'ruf.st') xml = xml.replace(/https?:\/\/nitter\.mizuki\.st\//gi, 'https://ruf.st/')
   const doc = new DOMParser().parseFromString(xml, 'application/xml')
   const root = doc.documentElement
   const channel = root.localName === 'feed' ? root : root.querySelector('channel')

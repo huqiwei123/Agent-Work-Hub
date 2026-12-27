@@ -287,7 +287,8 @@ try {
   await accountMenu(web)
   await activePage(site + '/sign-in')
   const [planner, browserId] = await Promise.all([
-    app.context().waitForEvent('page'), detach(app, host, '浏览器'),
+    app.context().waitForEvent('page', p => p.waitForURL('awh://app/').then(() => true, () => false)),
+    detach(app, host, '浏览器'),
   ])
   await planner.locator('.planner').waitFor()
   const urls = await app.evaluate(({ BaseWindow }, id) => BaseWindow.fromId(id).contentView.children

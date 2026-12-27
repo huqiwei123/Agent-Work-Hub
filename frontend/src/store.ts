@@ -2,6 +2,10 @@ import { newConnection, type Connection } from '../../packages/shared/agent'
 import { feedSession } from './feed'
 import { feedId, isFeed } from '../../packages/shared/feed'
 import { defineStore } from 'pinia'
+import { systemFonts } from './systemFonts'
+import { fontSizes, noteFontSize } from '../../apps/notebook/book'
+import { covers } from '../../apps/notebook/art'
+import type { CalloutStyle } from '../../apps/notebook/callouts'
 import { validAvatar } from './avatars'
 import { ref, computed, shallowRef, watch } from 'vue'
 import { recordActivity, type Activity } from '../../packages/shared/activity'
@@ -14,12 +18,15 @@ import {
   alertDefaults,
   shareDefaults,
   devicePreferences,
+  deviceDefaults,
+  lookDefaults,
   values,
   loadUsage,
   type Page,
 } from './preferences'
 import { dayKey, type AppInfo, type Catalog, type Item, type PlanCategory, type UninstallOptions } from '../../packages/shared/model'
 const pages = ['home', 'widgetBoard', 'market', 'bot', 'folder']
+export type SplitEdge = 'left' | 'right' | 'top' | 'bottom'
 export const call = window.desktop.call
 export const signedOut = localStorage.getItem('awh:signedOut') === '1'
 export function setSignedOut(value: boolean) {
@@ -34,7 +41,9 @@ export function icon(id: string): string {
   return useHub().find(id)?.iconImage ?? (id === 'plan' ? './plan.png' : './code.svg')
 }
 export const useHub = defineStore('hub', () => {
-  const feed = feedSession()
+  const connections = ref<Connection[]>([])
+  const model = computed(() => connections.value.find(c => c.primary) ?? newConnection())
+  const feed = feedSession(connections, model)
   const apps = ref<AppInfo[]>([]),
     issues = ref<string[]>([]),
     root = ref('')
@@ -46,13 +55,46 @@ export const useHub = defineStore('hub', () => {
     modal = ref(''),
     planOpen = ref(false),
     readerOpen = ref(false),
+    notebookOpen = ref(true),
     otherOpen = ref(false),
     mini = ref(false)
+  const split = ref<{ ids: [string, string]; axis: 'x' | 'y'; ratio: number }>()
+  const pair = computed(() => split.value?.ids.includes(active.value) ? split.value : undefined)
+  const companion = computed(() => pair.value?.ids.find(id => id !== active.value))
+  function tabGroup(id: string) {
+    return split.value?.ids.includes(id) ? split.value.ids : [id]
+  }
+  // Both panes share the same group, even while another tab is active.
+  const tabGroups = computed(() => [...new Set(dockedTabs.value.map(tabGroup))])
+  function endSplit() {
+    split.value = undefined
+  }
+  function canSplitTab(id: string) {
+    const ids = dockedTabs.value
+    return id !== active.value && ids.includes(active.value) && ids.includes(id)
+  }
+  function splitTab(id: string, edge: SplitEdge) {
+    if (!canSplitTab(id)) return
+    const other = active.value
+    const first = edge === 'left' || edge === 'top'
+    const axis = edge === 'left' || edge === 'right' ? 'x' : 'y'
+    const ratio = pair.value?.axis === axis ? pair.value.ratio : 0.5
+    split.value = { ids: first ? [id, other] : [other, id], axis, ratio }
+    navigate(id)
+  }
+  watch(dockedTabs, ids => {
+    if (split.value?.ids.some(id => !ids.includes(id))) endSplit()
+  })
+  watch(() => active.value === feedId || companion.value === feedId, visible => {
+    if (!visible && !detached.value.has(feedId) && isFeed(find(feedId))) void feed.tell('hidden')
+  })
   const rightOpen = computed({
-    get: () => active.value === 'plan' ? planOpen.value : active.value === 'reader' ? readerOpen.value : otherOpen.value,
+    get: () => active.value === 'plan' ? planOpen.value : active.value === 'reader' ? readerOpen.value
+      : active.value === 'notebook' ? notebookOpen.value : otherOpen.value,
     set(open: boolean) {
       if (active.value === 'plan') planOpen.value = open
       else if (active.value === 'reader') readerOpen.value = open
+      else if (active.value === 'notebook') notebookOpen.value = open
       else otherOpen.value = open
     },
   })
@@ -93,6 +135,7 @@ export const useHub = defineStore('hub', () => {
     try {
       const config = await call('importAppData', ids)
       if (config.planCategories) planCategories.value = config.planCategories
+      if (ids.includes('notebook')) loadNotebookSettings(await call('settings'))
       if (ids.includes(feedId)) feed.reset()
     } finally {
       for (const id of ids) {
@@ -125,6 +168,10 @@ export const useHub = defineStore('hub', () => {
   const date = ref(today.value),
     timelineFolded = ref({ home: false, plan: false }),
     notebookAutoComplete = ref(false),
+    notebookCover = ref<keyof typeof covers | ''>('ink'),
+    notebookFont = ref(''),
+    notebookFontSize = ref(fontSizes.base),
+    notebookCallouts = shallowRef<CalloutStyle[]>([]),
     selection = ref<AppInfo>(),
     draft = ref<Item>(),
     editId = ref('plan')
@@ -134,14 +181,8 @@ export const useHub = defineStore('hub', () => {
   }
   const query = ref(''),
     request = ref(''),
-    token = ref(0),
-    connections = ref<Connection[]>([])
-  const model = computed(() => connections.value.find(c => c.primary) ?? newConnection())
+    token = ref(0)
   const loaded = computed(() => apps.value.filter((a) => a.enabled))
-  watch(() => model.value.id, () => {
-    feed.conversation.value = []
-    feed.working.value = false
-  })
   const activeApp = computed(() => loaded.value.find((app) => app.id === active.value))
   function instructionsFor(connection: string) {
     const a = agent.value,
@@ -234,7 +275,8 @@ export const useHub = defineStore('hub', () => {
     issues.value = c.issues
     root.value = c.root
     tabs.value = tabs.value.filter(enabled)
-    if (!pages.includes(active.value) && !enabled(active.value)) navigate('market')
+    if (!pages.includes(active.value) && !enabled(active.value))
+      navigate(companion.value && enabled(companion.value) ? companion.value : 'market')
     if (pinnedTabs.value.some(id => !enabled(id)))
       await savePinnedTabs(pinnedTabs.value.filter(enabled))
     await Promise.all([...Object.keys(items.value), 'routine'].map(refresh))
@@ -246,7 +288,22 @@ export const useHub = defineStore('hub', () => {
       await call('open', feedId, 'background').catch(fail)
     }
   }
-  async function init() {
+  function syncPreferences(changed = false) {
+    return call('syncPrefs', {
+      appearance: localStorage.getItem('awh:appearance') || '',
+      general: localStorage.getItem('awh:general') || '',
+    }, changed)
+  }
+  window.addEventListener('online', () => void call('syncWake').catch(fail))
+  function loadNotebookSettings(settings: Record<string, any>) {
+    notebookAutoComplete.value = settings.notebookAutoComplete === true
+    notebookCover.value = settings.notebookCover === '' || Object.hasOwn(covers, settings.notebookCover) ? settings.notebookCover : 'ink'
+    notebookFont.value = typeof settings.notebookFont === 'string' ? settings.notebookFont : ''
+    notebookFontSize.value = noteFontSize(settings.notebookFontSize)
+    notebookCallouts.value = Array.isArray(settings.notebookCallouts) ? settings.notebookCallouts : []
+  }
+  async function init(syncOnly = false) {
+    if (!syncOnly) await syncPreferences()
     const settings = await call('settings')
     const name = await call('name')
     profile.value = values(profileDefaults, settings)
@@ -256,19 +313,26 @@ export const useHub = defineStore('hub', () => {
     agent.value = values(agentDefaults, settings.agent)
     habits.value = values(habitsDefaults, settings.habits)
     alerts.value = values(alertDefaults, settings.alerts)
-    timelineFolded.value = values(timelineFolded.value, settings.timelineFolded)
-    notebookAutoComplete.value = settings.notebookAutoComplete === true
+    timelineFolded.value = values({ home: false, plan: false }, settings.timelineFolded)
+    loadNotebookSettings(settings)
+    if (syncOnly) {
+      if (!settings.planCategories) planCategories.value = []
+      if (!settings.pinnedTabs) pinnedTabs.value = []
+      if (!settings.sidebarOrder) sidebarOrder.value = []
+      if (!settings.favorites) favoriteIds.value = []
+    }
     if (Array.isArray(settings.planCategories))
       planCategories.value = settings.planCategories.filter((c: PlanCategory) =>
         typeof c?.id === 'string' && typeof c.name === 'string' && c.name.trim())
     if (Array.isArray(settings.pinnedTabs))
       pinnedTabs.value = [...new Set<string>(settings.pinnedTabs)]
-    await applyCatalog(await call('scan'))
+    if (!syncOnly) await applyCatalog(await call('scan'))
     tabs.value = [...tabs.value.filter(id => !pinnedTabs.value.includes(id)), ...pinnedTabs.value]
     if (Array.isArray(settings.sidebarOrder))
       sidebarOrder.value = [...new Set<string>(settings.sidebarOrder.filter(enabled))]
     if (Array.isArray(settings.favorites))
       favoriteIds.value = [...new Set<string>(settings.favorites.filter(enabled))]
+    if (syncOnly) return
     connections.value = await call('connections')
     await loadWidgets()
     try {
@@ -303,7 +367,6 @@ export const useHub = defineStore('hub', () => {
       void call('appWindow', id).catch(fail)
       return
     }
-    if (active.value === feedId && id !== feedId && !detached.value.has(feedId) && isFeed(find(feedId))) void feed.tell('hidden')
     active.value = id
     if (root.value) {
       try {
@@ -314,11 +377,12 @@ export const useHub = defineStore('hub', () => {
     }
   }
   function reorderTab(id: string, index: number) {
-    const order = dockedTabs.value.slice()
-    const from = order.indexOf(id)
+    const groups = tabGroups.value.slice()
+    const from = groups.findIndex(group => group.includes(id))
     if (from < 0 || from === index) return
-    order.splice(from, 1)
-    order.splice(index, 0, id)
+    const [group] = groups.splice(from, 1)
+    groups.splice(index, 0, group)
+    const order = groups.flat()
     // Detached windows retain their slots when they return.
     let i = 0
     tabs.value = tabs.value.map(tab => detached.value.has(tab) ? tab : order[i++])
@@ -337,19 +401,22 @@ export const useHub = defineStore('hub', () => {
   }
   function showTabMenu(id: string) {
     const closable = dockedTabs.value.filter(tab => !pinnedTabs.value.includes(tab))
+    const group = tabGroup(id)
     void call('tabMenu', id, {
       pinned: pinnedTabs.value.includes(id),
-      others: closable.some(tab => tab !== id),
+      others: closable.some(tab => !group.includes(tab)),
       all: closable.length > 0,
     }).catch(fail)
   }
   function neighbor(remaining: string[]) {
+    if (companion.value && remaining.includes(companion.value)) return companion.value
     const before = tabs.value.slice(0, tabs.value.indexOf(active.value))
     return before.findLast(id => remaining.includes(id)) ?? remaining[0] ?? 'home'
   }
   function closeTabs(ids: string[], keep?: string) {
+    const kept = keep ? tabGroup(keep) : []
     const closing = ids.filter(id =>
-      id !== keep && dockedTabs.value.includes(id) && !pinnedTabs.value.includes(id)
+      !kept.includes(id) && dockedTabs.value.includes(id) && !pinnedTabs.value.includes(id)
     )
     if (!closing.length) return
     const remaining = tabs.value.filter(id => !closing.includes(id))
@@ -362,7 +429,10 @@ export const useHub = defineStore('hub', () => {
     }
   }
   function appFailed(id: string) {
-    if (active.value === id && pinnedTabs.value.includes(id)) navigate('home')
+    if (pinnedTabs.value.includes(id)) {
+      if (active.value === id) navigate(companion.value ?? 'home')
+      if (split.value?.ids.includes(id)) endSplit()
+    }
     closeTabs([id])
   }
   async function openFeed(type: string, payload?: string) {
@@ -449,9 +519,11 @@ export const useHub = defineStore('hub', () => {
       else if (activeApp.value) rightOpen.value = false
     } else if (key.toLowerCase() === 'k') show('search')
   }
+  let syncNotice = ''
   window.desktop.listen(async ({ type, payload }) => {
     try {
       if (type === 'catalog') await applyCatalog(payload)
+      if (type === 'pane-focus' && payload === companion.value && !modal.value && !page.value) navigate(payload)
       if (type === 'app-window') {
         const { id } = payload
         if (payload.detached) {
@@ -461,6 +533,25 @@ export const useHub = defineStore('hub', () => {
           detached.value.delete(id)
           if (!payload.closed && !page.value && !modal.value && tabs.value.includes(id)) navigate(id)
         }
+      }
+      if (type === 'sync-state' && !payload.busy) {
+        const notice = payload.error || (payload.conflicts.length ? '有同步冲突需要选择版本' :
+          payload.pending.length ? '已打开的应用有更新，保存并关闭后自动同步' : '')
+        if (notice && notice !== syncNotice && page.value !== 'sync') toast(notice + '，请查看「设置 → 数据同步」')
+        syncNotice = notice
+      }
+      if (type === 'sync-applied') {
+        const keys: string[] = payload.keys
+        for (const key of ['general', 'appearance'] as const) {
+          if (!keys.includes('pref:' + key)) continue
+          const defaults = key === 'general' ? deviceDefaults : lookDefaults
+          const saved = values(defaults, JSON.parse(payload.prefs[key] || '{}'))
+          if (payload.prefs[key]) localStorage.setItem('awh:' + key, JSON.stringify(saved))
+          else localStorage.removeItem('awh:' + key)
+          Object.assign(device[key].value, saved)
+        }
+        if (keys.some(k => k.startsWith('setting:'))) await init(true)
+        if (keys.includes('layout:widgets')) await loadWidgets()
       }
       if (type === 'changed') await refresh(payload)
       if (type === 'error') toast(payload)
@@ -478,7 +569,7 @@ export const useHub = defineStore('hub', () => {
         toast('应用停止响应，请重新打开')
       }
       if (type === 'shortcut') keyboard(payload)
-      if (type === 'open-browser' && (active.value === payload || (!modal.value && detached.value.has(payload))) && !page.value && find('browser')?.builtin)
+      if (type === 'open-browser' && (active.value === payload || companion.value === payload || (!modal.value && detached.value.has(payload))) && !page.value && find('browser')?.builtin)
         navigate('browser')
       if (type === 'action') {
         const { id, type: action, data } = payload
@@ -488,7 +579,11 @@ export const useHub = defineStore('hub', () => {
         if (detached.value.has(id) && (modal.value || page.value) &&
             ['edit', 'newTodo', 'timelineTask', 'open-bookmarks', 'open-vault', 'open-whiteboard'].includes(action))
           return toast('请先完成主窗口中的操作')
-        const visible = active.value === id || detached.value.has(id)
+        const visible = active.value === id || companion.value === id || detached.value.has(id)
+        if (id === 'notebook' && action === 'notebook-fonts' && visible && find(id)?.builtin)
+          await call('tell', id, 'notebook-fonts', await systemFonts())
+        if (id === 'notebook' && action === 'notebook-sidebar-width' && visible && find(id)?.builtin && Number.isFinite(data))
+          localStorage.setItem('awh:notebookSidebarWidth', String(data))
         if (id === 'browser' && action === 'open-vault' && visible && find('vault')?.builtin)
           navigate('vault')
         if (id === 'browser' && action === 'open-bookmarks' && visible && find('bookmarks')?.builtin)
@@ -551,6 +646,7 @@ export const useHub = defineStore('hub', () => {
     saveUsage,
     countVisit,
     saveSettings,
+    syncPreferences,
     importAppData,
     apps,
     issues,
@@ -558,6 +654,12 @@ export const useHub = defineStore('hub', () => {
     active,
     tabs,
     dockedTabs,
+    tabGroups,
+    pair,
+    companion,
+    canSplitTab,
+    splitTab,
+    endSplit,
     pinnedTabs,
     modal,
     rightOpen,
@@ -569,6 +671,10 @@ export const useHub = defineStore('hub', () => {
     date,
     timelineFolded,
     notebookAutoComplete,
+    notebookCover,
+    notebookFont,
+    notebookFontSize,
+    notebookCallouts,
     setTimelineFolded,
     items,
     selection,

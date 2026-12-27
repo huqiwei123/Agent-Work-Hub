@@ -1,10 +1,10 @@
 import type { JSONContent } from '@tiptap/core'
 import { dayKey } from '../../packages/shared/model.ts'
-import { label, plain, type Note } from './book.ts'
+import { label, otherFolder, plain, type Folder, type Note } from './book.ts'
 
 type Memory = { id: string; date: string; title: string; tag: string; image?: string; text?: string }
 
-export function annualReview(notes: Note[], year: number) {
+export function annualReview(notes: Note[], year: number, folders?: Map<string, Folder>) {
   const cards: Memory[] = []
   const days = new Set<string>()
   let count = 0, photos = 0, characters = 0, lastYear = new Date().getFullYear()
@@ -16,7 +16,7 @@ export function annualReview(notes: Note[], year: number) {
     if (recordedYear !== year) continue
     count++
     days.add(date)
-    const base = { id: note.id, date, title: label(note), tag: note.day ? '每日笔记' : note.folder || '笔记' }
+    const base = { id: note.id, date, title: label(note), tag: note.day ? '每日笔记' : folders?.get(note.folder)?.name ?? otherFolder.name }
     const excerpts: string[] = []
     function photo(image: string) {
       cards.push({ ...base, image })

@@ -1,11 +1,17 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
-import MarkdownIt from 'markdown-it'
+import { assistantToken } from '../../packages/shared/collaboration'
+import CollaborationCard from './CollaborationCard.vue'
+import ChatReply from './ChatReply.vue'
+import ChatTool from './ChatTool.vue'
+import { Pencil, TextSelect } from 'lucide-vue-next'
 import I from '../../packages/ui/Icon.vue'
 import { useHub, call } from './store'
 import { confirmReference, errorText, useAgent } from './agent'
 import ChatHistory from './ChatHistory.vue'
-import { type LibraryFile, type Source, contextLimit, sourceName } from '../../packages/shared/agent'
+import ChatTitleEditor from './ChatTitleEditor.vue'
+import AssistantBadge from './AssistantBadge.vue'
+import { type LibraryFile, type Source, contextLimit, selectionLines, sourceName } from '../../packages/shared/agent'
 import TaskProposal from './TaskProposal.vue'
 import RoutineProposal from './RoutineProposal.vue'
 import BoardProposal from './BoardProposal.vue'
@@ -24,6 +30,8 @@ const s = useHub(),
   a = useAgent()
 const chat = computed(() => a.selected)
 const reader = computed(() => Boolean(props.compact && a.reader))
+const notebook = computed(() => reader.value && s.active === 'notebook')
+const assistantName = computed(() => notebook.value ? '笔记助手' : '阅读助手')
 function askExample(question: string) {
   chat.value.text = question
   submit()
@@ -53,7 +61,6 @@ function resize() {
 narrow.addEventListener('change', resize)
 onUnmounted(() => narrow.removeEventListener('change', resize))
 const chatHistory = ref<InstanceType<typeof ChatHistory>>()
-const rename = ref('')
 const editing = ref(false)
 const picking = ref(false),
   focus = ref<Source>()
@@ -63,7 +70,6 @@ const attaching = ref(false)
 const drops = ref<InstanceType<typeof ChatAttachments>>()
 const cli = computed(() => !reader.value && a.connection?.kind !== 'api' ? a.connection : undefined)
 watch(cli, () => { match.value = undefined })
-const md = new MarkdownIt({ html: false, breaks: true }).disable(['image', 'link', 'autolink'])
 const welcome = computed(() => !chat.value.messages.length && !picking.value)
 const fileSize = computed(() => chat.value.files.reduce((size, f) => size + f.end - f.start, 0))
 const used = computed(() => fileSize.value + chat.value.text.length +
@@ -84,12 +90,15 @@ watch(
     following = true
     nextTick(() => {
       scroll()
-      input.value?.focus()
+      if (!props.compact || !s.pair || document.hasFocus()) input.value?.focus()
     })
   },
   { immediate: true }
 )
-watch(() => chat.value.messages.at(-1)?.answer, scroll, { flush: 'post' })
+watch(() => {
+  const last = chat.value.messages.at(-1)
+  return [last?.answer, last?.steps?.length, last?.progress]
+}, scroll, { flush: 'post' })
 watch(
   () => [chat.value.running, chat.value.messages.length],
   () => {
@@ -100,11 +109,6 @@ watch(
 )
 function pick(file?: Source) {
   match.value = undefined
-  if (props.compact) {
-    a.pendingPicker = true
-    a.enter(chat.value)
-    return
-  }
   focus.value = file
   picking.value = true
 }
@@ -113,23 +117,16 @@ function changeText(event: Event) {
   const field = event.target as HTMLTextAreaElement
   if (chat.value.skill && field.value.split(/\s/, 1)[0] !== chat.value.skill) chat.value.skill = undefined
   const end = field.selectionStart
-  const result = field.value.slice(0, end).match(/(?:^|[^\w.%+-])(@[^@\n]*)$|^(\/[^\s/]*)$/)
-  const token = result?.[1] || (cli.value && result?.[2])
-  match.value = !reader.value && !picking.value && token ? { token, start: end - token.length } : undefined
+  const prefix = field.value.slice(0, end)
+  const token = assistantToken(prefix, s.loaded, props.compact ? s.active : undefined) ||
+    (cli.value && prefix.match(/^\/[^\s/]*$/)?.[0])
+  match.value = !picking.value && token ? { token, start: end - token.length } : undefined
 }
 function keyDown(event: KeyboardEvent) {
   if (event.isComposing || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return
-  if (menu.value && ['ArrowUp', 'ArrowDown', 'Enter', 'Tab', 'Escape'].includes(event.key)) {
-    event.preventDefault()
-    event.stopPropagation()
-    if (event.key === 'Escape') match.value = undefined
-    else if (event.key === 'Enter' || event.key === 'Tab') menu.value.choose()
-    else menu.value.move(event.key === 'ArrowDown' ? 1 : -1)
-  } else if (event.key === 'Enter') {
+  if (!menu.value?.handleKey(event) && event.key === 'Enter') {
     event.preventDefault()
     submit()
-  } else if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
-    match.value = undefined
   }
 }
 async function choose(name: string, file?: LibraryFile) {
@@ -156,7 +153,7 @@ async function choose(name: string, file?: LibraryFile) {
     }
   }
   const insert = file ? '' : name + ' '
-  if (!file) target.skill = name
+  if (!file && !name.startsWith('@')) target.skill = name
   target.text = original.slice(0, start) + insert + original.slice(start + token.length)
   const cursor = start + insert.length
   nextTick(() => input.value?.setSelectionRange(cursor, cursor))
@@ -195,15 +192,6 @@ function removeFile(file: Source) {
 function collapseHistory() {
   if (props.compact || narrow.matches) history.value = false
 }
-function editTitle() {
-  rename.value = chat.value.title
-  editing.value = true
-}
-function commitTitle() {
-  editing.value = false
-  const title = rename.value.trim()
-  if (title && title !== chat.value.title) return a.updateChat(chat.value, { title })
-}
 const confirmation = ref<InstanceType<typeof ConfirmDialog>>()
 function retry(index: number) {
   const row = chat.value.messages[index]
@@ -229,20 +217,19 @@ function retry(index: number) {
       :open="history"
       :reader="reader"
       @choose="collapseHistory"
-      @rename="editTitle"
+      @rename="editing = true"
     />
     <div class="chat" :class="{ welcome }" :key="chat.id">
       <div v-if="compact" class="chat-tools r">
         <button class="sm" title="新对话" @click="a.start()"><I name="edit" :size="16" />新对话</button>
-        <button class="sm" title="模型设置" @click="s.show('model')">
-          <I name="settings" :size="16" />模型设置
-        </button>
         <template v-if="reader">
-          <button title="本文对话" @click="history = !history"><I name="panel" :size="16" /></button>
+          <button class="sm" :title="notebook ? '当前范围的对话' : '本文对话'" :aria-expanded="history" @click="history = !history">
+            <I name="history" :size="16" />历史对话
+          </button>
           <template v-if="chat.messages.length">
             <button class="sm" popovertarget="reader-delete" :disabled="!!chat.running">删除对话</button>
             <div id="reader-delete" popover="auto" class="menu-panel" role="alertdialog" aria-label="删除对话" @keydown.esc.stop>
-              <b>删除当前阅读对话？</b>
+              <b>{{ notebook ? '删除当前笔记对话？' : '删除当前阅读对话？' }}</b>
               <p class="muted">仅删除本机记录，服务商保留的记录不受影响。</p>
               <div class="r fields">
                 <span class="sp"></span>
@@ -254,24 +241,20 @@ function retry(index: number) {
             </div>
           </template>
         </template>
-        <button v-else title="在智能体中打开" @click="a.enter(chat)"><I name="expand" :size="16" /></button>
       </div>
-      <div v-else class="toolbar r">
-        <button title="切换会话列表" @click="history = !history"><I name="panel" /></button>
-        <input
-          v-if="editing"
-          v-model="rename"
-          aria-label="对话标题"
-          maxlength="60"
-          autofocus
-          @keydown.enter="commitTitle"
-          @keydown.esc.stop="editing = false"
-        />
-        <b v-else class="cut">{{ chat.title || '新建对话' }}</b>
-        <button v-if="editing" class="blue" @click="commitTitle">保存</button>
-        <span class="sp"></span>
-        <button v-if="!history" title="新对话" @click="a.start()"><I name="edit" /></button>
-        <button class="chat-options" title="对话选项" @click="chatHistory?.showMenu($event)"><I name="more" /></button>
+      <div v-if="!compact || chat.messages.length" class="toolbar r">
+        <button v-if="!compact" title="切换会话列表" @click="history = !history"><I name="panel" /></button>
+        <ChatTitleEditor v-if="editing" :chat="chat" @close="editing = false" />
+        <button v-else-if="chat.messages.length" class="r chat-title" title="重命名当前对话" @click="editing = true">
+          <b class="cut" :title="chat.title">{{ chat.title }}</b>
+          <Pencil :size="14" />
+        </button>
+        <b v-else class="cut">新建对话</b>
+        <template v-if="!compact">
+          <span class="sp"></span>
+          <button v-if="!history" title="新对话" @click="a.start()"><I name="edit" /></button>
+          <button class="chat-options" title="对话选项" @click="chatHistory?.showMenu($event)"><I name="more" /></button>
+        </template>
       </div>
       <div class="body">
         <FileCenter
@@ -281,13 +264,19 @@ function retry(index: number) {
           @close="closePicker()"
         />
         <div v-else-if="welcome" class="greeting">
-          <I name="spark" class="blue" :size="compact ? 28 : 48" />
-          <h2 v-if="reader">{{ !a.reading ? '打开一篇文章开始提问' : a.reading.selection ? '想了解这段话的什么？' : '想了解这篇文章的什么？' }}</h2>
+          <AssistantBadge v-if="compact && s.activeApp" :app="s.activeApp" :size="42" icon-only />
+          <I v-else name="spark" class="blue" :size="48" />
+          <h2 v-if="notebook">{{ !a.reading ? '打开普通笔记或有文档的文件夹' : a.reading.count ? '想从笔记中找什么？' : a.reading.selection ? '想了解选中的内容？' : '想了解这篇笔记的什么？' }}</h2>
+          <h2 v-else-if="reader">{{ !a.reading ? '打开一篇文章开始提问' : a.reading.selection ? '想了解这段话的什么？' : '想了解这篇文章的什么？' }}</h2>
           <h2 v-else-if="whiteboard">想画点什么？</h2>
           <h2 v-else-if="mapTools.length">想把什么画成导图？</h2>
           <h2 v-else>{{ routine ? '想养成什么习惯？' : '今天想做点什么？' }}</h2>
           <div class="r shortcuts" :inert="dictating">
-            <template v-if="reader && a.reading && !chat.text">
+            <template v-if="notebook && a.reading?.count && !chat.text">
+              <button class="btn" @click="fillExample('帮我找出提到以下内容的笔记：')">查找笔记</button>
+              <button class="btn" @click="askExample('这些笔记主要涉及哪些主题？按主题归纳并标注来源。')">归纳主题</button>
+            </template>
+            <template v-else-if="reader && a.reading && !chat.text">
               <button v-if="a.reading.selection" type="button" class="btn" @click="askExample('结合上下文解释选中的文字')">解释选文</button>
               <button class="btn" @click="askExample('概括全文的核心观点和依据')">概括全文</button>
               <button v-if="a.reading.pictures" class="btn" @click="askExample('按顺序解读文章配图，说明它们与正文的关系')">解读配图</button>
@@ -323,29 +312,35 @@ function retry(index: number) {
           @scroll="area && (following = area.scrollHeight - area.scrollTop - area.clientHeight < 60)"
         >
           <div v-for="(msg, index) in chat.messages" :key="index" class="message">
-            <div class="bubble">
+            <div v-if="!index" class="reply r">
+              <AssistantBadge v-if="compact && s.activeApp" :app="s.activeApp" />
+              <template v-else><I class="blue" name="spark" :size="20" />AWH 助手</template>
+            </div>
+            <div class="bubble chat-question">
               <small v-if="msg.quote" class="article-quote muted">{{ msg.quote }}</small>
               <div v-if="msg.files.length" class="r refs">
-                <button v-for="f in msg.files" :key="f.path" :title="f.path" @click="openFile(f)">
-                  <I name="file" :size="15" class="blue" />{{ sourceName(f, msg.files) }}
+                <button v-for="f in msg.files" :key="f.path" class="chat-reference" :title="f.path" @click="openFile(f)">
+                  <I name="file" :size="15" /><span class="cut">{{ sourceName(f, msg.files) }}</span>
+                  <span v-if="f.selectedLines">已选 {{ f.selectedLines }} 行</span>
                 </button>
               </div>
               {{ msg.ask }}
             </div>
-            <div class="reply r">
-              <I class="blue" name="spark" :size="20" />{{ reader ? '阅读助手' : compact ? appName + '助手' : 'AWH 助手' }}
-              <span v-if="msg.model" class="cut muted" :title="msg.model">{{ msg.model }}</span>
-              <time class="muted">{{ new Date(msg.time).toTimeString().slice(0, 5) }}</time>
-            </div>
-            <details v-if="msg.tool" class="response-tools">
-              <summary>{{ appName }} · {{ msg.appHash ? '等待确认' : '操作详情' }}</summary>
-              <code>{{ msg.tool }}</code>
-              <div v-if="msg.normalized">整理后　{{ msg.normalized }}</div>
-              <div v-if="msg.status === 'error'">处理失败</div>
-              <div v-else-if="msg.tool === 'plan_find_tasks'">已在本机查询，结果未发送给模型。</div>
-              <div v-else-if="msg.date">{{ msg.tool === 'plan_delete_task' ? '已删除' : '已写入' }} {{ msg.date }}</div>
-              <div v-else-if="msg.change || msg.draft?.length">尚未写入工作规划</div>
-            </details>
+            <ChatReply
+              :steps="msg.steps"
+              :text="msg.answer || (msg.status === 'pending' ? msg.progress || (!msg.steps?.length ? '正在处理…' : '') : '')"
+              :plain="!msg.answer || msg.status === 'local' || msg.status === 'error'"
+            >
+              <ChatTool v-if="msg.tool" :name="msg.tool" :detail="msg.normalized || appName" :state="msg.toolState">
+                <div v-if="msg.status === 'error'">处理失败</div>
+                <div v-else-if="msg.tool === 'plan_find_tasks'">已在本机查询，结果未发送给模型。</div>
+                <div v-else-if="msg.date">{{ msg.tool === 'plan_delete_task' ? '已删除' : '已写入' }} {{ msg.date }}</div>
+                <div v-else-if="msg.change || msg.draft?.length">尚未写入工作规划</div>
+              </ChatTool>
+            </ChatReply>
+            <template v-if="compact">
+              <CollaborationCard v-for="p in msg.proposals" :key="p.ticket" :proposal="p" />
+            </template>
             <p v-if="msg.appHash && !compact" class="muted">请在「{{ appName }}」的助手侧栏中确认。</p>
             <RoutineProposal
               v-else-if="routine && msg.appCall?.tool === createHabitTool"
@@ -382,9 +377,12 @@ function retry(index: number) {
               @confirm="a.confirm(chat, msg)"
               @cancel="a.cancel(chat, msg, '已取消，工作规划未更改。')"
             />
-            <div v-else-if="msg.status === 'chat'" class="answer markdown" v-html="md.render(msg.answer)" />
-            <div v-else class="answer" role="status">
-              {{ msg.answer || (msg.status === 'pending' ? '正在处理…' : '') }}
+            <div v-if="notebook && msg.sources?.length" class="note-sources">
+              <small class="muted">参考笔记 · {{ msg.sources.length }}</small>
+              <button v-for="(source, i) in msg.sources" :key="source.id" class="r" :title="source.title"
+                @click="call('tell', 'notebook', 'notebook-open-source', source.id)">
+                <span class="blue">[{{ i + 1 }}]</span><span class="cut">{{ source.title }}</span>
+              </button>
             </div>
             <span v-if="msg.status === 'stopped'" class="muted">已停止</span>
             <div v-if="compact && msg.draft?.length" class="chatcard">
@@ -415,14 +413,11 @@ function retry(index: number) {
                 <summary>{{ msg.files.length }} 个引用来源</summary>
                 <button v-for="f in msg.files" :key="f.path" @click="openFile(f)">{{ f.path }}</button>
               </details>
+              <div class="reply r">
+                <span v-if="msg.model" class="cut muted" :title="msg.model">{{ msg.model }}</span>
+                <time class="muted">{{ new Date(msg.time).toTimeString().slice(0, 5) }}</time>
+              </div>
               <button title="复制" @click="copy(msg.answer)"><I name="copy" :size="16" /></button>
-              <button
-                v-for="(code, k) in msg.answer.matchAll(/\x60\x60\x60[^\n]*\n([\s\S]*?)\x60\x60\x60/g)"
-                :key="k"
-                @click="copy(code[1])"
-              >
-                复制代码 {{ k + 1 }}
-              </button>
               <button title="重试" :disabled="!!chat.running || !!chat.text.trim() || !!chat.attachments.length" @click="retry(index)">
                 <I name="refresh" :size="16" />
               </button>
@@ -431,39 +426,40 @@ function retry(index: number) {
         </div>
         <form v-if="!reader || a.reading" class="compose" @submit.prevent="submit">
           <ComposerMenu v-if="match && !dictating" ref="menu" :key="match.token[0] + chat.connection"
-            :token="match.token" :files="chat.files" :cli="cli" @choose="choose" />
-          <div v-if="reader && a.reading" class="reading-context">
-            <div class="cut" :title="a.reading.title">{{ a.reading.title }}</div>
-            <div class="muted">提问时发送全文{{ a.reading.pictures ? '和配图（' + a.reading.pictures + ' 张）' : '' }}</div>
-            <div v-if="a.reading.selection" class="r">
-              <span class="sp article-quote">{{ a.reading.selection }}</span>
-              <button type="button" title="清除选文" @click="call('tell', 'reader', 'reader-clear-selection')"><I name="close" :size="14" /></button>
-            </div>
-          </div>
-          <div v-if="chat.files.length" class="r refs">
-            <span v-for="f in chat.files" :key="f.id || f.path">
-              <button class="r cut" :title="f.path" @click="pick(f)" type="button">
-                <I name="file" :size="15" /><span class="cut">{{ sourceName(f, chat.files) }}</span>
-              </button>
-              <button
-                type="button"
-                title="固定到本对话"
-                :class="{ blue: f.pinned }"
-                @click="f.pinned = !f.pinned"
-              >
-                <I name="pin" :size="14" />
-              </button>
-              <button
-                type="button"
-                title="移除引用"
-                @click="removeFile(f)"
-              >
-                <I name="close" :size="14" />
-              </button>
-            </span>
-          </div>
+            :source="compact ? s.active : undefined" :assistants-only="reader"
+            :token="match.token" :files="chat.files" :cli="cli" @choose="choose" @dismiss="match = undefined" />
           <ChatAttachments ref="drops" v-model="chat.attachments" @update:model-value="chat.warning = ''"
-            @ready="input?.focus()" />
+            @ready="input?.focus()">
+            <div v-if="reader && a.reading" class="reading-context">
+              <span class="chat-reference" :title="a.reading.title">
+                <I :name="a.reading.count ? 'folder' : 'file'" :size="15" />
+                <span class="cut">{{ a.reading.title }}</span>
+                <span v-if="a.reading.count">· {{ a.reading.count }} 篇</span>
+              </span>
+              <span v-if="a.reading.selection" class="chat-reference article-quote" :title="a.reading.selection">
+                <TextSelect :size="15" aria-hidden="true" />
+                已选 {{ selectionLines(a.reading.selection) }} 行
+                <button type="button" class="remove" title="清除选文" @click="call('tell', s.active, s.active + '-clear-selection')">
+                  <I name="close" :size="14" />
+                </button>
+              </span>
+            </div>
+            <div v-if="chat.files.length" class="refs">
+              <span v-for="f in chat.files" :key="f.id || f.path" class="chat-reference">
+                <button type="button" class="pin" title="固定到本对话" :aria-pressed="f.pinned" @click="f.pinned = !f.pinned">
+                  <I name="file" :size="15" />
+                  <I name="pin" :class="{ blue: f.pinned }" :size="15" />
+                </button>
+                <button type="button" class="r cut" :title="f.path" @click="pick(f)">
+                  <span class="cut">{{ sourceName(f, chat.files) }}</span>
+                  <span v-if="f.selectedLines">已选 {{ f.selectedLines }} 行</span>
+                </button>
+                <button type="button" class="remove" title="移除引用" :aria-label="'移除引用 ' + f.path" @click="removeFile(f)">
+                  <I name="close" :size="14" />
+                </button>
+              </span>
+            </div>
+          </ChatAttachments>
           <textarea
             ref="input"
             rows="2"
@@ -473,7 +469,7 @@ function retry(index: number) {
             aria-autocomplete="list"
             :aria-controls="menu?.id"
             :aria-activedescendant="menu?.activeId"
-            :placeholder="reader ? '向阅读助手提问' : routine ? '描述想养成的习惯，例如每天睡前阅读' : cli ? '输入消息，使用 @ 引用文件，/ 引用技能' : '输入消息，使用 @ 引用文件'"
+            :placeholder="reader ? '向' + assistantName + '提问' : routine ? '描述想养成的习惯，例如每天睡前阅读' : cli ? '输入消息，使用 @ 引用文件，/ 引用技能' : '输入消息，使用 @ 引用文件'"
             @input="changeText"
             @keydown="keyDown"
             @blur="match = undefined"
@@ -492,7 +488,7 @@ function retry(index: number) {
               v-if="!reader"
               class="folder"
               type="button"
-              :title="compact ? '在智能体中引用文件' : '引用文件'"
+              title="引用文件"
               @click="pick()"
             >
               <I name="folder" :size="19" />
@@ -524,7 +520,7 @@ function retry(index: number) {
             <button type="button" @click="chat.warning = ''">取消</button>
           </div>
           <div v-else-if="chat.warning">
-            {{ chat.warning }} <button type="button" class="blue" @click="s.show('model')">模型设置</button>
+            {{ chat.warning }} <button v-if="!compact" type="button" class="blue" @click="s.show('model')">模型设置</button>
           </div>
         </form>
       </div>
@@ -551,6 +547,18 @@ function retry(index: number) {
   gap: 14px;
   font-size: 15px;
   color: var(--secondary);
+}
+.small .toolbar {
+  height: 38px;
+  font-size: 14px;
+}
+.chat-title {
+  min-width: 0;
+  gap: 8px;
+  min-height: 30px;
+}
+.chat-title svg {
+  flex: none;
 }
 .toolbar b {
   color: color-mix(in srgb, currentColor 50%, var(--ink, #1e2837));
@@ -604,46 +612,22 @@ h2 {
 .shortcuts .btn:last-child svg {
   color: #8065cf;
 }
-.bubble {
-  white-space: pre-wrap;
-  margin: 20px 0 22px;
+.message {
+  padding: 10px 0;
   font-size: 15px;
 }
-.reply {
-  font-size: 15px;
-}
-.reply span,
-.reply time {
-  font-size: 12px;
-  font-weight: 400;
-}
-.answer {
-  font-size: 15.5px;
-  overflow-wrap: anywhere;
-  line-height: 1.75;
-}
-.markdown {
-  white-space: normal;
-}
-.markdown :deep(> :first-child) {
-  margin-top: 0;
-}
-.markdown :deep(> :last-child) {
+.message .reply {
+  color: light-dark(#925f15, #ebcb8b);
+  font-size: 14px;
   margin-bottom: 0;
 }
-.markdown :deep(pre),
-.markdown :deep(table) {
-  display: block;
-  overflow: auto;
-  max-width: 100%;
-  background: var(--bar);
-  padding: 12px;
-  border-radius: 10px;
+.response-tools .reply {
+  font-size: 12px;
+  min-width: 0;
+  font-weight: 400;
 }
-.markdown :deep(td),
-.markdown :deep(th) {
-  padding: 6px 10px;
-  border: 1px solid var(--border);
+.message:not(:hover, :focus-within) .response-tools:not(:has([open])) {
+  opacity: 0;
 }
 .response-tools {
   gap: 14px;
@@ -657,11 +641,6 @@ h2 {
 }
 .response-tools details button {
   display: block;
-}
-.agent:not(.small) .answer,
-.agent:not(.small) .response-tools,
-.agent:not(.small) .chatcard {
-  margin-left: 29px;
 }
 .chatcard {
   margin-top: 0;
@@ -739,49 +718,27 @@ h2 {
   background: white;
   border-radius: 2px;
 }
-.refs {
-  gap: 7px;
-  flex-wrap: wrap;
-  max-height: 100px;
-  overflow: auto;
+.compose .refs,
+.reading-context {
+  display: contents;
 }
-.refs > span,
-.refs > button {
-  display: flex;
+.chat-reference .r {
   gap: 5px;
-  align-items: center;
-  border-radius: 8px;
-  padding: 4px 9px;
-  background: var(--paper);
-  border: 1px solid var(--border);
-  font-size: 12.5px;
-  color: var(--secondary);
-  max-width: 100%;
 }
-.refs button {
-  overflow-wrap: anywhere;
+.pin:is(:hover, :focus-visible, [aria-pressed="true"]) svg:first-child,
+.pin:not(:hover, :focus-visible, [aria-pressed="true"]) svg:last-child {
+  display: none;
 }
-.refs svg {
-  margin-right: 3px;
-}
-.compose .refs > span {
-  border-radius: 999px;
-  background: transparent;
-  font-weight: 600;
-  padding: 4px 8px;
-}
-.compose .refs button {
-  flex: none;
-}
-.compose .refs button:first-child {
-  flex-shrink: 1;
-  gap: 3px;
-}
-.small > dialog {
+.small > dialog,
+.small :deep(.files > dialog) {
   width: calc(100cqw - 24px);
   margin-right: 12px;
 }
 .bubble .refs {
+  gap: 6px;
+  flex-wrap: wrap;
+  max-height: 100px;
+  overflow: auto;
   margin-bottom: 8px;
 }
 .consent {
@@ -796,6 +753,7 @@ h2 {
 /* Keep confirmation inside the sidebar, clear of the native article view. */
 [popovertarget="reader-delete"].sm {
   anchor-name: --reader-delete;
+  margin-inline-start: auto;
 }
 #reader-delete {
   position-anchor: --reader-delete;
@@ -812,17 +770,39 @@ h2 {
   gap: 5px;
   font-size: 12px;
 }
+@container (max-width: 410px) {
+  .small .choices:has(.effort):has(.usage) {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  .small .choices:has(.effort):has(.usage) :deep(.picker) {
+    flex: 1 0 calc(100% - 90px);
+  }
+}
 .small .compose {
   padding: 10px;
 }
-.reading-context {
-  min-width: 0;
-  font-size: 12px;
-  line-height: 1.65;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--border);
+.note-sources {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+  margin-top: 12px;
 }
-.article-quote {
+.note-sources .r {
+  gap: 6px;
+}
+.note-sources button {
+  max-width: 100%;
+  min-width: 0;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: var(--paper);
+  font-size: 13px;
+}
+.note-sources button:hover {
+  background: var(--menu-hover);
+}
+.bubble .article-quote {
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
@@ -841,8 +821,7 @@ h2 {
 .small .greeting {
   margin: auto;
 }
-.small .answer,
-.small .bubble,
+.small .message,
 .small textarea {
   font-size: 14px;
 }
@@ -859,7 +838,7 @@ h2 {
     inset: 56px 0 0;
     z-index: 2;
   }
-  .dismiss ~ .chat .toolbar {
+  .agent:not(.small) .dismiss ~ .chat .toolbar {
     padding-left: 234px;
   }
   .dismiss ~ .chat .body {
