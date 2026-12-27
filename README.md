@@ -4,7 +4,7 @@
   <p><strong>本地优先的个人智能体工作台</strong></p>
   <p>把待办拖进日历，并排打开资料和笔记，或让阅读助手把文章要点交给笔记助手整理。</p>
   <p>
-    <a href="https://github.com/huqiwei123/Agent-Work-Hub/releases/tag/v2.0.0"><img src="https://img.shields.io/badge/release-2.0.0-305BEC" alt="正式版 2.0.0"></a>
+    <a href="https://github.com/huqiwei123/Agent-Work-Hub/releases/tag/v3.0.0"><img src="https://img.shields.io/badge/release-3.0.0-305BEC" alt="正式版 3.0.0"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-237A57" alt="MIT 许可证"></a>
     <img src="https://img.shields.io/badge/Electron-45-334155?logo=electron" alt="Electron 45">
     <img src="https://img.shields.io/badge/Vue-3-237A57?logo=vuedotjs&amp;logoColor=white" alt="Vue 3">
@@ -33,19 +33,17 @@
 
 ## 下载安装
 
-**正式版 v2.0.0** 含 13 款内置应用。下方安装包对应[正式版说明](https://github.com/huqiwei123/Agent-Work-Hub/blob/v2.0.0/README.md)。
+**正式版 v3.0.0** 含 17 款内置应用，新增每日周报、健身计划、番茄时钟和 XMind。支持工作台分屏、笔记批注、跨应用助手协作和可选的 GitHub 工作空间同步。[查看完整更新日志](CHANGELOG.md)
 
-**当前开发版** 含 17 款内置应用，新增每日周报、健身计划、番茄时钟和 XMind。要体验这四款内置应用、分屏、笔记批注、跨应用助手协作和 GitHub 工作空间同步，请[从源码运行](#从源码运行)。下文介绍开发版。
-
-| 平台 | v2.0.0 安装包 | 安装方式 |
+| 平台 | v3.0.0 安装包 | 安装方式 |
 | --- | --- | --- |
-| Windows 64 位 | [下载 EXE](https://github.com/huqiwei123/Agent-Work-Hub/releases/download/v2.0.0/Agent-Work-Hub-2.0.0-win-x64.exe) | 运行安装程序，选择安装目录。 |
-| Mac · Apple 芯片 | [下载 ARM64 DMG](https://github.com/huqiwei123/Agent-Work-Hub/releases/download/v2.0.0/Agent-Work-Hub-2.0.0-mac-arm64.dmg) | 打开磁盘映像，把 Agent Work Hub 拖到「应用程序」。 |
-| Mac · Intel | [下载 x64 DMG](https://github.com/huqiwei123/Agent-Work-Hub/releases/download/v2.0.0/Agent-Work-Hub-2.0.0-mac-x64.dmg) | 打开磁盘映像，把 Agent Work Hub 拖到「应用程序」。 |
+| Windows 64 位 | [下载 EXE](https://github.com/huqiwei123/Agent-Work-Hub/releases/download/v3.0.0/Agent-Work-Hub-3.0.0-win-x64.exe) | 运行安装程序，选择安装目录。 |
+| Mac · Apple 芯片 | [下载 ARM64 DMG](https://github.com/huqiwei123/Agent-Work-Hub/releases/download/v3.0.0/Agent-Work-Hub-3.0.0-mac-arm64.dmg) | 打开磁盘映像，把 Agent Work Hub 拖到「应用程序」。 |
+| Mac · Intel | [下载 x64 DMG](https://github.com/huqiwei123/Agent-Work-Hub/releases/download/v3.0.0/Agent-Work-Hub-3.0.0-mac-x64.dmg) | 打开磁盘映像，把 Agent Work Hub 拖到「应用程序」。 |
 
-Mac 用户可在苹果菜单的「关于本机」中查看芯片或处理器。Windows 安装包未签名，Mac 应用使用临时签名，未经 Apple 公证，系统可能提示或阻止打开。请从 [GitHub 发布页](https://github.com/huqiwei123/Agent-Work-Hub/releases/tag/v2.0.0) 下载安装包及 [SHA256SUMS.txt](https://github.com/huqiwei123/Agent-Work-Hub/releases/download/v2.0.0/SHA256SUMS.txt)。
+Mac 用户可在苹果菜单的「关于本机」中查看芯片或处理器。Windows 安装包未签名，Mac 应用使用临时签名，未经 Apple 公证，系统可能提示或阻止打开。请从 [GitHub 发布页](https://github.com/huqiwei123/Agent-Work-Hub/releases/tag/v3.0.0) 下载安装包及 [SHA256SUMS.txt](https://github.com/huqiwei123/Agent-Work-Hub/releases/download/v3.0.0/SHA256SUMS.txt)。
 
-安装后可直接打开工作台，无需安装开发工具。首次启动默认使用系统「文档」目录下的 `AWH Workspace`。版本变化见[更新日志](CHANGELOG.md)。
+安装后可直接打开工作台，无需安装开发工具。首次启动默认使用系统「文档」目录下的 `AWH Workspace`。
 
 ## 快速开始
 
@@ -154,7 +152,7 @@ AWH 在桌面上运行，任务、笔记和应用数据保存在你选择的本�
 
 想直接看到月历、日程或打卡进度，打开「组件台 → 添加组件」，勾选后一起添加。[查看工作台操作指南 →](docs/使用指南.md#工作台与组件台)
 
-**旧数据如何处理？** 如果以前手动安装过每日周报、健身计划、番茄时钟或 XMind，开发版会保留旧应用包并运行内置版本。已有内置版数据库时优先使用它，只有旧本地库时继续沿用原记录。原本地版的备份也可以导入。
+**旧数据如何处理？** 如果以前手动安装过每日周报、健身计划、番茄时钟或 XMind，AWH 会保留旧应用包并运行内置版本。已有内置版数据库时优先使用它，只有旧本地库时继续沿用原记录。原本地版的备份也可以导入。
 
 ### 工作规划
 

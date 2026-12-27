@@ -6,6 +6,10 @@ files:
   - out/**/*
   - package.json
 extraResources:
+  - from: LICENSE
+    to: AWH-LICENSE.txt
+  - from: apps/fitness/fitness-body-map-source.md
+    to: fitness-body-map-source.md
   - from: build/builtin-apps
     to: builtin-apps
   - from: build/templates
