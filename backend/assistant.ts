@@ -1,50 +1,10 @@
-import { contextLimit, type HistoryPair } from '../packages/shared/agent.ts'
+import { contextLimit, type Effort, type HistoryPair } from '../packages/shared/agent.ts'
 import { Ajv } from 'ajv'
+import type { Report } from '../packages/shared/chatActivity.ts'
 import { chatEndpoint } from '../packages/shared/chatEndpoint.ts'
 import { dayKey, planTools, taskOperations, type AppCall, type AssistantTool, type PlanTool } from '../packages/shared/model.ts'
 import { appInstructions, readCliProposal, validateAppCall } from './appTools.ts'
-import { batchFields, checkTarget, validDate, type AssistantReply, type PlanAction } from '../packages/shared/planActions.ts'
-
-const title = { type: 'string', minLength: 1, maxLength: 100, pattern: '\\S' }
-const date = { type: 'string', description: '本地日期 YYYY-MM-DD', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }
-const time = { type: 'string', description: '24 小时制 HH:mm', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' }
-const fields = { title, date, time, end: { ...time, description: '同日结束时间 HH:mm，按时长计算' } }
-const target = {
-  title: { ...title, description: '用户说出的原任务标题，去掉指代词和操作用语。仅按时间或指代定位时可省略。' },
-  date: { ...date, description: '原任务的本地日期 YYYY-MM-DD，按当前日期换算今天、明天等相对日期。' },
-  time: { ...time, description: '原任务开始时间 HH:mm，今晚十一点为 23:00。' },
-  end: { ...time, description: '用户明确给出的同日结束时间 HH:mm，与 time 一起传入，不能假设默认时长。' },
-  reference: {
-    type: 'string', enum: ['last', 'current', 'next'],
-    description: 'last 指本次对话上一次唯一查到或确认的任务，current 指正在进行的一项，next 指接下来最早的未完成日程。仅在有相应指代时填写。',
-  },
-}
-function define(description: string, properties: object, required: string[] = []) {
-  return { description, parameters: { type: 'object', properties, required, additionalProperties: false } }
-}
-
-const createTask = define(
-  '根据整理后的新事项生成一张待确认卡片。未说明日期默认今天，未指定时间则省略时间。不能用于取消或修改已有任务。', fields, ['title', 'date']
-)
-const registry = {
-  plan_find_tasks: define('用户要查看日程、搜索标题或了解完成状态时，按日期和标题关键词查询。结果仅在本机显示。执行操作时直接调用对应工具，无需先查。', { date, keyword: title }),
-  plan_create_task: createTask,
-  plan_create_tasks: define(
-    '一次新建多个时段的计划。按原顺序把每个时段分别放入 tasks，同名活动也不合并。每项填写标题、本地日期和用户给出的起止时间。仅用于新建，整组由用户确认。',
-    { tasks: { type: 'array', minItems: 2, items: createTask.parameters } }, ['tasks']
-  ),
-  plan_update_task: define(
-    '用户要改名、改期或调整时间时，按原完整标题和可选的原日期定位。只填写变化的字段。仅改开始时间会保留时长。完成状态使用专用工具。',
-    { originalTitle: title, originalDate: date, ...fields }, ['originalTitle']
-  ),
-  plan_schedule_today: define('用户要安排今天的工作时，按工作习惯为已有待办预排时间，避开固定日程。不能用于单项新建、改期或取消。', {}),
-  plan_cancel_task: define(
-    '用户说“取消会议”“会议取消”“这场会不开了”等，未明确要求删除或撤销完成标记时使用。本机读取唯一匹配任务的实际状态，未完成则提议删除，已完成则只撤销完成标记并保留日程。不要追问两者选哪一个。', target
-  ),
-  plan_delete_task: define('仅用于明确要求“删除”“删掉”“移除”一项任务，即使已完成也删除。普通的“取消会议”交给 plan_cancel_task。', target),
-  plan_complete_task: define('用户明确表示任务已做完或要求打勾时，保留原日程并标记完成。不能因时间已过就推断已完成。', target),
-  plan_reopen_task: define('仅在用户明确要取消完成标记、撤销勾选、恢复未完成时使用。始终保留日程，若原本未完成则无需操作。', target),
-} satisfies Record<PlanTool, ReturnType<typeof define>>
+import { batchFields, checkTarget, planToolRegistry as registry, toolDefinition, validDate, type AssistantReply, type PlanAction } from '../packages/shared/planActions.ts'
 
 const ajv = new Ajv()
 const validators = new Map(planTools.map(name => [name, ajv.compile(registry[name].parameters)]))
@@ -99,12 +59,12 @@ export function readToolCall(calls: unknown, allowed: AssistantTool[]): PlanActi
   if (name === 'plan_cancel_task' || taskOperations.includes(name)) checkTarget(args)
   if ((args.date && !validDate(args.date)) || (args.originalDate && !validDate(args.originalDate)))
     throw Error(invalid)
-  if (name === 'plan_update_task' && !Object.keys(fields).some(key => Object.hasOwn(args, key)))
+  if (name === 'plan_update_task' && !Object.keys(registry.plan_create_task.parameters.properties).some(key => Object.hasOwn(args, key)))
     throw Error('请说明要修改的内容。')
   return { name, args } as PlanAction
 }
 
-type Config = { url: string; model: string; key: string; fullArticle?: boolean }
+type Config = { url: string; model: string; effort?: Effort; key: string; fullArticle?: boolean }
 type Context = {
   workshop?: boolean
   active: string
@@ -115,9 +75,10 @@ type Context = {
   images?: string[]
   signal?: AbortSignal
   delta?: (text: string) => void
+  report?: Report
 }
 
-async function streamed(response: Response, emit: (text: string) => void) {
+async function streamed(response: Response, context?: Context) {
   let content = '', buffer = '', finish_reason = ''
   const tool_calls: { type: string; function: { name: string; arguments: string } }[] = []
   const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader()
@@ -135,9 +96,11 @@ async function streamed(response: Response, emit: (text: string) => void) {
       const choice = JSON.parse(data).choices?.[0]
       if (choice?.finish_reason) finish_reason = choice.finish_reason
       const delta = choice?.delta
+      if (typeof delta?.reasoning_summary === 'string')
+        context?.report?.({ type: 'summary', text: delta.reasoning_summary })
       if (typeof delta?.content === 'string') {
         content += delta.content
-        emit(delta.content)
+        context?.delta?.(delta.content)
       }
       for (const part of delta?.tool_calls ?? []) {
         if (part.index !== 0) throw Error('每次只能调用一个工具。')
@@ -198,10 +161,10 @@ export async function chat(config: Config, text: string, instructions?: string, 
         ...(config.key ? { Authorization: 'Bearer ' + config.key } : {}),
       },
       body: JSON.stringify({
-        model: config.model, messages, stream,
+        model: config.model, reasoning_effort: config.effort, messages, stream,
         ...(withTools && {
           tools: tools.map(tool => ({
-            type: 'function', function: typeof tool === 'string' ? { name: tool, ...registry[tool] } : tool,
+            type: 'function', function: toolDefinition(tool),
           })),
           tool_choice: 'auto',
         }),
@@ -226,10 +189,12 @@ export async function chat(config: Config, text: string, instructions?: string, 
     throw Error('模型拒绝了图片请求，请确认模型支持图片输入。')
   if (!response.ok) throw Error('模型请求失败 ' + response.status)
   const choice = response.headers.get('content-type')?.includes('text/event-stream')
-    ? await streamed(response, chunk => context?.delta?.(chunk))
+    ? await streamed(response, context)
     : ((await response.json()) as any).choices?.[0]
   if (config.fullArticle && choice?.finish_reason === 'length') throw Error('回复超出模型输出上限，请切换支持更长输出的模型。')
   const message = choice?.message
+  if (typeof message?.reasoning_summary === 'string')
+    context?.report?.({ type: 'summary', text: message.reasoning_summary })
   if (message?.tool_calls != null && !(Array.isArray(message.tool_calls) && !message.tool_calls.length))
     return { action: readToolCall(message.tool_calls, textOnly ? [] : tools) }
   if (typeof message?.content !== 'string' || !message.content.trim()) throw Error('模型返回的内容格式不正确')

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { addToDay, changeTag, copyPrevious, filters, initialFitness, move, parts, removeEntry } from '../local-apps/fitness/fitness.ts'
+import { addToDay, changeTag, copyPrevious, filters, initialFitness, move, parts, removeEntry } from '../apps/fitness/fitness.ts'
 import { week } from '../packages/shared/model.ts'
 
 test('跨年复制训练周，保留顺序、独立训练组和休息日，同日不重复添加', () => {

@@ -30,7 +30,48 @@ main {
 .app-view {
   position: relative;
 }
-.app-view > img {
+.app-view[data-split] {
+  display: flex;
+  padding: 0;
+  overflow: hidden;
+}
+.app-view[data-split="y"] {
+  flex-direction: column;
+}
+.split-pane {
+  position: relative;
+  flex-basis: 0;
+  overflow: hidden;
+}
+.split-divider {
+  display: grid;
+  place-items: center;
+  flex: 0 0 10px;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+.split-divider::before {
+  content: '';
+  width: 4px;
+  height: 40px;
+  border-radius: 4px;
+  background: currentColor;
+  opacity: 0.35;
+}
+[data-split="y"] > .split-divider {
+  cursor: row-resize;
+}
+[data-split="y"] > .split-divider::before {
+  width: 40px;
+  height: 4px;
+}
+.split-divider:is(:hover, :active, :focus-visible)::before {
+  background: var(--blue);
+  opacity: 1;
+}
+.app-view > img,
+.split-pane > img {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -188,6 +229,8 @@ dialog,
 .tab {
   position: relative;
   flex: none;
+  padding: 0;
+  gap: 0;
   border-radius: 11px;
   cursor: pointer;
   touch-action: none;
@@ -209,17 +252,22 @@ dialog,
 .tab.pulling {
   cursor: grabbing;
 }
-.tab.pulling::after {
-  content: '松开独立显示';
+.tab-member {
+  position: relative;
+  height: 100%;
+  padding: 0 12px;
+}
+.tab-member + .tab-member::before {
+  content: '';
   position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  border-radius: inherit;
-  background: var(--blue);
-  color: white;
-  font-size: 12px;
-  pointer-events: none;
+  left: 0;
+  width: 1px;
+  height: 14px;
+  background: currentColor;
+  opacity: 0.45;
+}
+.tab.live:has(.tab-member + .tab-member) button[aria-current] {
+  font-weight: 600;
 }
 .tab .r {
   gap: 8px;
@@ -228,14 +276,14 @@ dialog,
   max-width: 135px;
 }
 .tab .tab-pin,
-.tab button + button {
+.tab .tab-close {
   display: flex;
   margin-left: 6px;
 }
-.tab button + button {
+.tab .tab-close {
   color: #768299;
 }
-.tab button + button:hover {
+.tab .tab-close:hover {
   background: #dedfe5;
   border-radius: 3px;
 }
@@ -267,6 +315,35 @@ header .controls {
 .compose textarea::placeholder,
 .search input::placeholder {
   color: #778396;
+}
+.chat-reference {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, currentColor);
+  border-radius: 999px;
+  font-size: 13px;
+  line-height: 1.4;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.chat-reference .remove {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-right: -5px;
+  border-radius: 50%;
+}
+.chat-reference .remove:hover {
+  background: var(--menu-hover);
+}
+.chat-reference :focus-visible {
+  outline-offset: 0;
 }
 .hero {
   isolation: isolate;

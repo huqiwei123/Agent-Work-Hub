@@ -35,6 +35,15 @@ function setup(t) {
   const { id } = studio.publish(undefined, draft, art)
   return { ws, studio, draft, id, app: ws.bundles.get(id).info }
 }
+test('workshop accepts local code above 4 MiB and checks the byte limit before publishing', t => {
+  const { studio, draft, app } = setup(t)
+  const css = '/*' + '字'.repeat(2 * 1024 ** 2) + '*/'
+  const update = { ...draft, manifest: { ...draft.manifest, version: '2.0.0' }, css }
+  assert.throws(() => studio.publish(app, { ...update, css: css.repeat(6) }, art), /32 MiB/)
+  const { catalog } = studio.publish(app, update, art)
+  assert.deepEqual(catalog.issues, [])
+  assert.equal(studio.source(catalog.apps.find(item => item.id === app.id)).css, css)
+})
 test('workshop rejects official targets at every boundary and before model access', async t => {
   const { ws, studio, draft } = setup(t)
   const plan = ws.bundles.get('plan').info

@@ -52,7 +52,7 @@ export class Connections {
     delete c.encrypted
     return c
   }
-  save(input: Connection) {
+  save(input: Connection, restorePreset = false) {
     const c = this.resolve(input)
     const old = this.rows.find((r) => r.id === c.id)
     const changed =
@@ -60,7 +60,7 @@ export class Connections {
       old.kind !== c.kind ||
       old.path !== c.path ||
       (c.kind === 'api' && endpoint(old) !== endpoint(c))
-    if (changed) c.id = crypto.randomUUID()
+    if (changed && !(restorePreset && !old)) c.id = crypto.randomUUID()
     if (c.key && c.rememberKey) {
       if (
         !c.remember ||

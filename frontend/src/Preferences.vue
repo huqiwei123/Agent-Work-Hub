@@ -12,6 +12,7 @@ import ProfileEditor from './ProfileEditor.vue'
 import SettingsActions from './SettingsActions.vue'
 import AppSettings from './AppSettings.vue'
 import AppTransfer from './AppTransfer.vue'
+import SyncSettings from './SyncSettings.vue'
 import ModelSettings from './ModelSettings.vue'
 import { newConnection, type Connection } from '../../packages/shared/agent'
 
@@ -26,6 +27,7 @@ const pages: Record<Page, [string, string]> = {
   alerts: ['通知', 'bell'],
   model: ['模型连接', 'bot'],
   workspace: ['工作空间', 'folder'],
+  sync: ['数据同步', 'refresh'],
   apps: ['应用配置', 'store'],
   permissions: ['应用权限', 'shield'],
   data: ['数据管理', 'history'],
@@ -158,10 +160,12 @@ async function save(exit = false) {
       case 'general':
         localStorage.setItem('awh:general', JSON.stringify(data.general))
         s.general = { ...data.general }
+        await s.syncPreferences(true)
         break
       case 'appearance':
         localStorage.setItem('awh:appearance', JSON.stringify(data.appearance))
         s.appearance = { ...data.appearance }
+        await s.syncPreferences(true)
         break
       case 'habits':
         if (data.habits.start >= data.habits.end) throw Error('工作结束时间必须晚于开始时间')
@@ -462,6 +466,7 @@ async function save(exit = false) {
             @details="leave('activity')"
           />
           <AppSettings v-else-if="page === 'apps'" v-model:busy="busy" />
+          <SyncSettings v-else-if="page === 'sync'" v-model:busy="busy" />
           <SettingsActions v-else-if="!editable" :key="page" />
         </section>
       </div>

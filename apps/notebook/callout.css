@@ -1,0 +1,38 @@
+.note-callout {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 10px;
+  padding: .75em 1.35em 1em;
+  background: color-mix(in srgb, var(--callout-color) 12%, var(--paper));
+}
+.note-callout::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+  background: var(--callout-image) right center / auto min(100%, 126px) no-repeat;
+  opacity: .29;
+}
+.note-callout::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 0 auto;
+  pointer-events: none;
+  z-index: -1;
+  height: 100%;
+  aspect-ratio: 3.6;
+  max-width: min(100%, 560px);
+  background: var(--callout-photo) 90% 28% / cover;
+  mask-image: linear-gradient(to right, transparent, #0002 25%, #0009 78%, #000a);
+  opacity: .8;
+}
+.callout-title {
+  display: flex;
+  align-items: center;
+  gap: .45em;
+  color: color-mix(in srgb, var(--callout-color) 65%, light-dark(#101929, #fff));
+  font-weight: 650;
+  line-height: 1.5;
+}

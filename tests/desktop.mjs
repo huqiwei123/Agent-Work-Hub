@@ -1,5 +1,6 @@
 import { _electron as electron } from 'playwright-core'
 import { detach, dock } from './detach.mjs'
+import { verifySplit } from './split.mjs'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import assert from 'node:assert/strict'
@@ -7,7 +8,8 @@ import { createRequire } from 'node:module'
 import { createServer } from 'node:http'
 import { week } from '../packages/shared/model.ts'
 const require = createRequire(import.meta.url)
-const otherApps = ['灵感收集', '信息订阅', '灵感白板', '项目管理', '开发工具箱', '个人记账', 'X 订阅', '浏览器', '网页收藏', '密码箱']
+const otherApps = ['灵感收集', '信息订阅', '灵感白板', '项目管理', '开发工具箱', '个人记账', 'X 订阅', '浏览器', '网页收藏', '密码箱',
+  '每日周报', '健身计划', '番茄时钟', 'XMind']
 const officialApps = ['工作规划', '习惯打卡', '笔记本', ...otherApps]
 const otherWidgets = otherApps.flatMap(name => {
   if (name === 'X 订阅') return ['最新动态', 'X 订阅动态']
@@ -386,6 +388,11 @@ async function verifyModelPreferences() {
   try {
     const pref = page.locator('.prefs')
     const url = 'http://127.0.0.1:' + server.address().port + '/v1/chat/completions'
+    async function openConnections() {
+      await click('.workspace')
+      await click('#user-menu button:has-text("设置")')
+      await pref.locator('nav').getByText('模型连接').click()
+    }
     async function saveAndExit() {
       await click('.prefs form .primary')
       await pref.locator('fieldset:enabled .primary:disabled').waitFor()
@@ -403,8 +410,8 @@ async function verifyModelPreferences() {
     }
     await click('.tabs .tab:has-text("工作规划") button')
     await toggleRight()
-    await sideTab('AI 助手').click()
-    await click('[title=模型设置]')
+    await sideTab('日程管家').click()
+    await openConnections()
     const address = pref.getByLabel(/服务地址 Base URL|完整请求地址/)
     await address.fill('https://api.deepseek.com')
     await pref.getByLabel('模型名称').fill('deepseek-flash')
@@ -434,7 +441,7 @@ async function verifyModelPreferences() {
     const shared = await send(2)
     assert.deepEqual(shared.slice(1), [first[1], { role: 'assistant', content: '测试回复1' }, first[1]])
     assert.equal(shared[0].content, role + '\n回复风格：先给结论\n分步骤说明\n职业：产品设计师\n' + context)
-    await click('[title=模型设置]')
+    await openConnections()
     await pref.getByLabel(/服务地址 Base URL|完整请求地址/).fill(url + '-changed')
     await saveAndExit()
     assert.deepEqual(await send(3), first)
@@ -465,8 +472,10 @@ async function verifyModelPreferences() {
     assert.deepEqual(requests.at(-1).messages.slice(1), [{ role: 'user', content: normalized }])
     const message = page.locator('.message').last()
     assert.equal((await message.locator('.bubble').innerText()).trim(), original)
-    await message.locator('summary').click()
-    await message.getByText('整理后　' + normalized).waitFor()
+    const creation = message.locator('.tool-call').filter({ hasText: 'plan_create_task' })
+    await creation.locator('summary').click()
+    await creation.locator('.branch').getByText(normalized, { exact: true }).waitFor()
+    await creation.getByText('尚未写入工作规划').waitFor()
     assert.ok(!JSON.stringify(requests).includes('本地保存验证'))
     assert.equal(await page.getByText('已添加，不应展示这条回复').count(), 0)
     assert.equal(await planner.getByText('会议', { exact: true }).count(), 0)
@@ -651,6 +660,38 @@ async function checkPlanCalendar(view, theme) {
   const errors = (await view.consoleMessages()).filter((m) => m.type() === 'error')
   assert.deepEqual(errors.map((m) => m.text()), [])
 }
+async function checkRightResize(view, sidebar) {
+  const handle = sidebar.getByRole('separator', { name: '调整右侧栏宽度' })
+  const width = async () => Math.round((await sidebar.boundingBox()).width)
+  const initial = await width()
+  const appWidth = await view.evaluate(() => innerWidth)
+  async function drag(dx) {
+    const box = await handle.boundingBox()
+    await handle.hover()
+    await page.mouse.down()
+    await page.mouse.move(box.x + box.width / 2 + dx, box.y + box.height / 2, { steps: 8 })
+    await page.mouse.up()
+  }
+  await drag(-64)
+  assert.equal(await width(), initial + 64)
+  await view.waitForFunction(w => Math.abs(innerWidth - w) < 2, appWidth - 64)
+  await sideTab('日程管家').click()
+  assert.equal(await width(), initial + 64)
+  await sideTab('待安排').click()
+  await toggleRight()
+  await toggleRight()
+  assert.equal(await width(), initial + 64)
+  await drag(-400)
+  const limit = Math.min(640, Math.floor((await page.locator('.work').boundingBox()).width / 2))
+  assert.equal(await width(), limit)
+  await drag(limit - 200)
+  assert.equal(await width(), 320)
+  await handle.press('ArrowLeft')
+  assert.equal(await width(), 336)
+  await handle.dblclick()
+  assert.equal(await width(), initial)
+  await view.waitForFunction(w => innerWidth === w, appWidth)
+}
 async function checkPlanScheduling(view) {
   const mode = name => view.getByRole('group', { name: '日程视图' }).getByRole('button', { name, exact: true })
   const columns = view.locator('.column')
@@ -674,6 +715,7 @@ async function checkPlanScheduling(view) {
   await toggleRight()
   await sideTab('待安排').click()
   await view.waitForFunction(width => innerWidth < width, fullWidth)
+  await checkRightResize(view, sidebar)
   const backlog = sidebar.getByRole('tabpanel', { name: '待安排' })
   assert.equal(await backlog.getByText('已完成', { exact: true }).count(), 0)
   await backlog.getByTitle('添加待办').click()
@@ -1048,8 +1090,14 @@ async function verifyTabMenu() {
   const titles = () => page.locator('header .tab .cut').allTextContents()
   async function move(name, target, side, cancel = false) {
     const box = await tab(target).boundingBox()
-    await tab(name).locator('.app-icon').hover()
+    await tab(name).locator(side === 'before' ? '.cut' : '.app-icon').hover()
     await page.mouse.down()
+    if (side === 'before' && !cancel) {
+      // Keep sorting even when Chromium releases capture over a different tab.
+      const start = await tab(name).boundingBox()
+      await page.mouse.move(start.x + 12, start.y + start.height / 2)
+      await tab(name).locator('.tab-member').evaluate(el => el.releasePointerCapture(1))
+    }
     await page.mouse.move(box.x + (side === 'before' ? 5 : box.width - 5), box.y + box.height / 2, { steps: 8 })
     await page.locator('header .tab.' + side).filter({ hasText: target }).waitFor()
     if (cancel) await page.keyboard.press('Escape')
@@ -1091,7 +1139,9 @@ async function verifyTabMenu() {
   await move(last, order.at(-2), 'after')
   assert.deepEqual(await titles(), order)
   assert.equal(await page.locator('header .tab.live .cut').innerText(), '工作规划')
+  await verifySplit(app, page, '组件时钟')
   const windowId = await detach(app, page, '习惯打卡')
+  assert.equal(await page.locator('.split-divider').count(), 0)
   assert.equal(await page.locator('header .tab.live .cut').innerText(), '工作规划')
   await dock(app, page, windowId, '习惯打卡')
   await pin.waitFor()
@@ -1123,6 +1173,17 @@ async function verifyTabMenu() {
   await page.getByLabel('关闭习惯打卡').waitFor()
   await tab('习惯打卡').locator('.cut').click()
   await select('习惯打卡', '关闭所有标签页')
+  await page.locator('.hero').waitFor()
+  assert.deepEqual(await titles(), [])
+
+  await go('工作规划')
+  await go('习惯打卡')
+  const area = await page.locator('.app-view').boundingBox()
+  await tab('工作规划').locator('.cut').hover()
+  await page.mouse.down()
+  await page.mouse.move(area.x + 30, area.y + area.height / 2, { steps: 8 })
+  await page.mouse.up()
+  await page.getByLabel('关闭分屏标签页').click()
   await page.locator('.hero').waitFor()
   assert.deepEqual(await titles(), [])
 }
@@ -1961,9 +2022,9 @@ try {
   assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
   await toggleRight()
   await checkGlass(sideTab('待安排'))
-  assert.deepEqual(await page.locator('#right-sidebar [role=tab]').allInnerTexts(), ['待安排', 'AI 助手'])
+  assert.deepEqual(await page.locator('#right-sidebar [role=tab]').allInnerTexts(), ['待安排', '日程管家'])
   await sideTab('待安排').press('ArrowRight')
-  await checkGlass(sideTab('AI 助手'))
+  await checkGlass(sideTab('日程管家'))
   const draftInput = page.locator('#right-sidebar textarea')
   await draftInput.fill('未发送的草稿')
   await go('工作台')
@@ -1975,7 +2036,7 @@ try {
   await cardAction('工作规划', '打开').click()
   assert.equal(await page.locator('.tab').getByText('工作规划').count(), 1)
   assert.equal(await toggle.getAttribute('aria-expanded'), 'true')
-  await sideTab('AI 助手').click()
+  await sideTab('日程管家').click()
   assert.equal(await draftInput.inputValue(), '未发送的草稿')
   await draftInput.fill('')
   await sideTab('待安排').click()
@@ -2014,7 +2075,7 @@ try {
       tabs.at(-1).right < drawer.right && list.scrollWidth === list.clientWidth
   }))
   await shot('right-sidebar')
-  await sideTab('AI 助手').click()
+  await sideTab('日程管家').click()
   await click('button:has-text("帮我安排今天")')
   await shot('planner')
   if (await page.locator('.chatcard .primary').count()) {
@@ -2466,7 +2527,7 @@ try {
   await shot('upload-guide-small')
   await page.getByRole('button', { name: '前往应用市场' }).click()
   const sample = join(root, '我的便签.js')
-  writeFileSync(sample, guideScript)
+  writeFileSync(sample, '/*' + 'a'.repeat(6 * 1024 ** 2) + '*/\n' + guideScript)
   const search = page.getByPlaceholder('搜索应用', { exact: true })
   const marketList = page.getByRole('region', { name: '应用列表', exact: true })
   const marketPositions = () => page.locator('.market .titlebar, .market .meet, .market .switch, .market .shelf')
@@ -2601,7 +2662,7 @@ try {
   await config.getByLabel('长休息').fill('18')
   await config.getByRole('button', { name: '保存' }).click()
   await config.locator('button:disabled').waitFor()
-  assert.equal(await sideTab('AI 助手').count(), 0)
+  assert.equal(await page.locator('#right-tab-assistant').count(), 0)
   await toggleRight()
   await toggleRight()
   assert.equal(await cycles.inputValue(), '3')

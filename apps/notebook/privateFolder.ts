@@ -40,7 +40,7 @@ export function notebookStorage(book: Book, write: (rows: Book[]) => Promise<boo
       if (index < 0) throw Error('文档已变化，请重新打开')
       source.splice(index, 1)
       const target = incoming ? hidden : notes
-      target.push({ ...item, folder: destination ?? '', day: undefined, changed: Date.now() })
+      target.push({ ...item, folder: destination ?? '', folderOrder: undefined, day: undefined, changed: Date.now() })
     }
     const sealed = await sealJSON(folder, { notes: hidden })
     const current = destination !== undefined ? item!.id : item?.id === book.current ? '' : book.current

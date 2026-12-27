@@ -10,13 +10,22 @@
 }
 body {
   color: var(--ink);
-  font: 14px/1.48 -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --note-fallback: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font: 14px/1.48 var(--note-fallback);
 }
 button { transition: background-color .15s, color .15s }
 button:disabled { opacity: .33 }
 small { font-size: 12px; color: var(--muted) }
 .notebook { height: 100vh; display: flex; overflow: hidden; user-select: none }
-.notebook main { background: var(--paper); position: relative; display: flex; flex-direction: column }
+.notebook main {
+  --cover-height: clamp(140px, min(19vw, 24vh), 222px);
+  --ribbon-height: 54px;
+  container-type: inline-size;
+  background: var(--paper);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
 .square {
   flex: none;
   display: grid;
@@ -29,18 +38,33 @@ small { font-size: 12px; color: var(--muted) }
 .square:hover, .links button[aria-pressed=false]:hover, .bin:hover, .places button:hover { background: var(--hover); color: var(--ink) }
 .square.blue { color: var(--blue) }
 .library {
+  position: relative;
   flex: none;
-  width: clamp(206px, 20vw, 245px);
   display: flex;
   flex-direction: column;
   background: var(--bar);
   border-right: 1px solid var(--border);
   padding: 0 12px 12px;
 }
+.library-resize {
+  position: absolute;
+  inset: 0 -5px 0 auto;
+  z-index: 2;
+  width: 9px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.library-resize:is(:hover, :active, :focus-visible)::before {
+  content: '';
+  position: absolute;
+  inset: 0 3px;
+  background: var(--blue);
+}
 .library-top { height: 58px; gap: 9px; margin: 0 1px 0 7px; font-size: 16px }
 .library-top strong { font-weight: 630 }
 .finder {
   height: 32px;
+  cursor: text;
   gap: 7px;
   color: var(--muted);
   margin: 1px 4px 15px;
@@ -50,7 +74,16 @@ small { font-size: 12px; color: var(--muted) }
   font-size: 13px;
 }
 .finder:focus-within { box-shadow: 0 0 0 2px var(--blue) }
-.finder input:not([type]) { flex: 1; background: none; border: 0; padding: 0; color: var(--ink); outline: 0 }
+.finder input:not([type]) {
+  flex: 1;
+  height: 100%;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  color: var(--ink);
+  outline: 0;
+}
 .library-body { flex: 1; overflow: hidden auto; margin: 0 -8px; padding: 3px 8px 15px }
 .links {
   --glass-radius: 9px;
@@ -77,6 +110,46 @@ small { font-size: 12px; color: var(--muted) }
   margin: 18px 0 4px;
 }
 .library .subhead { padding: 0 4px 0 11px }
+.folder-head { position: relative; border-radius: 9px }
+.folder-head > .sp { min-width: 0; gap: 8px; padding-right: 11px; height: 36px; font-weight: 480 }
+.folder-head > [aria-pressed=true] { color: var(--blue); font-weight: 600 }
+.folder-head .folder-add { position: absolute; right: 4px; width: 26px; height: 26px; opacity: 0; pointer-events: none }
+.folder-head:is(:hover, :focus-within) .folder-add { opacity: 1; pointer-events: auto }
+.folder-head:is(:hover, :focus-within):has(.folder-add) small { visibility: hidden }
+.folder-head:has(.folder-add) small { min-width: 13px; text-align: end }
+.folder-toggle { display: grid; place-items: center; width: 24px; height: 32px; color: var(--muted) }
+.folder-head:hover, .folder-files button:hover { background: var(--hover) }
+.folder-files { position: relative; margin-top: -3px; padding: 3px 0 4px calc(var(--branch) + 9px) }
+.folder-files::before { content: ''; position: absolute; inset: 3px auto 4px var(--branch); border-left: 1px solid var(--border) }
+.folder-head.drop-target + .folder-files { background: color-mix(in srgb, var(--blue) 7%, transparent); border-radius: 9px }
+.folder-head.drop-target + .folder-files::before { border-color: var(--blue) }
+.folder-files > small { display: block; padding: 6px 8px }
+.folder-files button { width: 100%; gap: 8px; padding: 0 8px; height: 32px; font-size: 13px; border-radius: 7px }
+.folder-files button[aria-current=true] { background: color-mix(in srgb, var(--blue) 12%, transparent); color: var(--blue) }
+.folder-files img { width: 17px; height: 19px; object-fit: cover; border-radius: 4px }
+.note-before, .note-after { position: relative }
+.note-before::after, .note-after::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  inset: 0 0 auto;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--blue);
+}
+.note-after::after { inset: auto 0 0 }
+.gallery .note-before::after, .gallery .note-after::after { width: 3px; height: 100%; inset: 0 auto 0 0 }
+.gallery .note-after::after { inset: 0 0 0 auto }
+.folder-row.dragging { opacity: .45 }
+.links:has(.dragging) .folder-row::after { content: ''; position: absolute; inset: -2px 3px }
+.folder-row.before::after { border-top: 2px solid var(--blue) }
+.folder-row.after::after { border-bottom: 2px solid var(--blue) }
+.folder-head.drop-target, .folder-row.inside {
+  background: color-mix(in srgb, var(--blue) 12%, transparent);
+  box-shadow: inset 0 0 0 1.5px var(--blue);
+  color: var(--blue);
+}
+.notebook [draggable=true]:active, .block-grip:active { cursor: grabbing }
 .recent > button { gap: 10px; font-size: 13px; font-weight: 430; min-height: 37px }
 .recent img { width: 22px; height: 24px; object-fit: cover; border-radius: 5px; box-shadow: 0 1px 3px var(--shade) }
 .recent svg { margin: 0 2px; color: var(--muted) }
@@ -84,7 +157,7 @@ small { font-size: 12px; color: var(--muted) }
   flex: none;
   gap: 6px;
   padding: 0 clamp(14px, 2vw, 30px);
-  height: 54px;
+  height: var(--ribbon-height);
   color: light-dark(#666e7c, #bac1cd);
   font-size: 13px;
 }
@@ -98,13 +171,27 @@ small { font-size: 12px; color: var(--muted) }
 .starred svg { fill: currentColor }
 .menu-panel { color: var(--ink) }
 .menu-panel > button { width: 100%; display: flex; align-items: center; gap: 10px; font-size: 14px }
-.menu-panel[popover]:is(.appearance, .options) {
+.menu-panel[popover]:is(.appearance, .options, .tag-panel) {
   inset: 48px 18px auto auto;
   max-height: calc(100vh - 58px);
   margin: 0;
   width: 186px;
 }
 .menu-panel[popover].appearance { width: min(332px, 100vw - 36px); padding: 18px }
+#split-picker {
+  position-anchor: auto;
+  inset: calc(anchor(bottom) + 7px) auto auto clamp(10px, anchor(left), 100vw - 322px);
+  width: min(312px, 100vw - 20px);
+  margin: 0;
+}
+#split-picker .finder { margin: 5px 5px 9px }
+.pane-choices { overflow: auto; max-height: min(390px, 100vh - 170px) }
+.pane-choices button { width: 100%; gap: 10px; padding: 7px 9px; border-radius: 9px; text-align: left }
+.pane-choices button:is(:hover, :focus-visible) { background: var(--menu-hover) }
+.pane-choices img { width: 36px; height: 32px; border-radius: 6px; object-fit: cover }
+.pane-choices svg { margin: 0 9px; color: var(--muted) }
+.pane-choices small { display: block; margin-top: 2px }
+.pane-choices > small { padding: 16px; text-align: center }
 .appearance strong { font-size: 16px }
 .appearance .subhead { margin-top: 12px }
 .appearance > button { margin-top: 12px }
@@ -138,14 +225,122 @@ small { font-size: 12px; color: var(--muted) }
   box-shadow: inset 0 0 0 1px var(--border);
 }
 .swatches img { width: 100%; height: 100%; object-fit: cover; position: absolute }
+.swatches .match-cover { flex: 0 0 60px; isolation: isolate; font-size: 12px }
+.match-cover img { z-index: -1; opacity: .32 }
 .swatches [aria-pressed=true], .cover-tools label:focus-within { outline: 2px solid var(--blue); outline-offset: 1px }
 .notebook .viewtoggle { flex: none; background: var(--hover); font-size: 13px; --glass-radius: 7px }
 .viewtoggle button { flex: 1; text-align: center }
+.font-row { gap: 8px }
+.font-row .font-picker { flex: 1; font-size: 13px }
+.size-row { margin-top: 12px; gap: 14px }
 [data-paper='默认'] { --paper: light-dark(#fff, #23252a) }
 [data-paper='暖白'] { --paper: light-dark(#fdf8ed, #2d2a24) }
 [data-paper='薄荷'] { --paper: light-dark(#eef8f4, #1a2d2b) }
 [data-paper='晴蓝'] { --paper: light-dark(#f0f6fe, #1e2837) }
 [data-paper='丁香'] { --paper: light-dark(#f7f3fe, #2c2637) }
+.note-pages:not(.side-by-side), .note-pages:not(.side-by-side) .note-pane { display: contents }
+.note-pages.side-by-side {
+  flex: 1;
+  display: grid;
+  min-height: 0;
+  grid-template-columns: clamp(min(270px, 40%), var(--split), max(100% - 270px, 60%)) 1px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  border-top: 1px solid var(--border);
+}
+.side-by-side .note-pane {
+  --ribbon-height: 40px;
+  --cover-height: clamp(104px, 13vw, 164px);
+  position: relative;
+  isolation: isolate;
+  container-type: inline-size;
+  background: var(--paper);
+  display: flex;
+  flex-direction: column;
+  overflow: clip;
+}
+.side-by-side .note-pane.selected { z-index: 1 }
+@container (max-width: 750px) {
+  .side-by-side .note-pane.selected { z-index: 2 }
+}
+.pane-bar {
+  flex: none;
+  height: var(--ribbon-height);
+  gap: 8px;
+  padding: 0 10px 0 14px;
+  font-size: 13px;
+  color: var(--muted);
+  box-shadow: inset 0 -1px var(--border);
+}
+.selected .pane-bar { color: var(--blue); box-shadow: inset 0 -2px currentColor }
+.pane-bar .sp { gap: 7px; min-width: 0; height: 100%; font-weight: 540 }
+.pane-bar img { width: 20px; height: 20px; border-radius: 5px; object-fit: cover }
+.pane-divider {
+  grid-area: 1 / 2;
+  z-index: 1;
+  width: 9px;
+  margin-left: -4px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.pane-divider::before { content: ''; display: block; margin: auto; height: 100%; width: 1px; background: var(--border) }
+.pane-divider:is(:hover, :active, :focus-visible)::before { width: 3px; background: var(--blue) }
+.side-by-side .hero-cover { margin-bottom: 19px }
+.notebook .side-by-side article textarea { font-size: calc(clamp(24px, 6cqw, 34px) * var(--note-scale)) }
+@container (max-width: 540px) {
+  .side-by-side .note-pane article { width: calc(100% - 54px) }
+  .side-by-side .tiptap, .side-by-side .tiptap [data-columns] { grid-template-columns: minmax(0, 1fr); column-gap: 0 }
+  .side-by-side .tiptap [data-columns] { gap: 8px }
+  .side-by-side .note-find { right: 6px; width: calc(100% - 12px) }
+  .side-by-side .note-find .square { width: 24px }
+}
+:is(main[data-paper], .note-pane):has(.paper-wash) {
+  isolation: isolate;
+  --muted: light-dark(#596375, #bac1cd);
+  --scene-height: calc(var(--cover-height) + var(--scene-extra, 190px) + var(--journal-offset, 0px));
+}
+.note-pane:has(.journal) { --journal-offset: 68px }
+.note-pane:has(.hero-cover img[data-cover=nap]) { --focus: 78%; --scene-extra: 130px }
+.note-pane:has(.hero-cover img[data-cover=midnight]) { --focus: 64%; --scene-extra: 150px }
+.paper-tint, .paper-wash {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: var(--scene-height);
+  pointer-events: none;
+}
+.paper-tint {
+  z-index: -2;
+  height: 100%;
+  object-fit: cover;
+  object-position: center var(--focus, 50%);
+  clip-path: inset(0);
+  filter: blur(52px) saturate(1.2);
+  mask-image: linear-gradient(transparent calc(var(--scene-height) - 110px), #000 var(--scene-height));
+  opacity: .14;
+}
+.paper-wash {
+  z-index: -1;
+  mask-image: linear-gradient(transparent, #000 80px, #000 calc(100% - 110px), transparent 99%),
+    linear-gradient(to right, transparent calc(var(--gutter) - 88px), #0008 var(--gutter),
+      #000 calc(100% - var(--gutter)), transparent calc(100% - var(--gutter) + 88px));
+  mask-composite: intersect;
+  opacity: .32;
+}
+[data-awh-theme=dark] .paper-wash { opacity: .24 }
+/* The rounded opening scrolls over the same fixed picture as the paper. */
+[data-paper='随封面'] .hero-cover { clip-path: inset(0 round 15px) }
+.cover-window { display: block; height: 100% }
+[data-paper='随封面'] .cover-window {
+  position: absolute;
+  inset: 0;
+  clip-path: inset(var(--ribbon-height) 0 0);
+  pointer-events: none;
+}
+[data-paper='随封面'] .hero-cover img {
+  position: absolute;
+  height: var(--cover-height);
+  -webkit-box-reflect: above var(--reflection-offset);
+}
 [data-font='衬线'] { font-family: Georgia, 'Songti SC', SimSun, serif }
 [data-font='等宽'] { font-family: Menlo, Consolas, monospace }
 .page-scroll { flex: 1; overflow: auto; overscroll-behavior: contain; scroll-padding: 30px 0 110px }
@@ -158,15 +353,13 @@ article.wide, .collection { width: min(1120px, 100% - 76px) }
 .journal { gap: 12px; color: var(--blue); margin-bottom: 14px }
 .hero-cover {
   width: 100%;
-  height: clamp(140px, min(19vw, 24vh), 222px);
+  height: var(--cover-height);
   display: block;
   overflow: hidden;
   border-radius: 15px;
   margin-bottom: 27px;
 }
-.hero-cover img { width: 100%; height: 100%; object-fit: cover }
-.hero-cover img[data-cover=nap] { object-position: center 78% }
-.hero-cover img[data-cover=midnight] { object-position: center 64% }
+.hero-cover img { width: 100%; height: 100%; object-fit: cover; object-position: center var(--focus, 50%); overflow: visible }
 article:not(:has(.hero-cover, .journal)) { padding-top: 7vh }
 .notebook article textarea {
   width: 100%;
@@ -176,7 +369,7 @@ article:not(:has(.hero-cover, .journal)) { padding-top: 7vh }
   padding: 0;
   background: none;
   border-radius: 0;
-  font-size: clamp(29px, 3.45vw, 38px);
+  font-size: calc(clamp(29px, 3.45vw, 38px) * var(--note-scale));
   font-weight: 720;
   line-height: 1.32;
   resize: none;
@@ -187,8 +380,32 @@ article:not(:has(.hero-cover, .journal)) { padding-top: 7vh }
 }
 article textarea::placeholder, .blank .tiptap > p:first-child::before { color: var(--muted); opacity: .64 }
 .writing { position: relative; user-select: text }
+.note-find {
+  position: absolute;
+  top: var(--ribbon-height);
+  right: 14px;
+  z-index: 5;
+  width: min(390px, 100% - 28px);
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 15px;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--paper) 94%, transparent);
+  backdrop-filter: blur(24px);
+  box-shadow: 0 8px 26px var(--shade), 0 2px 5px var(--shade);
+  font: 13px/1.5 var(--note-fallback);
+}
+.note-find > .r { gap: 3px }
+.note-find .finder { min-width: 0; margin: 0 4px; height: 30px }
+.note-find [role=status] { white-space: nowrap; font-size: 12px; font-variant-numeric: tabular-nums }
+.note-find .replace-row { padding-left: 33px; margin-top: 8px }
+.replace-row button { flex: none; padding: 5px 8px; border-radius: 7px; color: var(--blue) }
+.replace-row button:enabled:hover { background: var(--hover) }
+.page-scroll:has(.note-find) { scroll-padding-top: 100px }
+.tiptap .find-hit { background: light-dark(#ffe58a, #725716); color: light-dark(#352609, #fff6c8); border-radius: 3px }
+.tiptap .find-current { background: #ffad4a; color: #2e1903; outline: 1px solid #dc7b0b }
 .tiptap {
-  font-size: 16px;
+  font-size: calc(16px * var(--note-scale));
   line-height: 1.8;
   letter-spacing: .1px;
   display: grid;
@@ -205,26 +422,71 @@ article textarea::placeholder, .blank .tiptap > p:first-child::before { color: v
 .tiptap > * { grid-column: 1 / -1; margin: 4px 0; min-width: 0 }
 .tiptap [data-columns] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 30px }
 .tiptap [data-column] { min-width: 0; display: flex; flex-direction: column; gap: 8px }
-.column-drop {
+.tiptap [data-column] > :is(ul, ol) { margin-block: 0 }
+.column-drop, .block-drop {
   position: absolute;
   pointer-events: none;
-  width: 3px;
-  translate: -50%;
   border-radius: 2px;
   background: var(--blue);
   z-index: 11;
 }
-.writing:has(> .column-drop) > :is(.prosemirror-dropcursor-block, .prosemirror-dropcursor-inline) { display: none }
+.column-drop { width: 3px; translate: -50% }
+.block-drop { height: 2px; translate: 0 -50% }
+/* Include the handle gutter in the editor's hover and drop area. */
+.tiptap::before {
+  content: '';
+  position: absolute;
+  inset: 0 100% 0 -28px;
+  cursor: default;
+}
+.writing:has(> .column-drop, > .block-drop, .block-grip[data-dragging=true]) > :is(.prosemirror-dropcursor-block, .prosemirror-dropcursor-inline) { display: none }
 .tiptap p { min-height: 1.8em }
 .tiptap :is(h1,h2,h3) { margin: 23px 0 7px; font-weight: 670; line-height: 1.4; letter-spacing: -.3px }
-.tiptap h1 { font-size: 28px }
-.tiptap h2 { font-size: 22px }
-.tiptap h3 { font-size: 18px }
+.tiptap h1 { font-size: calc(28px * var(--note-scale)) }
+.tiptap h2 { font-size: calc(22px * var(--note-scale)) }
+.tiptap h3 { font-size: calc(18px * var(--note-scale)) }
 .tiptap :is(h1,h2,h3):first-child { margin-top: 5px }
 .blank .tiptap > p:first-child::before { content: '开始书写，或输入 / 插入内容'; float: left; height: 0; pointer-events: none }
 .tiptap mark { color: inherit; border-radius: 4px; padding: 1px 2px; background: light-dark(#ffedab, #856822) }
 .tiptap blockquote { border-left: 3px solid var(--blue); padding: 4px 16px; color: color-mix(in srgb, var(--ink) 78%, var(--muted)) }
-.tiptap code { font: 14px/1.7 Menlo, Consolas, monospace; background: var(--hover); padding: 2px 5px; border-radius: 5px }
+.callout-title span { display: contents }
+.callout-title svg { width: 1em; height: 1em }
+.callout-body { margin-top: .75em }
+.callout-body > * { margin: .4em 0 0 }
+.callout-body > :first-child { margin-top: 0 }
+.tiptap code { font: calc(14px * var(--note-scale))/1.7 Menlo, Consolas, monospace; background: var(--hover); padding: 2px 5px; border-radius: 5px }
+.tiptap .tableWrapper { min-width: 0; overflow-x: auto; margin-block: 12px }
+:is(.tiptap, .ai-table) table {
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  overflow: hidden;
+  font-size: calc(15px * var(--note-scale, 1));
+}
+:is(.tiptap, .ai-table) :is(th, td) { position: relative; padding: 7px 12px; vertical-align: top; text-align: left }
+:is(.tiptap, .ai-table) :is(th, td):not(:last-child) { border-right: 1px solid var(--border) }
+:is(.tiptap, .ai-table) tr:not(:last-child) > * { border-bottom: 1px solid var(--border) }
+:is(.tiptap, .ai-table) th { background: var(--hover); font-weight: 630 }
+:is(.tiptap, .ai-table) a { color: var(--blue); text-underline-offset: 3px; cursor: pointer }
+.tiptap .selectedCell { background: color-mix(in srgb, var(--blue) 14%, transparent) }
+.tiptap :is(td, th):has(.column-resize-handle) { box-shadow: inset -2px 0 var(--blue) }
+.tiptap.resize-cursor { cursor: col-resize }
+#table-actions {
+  position-anchor: auto;
+  position-area: top;
+  inset: auto;
+  margin: 10px;
+  width: 182px;
+  max-height: stretch;
+  overscroll-behavior: contain;
+}
+#table-actions button:nth-child(3n+4) { margin-top: 9px; position: relative }
+#table-actions button:nth-child(3n+4)::before {
+  content: ''; position: absolute; top: -5px; left: 8px; right: 8px; height: 1px; background: var(--border);
+}
 .code-block { background: var(--hover); border-radius: 12px; padding: 7px 16px 14px }
 .code-tools {
   display: flex;
@@ -261,6 +523,7 @@ article textarea::placeholder, .blank .tiptap > p:first-child::before { color: v
   background: color-mix(in srgb, var(--blue) 12%, transparent);
 }
 .code-tools button { display: grid; place-items: center; min-width: 28px; height: 28px; border-radius: 7px; white-space: nowrap }
+.code-tools button:first-child { color: var(--blue); padding: 0 7px; margin-right: auto }
 .code-tools button:hover { color: var(--ink); background: var(--hover) }
 .code-tools button[title='已复制'] { color: light-dark(#137352, #88d8ab) }
 .code-block pre { margin: 0; white-space: pre-wrap }
@@ -277,7 +540,7 @@ article textarea::placeholder, .blank .tiptap > p:first-child::before { color: v
 .tiptap ul[data-type=taskList] { padding-left: 0 }
 .tiptap ul[data-type=taskList] > li { list-style: none; display: flex; gap: 11px; margin-bottom: 6px }
 .tiptap li > div { flex: 1; min-width: 0 }
-.tiptap li > label { display: flex; padding-top: 5px }
+.tiptap li > label { display: flex; padding-top: calc(.9em - 9px) }
 .notebook input[type=checkbox] {
   appearance: none;
   width: 18px;
@@ -302,28 +565,13 @@ article textarea::placeholder, .blank .tiptap > p:first-child::before { color: v
 [data-node=photo] { width: fit-content; max-width: 100%; border-radius: 12px }
 [data-node=photo] [data-resize-wrapper] { min-width: 0 }
 .photo { display: block; max-width: 100%; border-radius: 12px }
-.photo-resize {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: min(14px, 33%);
-  opacity: 0;
-}
+.photo[data-annotation] { box-shadow: 0 0 0 2px #dcaa45 }
+.tiptap span[data-annotation] { background-color: #f3bc422d; box-shadow: inset 0 -2px #dfaa40bf }
+.photo-resize { width: 14px; height: min(14px, 33%) }
 .photo-resize:is([data-resize-handle=left], [data-resize-handle=right]) { height: auto; cursor: ew-resize }
 .photo-resize:is([data-resize-handle=top], [data-resize-handle=bottom]) { width: auto; cursor: ns-resize }
 .photo-resize:is([data-resize-handle=top-left], [data-resize-handle=bottom-right]) { cursor: nwse-resize }
 .photo-resize:is([data-resize-handle=top-right], [data-resize-handle=bottom-left]) { cursor: nesw-resize }
-.photo-resize::after {
-  content: '';
-  width: min(36px, 50%);
-  height: min(36px, 50%);
-  border: 1.5px solid white;
-  border-radius: 6px;
-  background: var(--blue);
-  box-shadow: 0 1px 5px #0004;
-}
-[data-node=photo]:is(:hover, .ProseMirror-selectednode, [data-resize-state=true]) .photo-resize { opacity: 1 }
 .page-card {
   border-radius: 14px;
   min-height: clamp(107px, 14vh, 148px);
@@ -348,7 +596,9 @@ article textarea::placeholder, .blank .tiptap > p:first-child::before { color: v
 .page-card b { font-size: 17px; font-weight: 460 }
 .page-card:hover { filter: brightness(1.05); box-shadow: 0 3px 14px var(--shade) }
 .ProseMirror-selectednode { outline: 2px solid var(--blue); outline-offset: 2px }
-.block-grip { width: 26px; height: 28px; cursor: grab; display: grid; place-items: center; border-radius: 7px }
+.tiptap li.ProseMirror-selectednode { outline: none; border-radius: 5px; background: color-mix(in srgb, var(--blue) 12%, transparent) }
+.block-grip { width: 26px; height: 28px; display: grid; place-items: center; border-radius: 7px }
+.block-grip[data-item=listItem] { translate: -24px 0 }
 .block-grip::before { content: ''; width: 10px; height: 15px; background: radial-gradient(circle, var(--muted) 1.2px, transparent 1.5px) 0 0/5px 5px }
 .block-grip:hover { background: var(--hover) }
 .format-bar {
@@ -368,11 +618,19 @@ article textarea::placeholder, .blank .tiptap > p:first-child::before { color: v
   overflow: auto;
   scrollbar-width: none;
 }
-.format-bar button { flex: none; width: 32px; height: 32px; display: grid; place-items: center; border-radius: 9px; font: 16px Arial }
+.format-bar button { min-width: 26px; width: 32px; height: 32px; display: grid; place-items: center; border-radius: 9px; font: 16px Arial }
+.format-bar .ai-trigger { flex: none }
 .format-bar button:hover, .format-bar button[aria-pressed=true] { background: var(--hover); color: var(--blue) }
 .format-bar i { height: 16px; width: 1px; background: var(--border); margin: 0 3px }
-@media (max-width: 810px) {
-  .format-bar button { width: 29px }
+@container (max-width: 602px) {
+  .format-bar { width: 300px; flex-wrap: wrap; justify-content: center; max-width: calc(100% - 12px) }
+  .format-bar i { display: none }
+  .format-bar button:not(.ai-trigger) { width: clamp(26px, 10cqw - 2px, 29px) }
+}
+@container (max-width: 300px) {
+  .side-by-side .note-pane article { width: calc(100% - 40px) }
+  .side-by-side .format-bar { position: fixed; max-width: calc(100vw - 12px) }
+  .side-by-side .note-find { position: fixed; top: 100px; right: 10px; width: min(390px, 100vw - 20px) }
 }
 .bold { font-weight: 700 }
 .italic { font: italic 20px Georgia }
@@ -381,9 +639,42 @@ article textarea::placeholder, .blank .tiptap > p:first-child::before { color: v
 .slash { position: fixed; width: 218px; z-index: 5; overflow: auto; max-height: min(320px, 42vh) }
 .slash [aria-selected=true] { background: var(--menu-hover) }
 .slash span { width: 25px; text-align: center; font-weight: 600; font-size: 13px; color: var(--muted) }
+.slash b { font-weight: 500 }
+.slash small { flex: none }
 .references { border-top: 1px solid var(--border) }
 .references button { display: flex; gap: 7px; align-items: center; color: var(--blue); padding: 5px 0; max-width: 100% }
+.note-tags { display: flex; flex-wrap: wrap; gap: 6px; font: 13px/1.5 var(--note-fallback) }
+article .note-tags { margin: -5px 0 14px }
+.tag-chip {
+  max-width: 100%;
+  padding: 3px 9px;
+  border-radius: 8px;
+  gap: 5px;
+  color: color-mix(in srgb, var(--blue) 80%, var(--ink));
+  background: color-mix(in srgb, var(--blue) 10%, transparent);
+}
+.tag-chip:hover { background: color-mix(in srgb, var(--blue) 19%, transparent) }
+.tag-filters { margin: -8px 0 20px; max-height: 126px; overflow: auto; padding: 2px }
+.tag-filters [aria-pressed=false]:not(:hover) { color: var(--muted); background: var(--hover) }
+.tag-filters [aria-pressed=true] { font-weight: 600; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 35%, transparent) }
+.preview-tags { margin-top: 7px; font-size: 12px; color: color-mix(in srgb, var(--blue) 80%, var(--ink)) }
+.collection { container-type: inline-size }
 .collection-head { gap: 10px; margin-bottom: 24px }
+.collection-head .finder { width: clamp(160px, 22cqi, 220px); margin: 0 }
+.time-order {
+  flex: none;
+  height: 32px;
+  gap: 6px;
+  padding: 0 9px;
+  font-size: 13px;
+  border-radius: 8px;
+}
+.time-order:hover { background: var(--hover) }
+@container (max-width: 660px) {
+  .collection-head { flex-wrap: wrap; row-gap: 12px }
+  .collection-head .finder { order: 1; flex: 1 0 calc(100% - 112px) }
+  .collection-head:has(.finder) .time-order { order: 2 }
+}
 .collection h1 { margin: 0; font-size: 28px }
 .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(215px, 100%), 1fr)); gap: 20px }
 .preview {
@@ -444,7 +735,7 @@ article textarea::placeholder, .blank .tiptap > p:first-child::before { color: v
 .places { max-height: 46vh; overflow: auto; margin: 10px 0 }
 .places button { width: 100%; border-radius: 8px; padding: 10px; gap: 9px }
 @media (max-width: 730px) {
-  .library { position: absolute; inset: 0 auto 0 0; z-index: 12; width: min(280px, 86vw); box-shadow: 4px 0 25px var(--shade) }
+  .library { position: absolute; inset: 0 auto 0 0; z-index: 12; box-shadow: 4px 0 25px var(--shade) }
   .shade { position: fixed; inset: 0; z-index: 11; background: #121c3830 }
   .ribbon { gap: 2px }
   .collection { width: calc(100% - 42px) }

@@ -1,5 +1,6 @@
 import { CodeBlockLowlight } from '@tiptap/extension-code-block-lowlight'
 import { TextSelection } from '@tiptap/pm/state'
+import { closeHistory } from '@tiptap/pm/history'
 import dart from 'highlight.js/lib/languages/dart'
 import dockerfile from 'highlight.js/lib/languages/dockerfile'
 import powershell from 'highlight.js/lib/languages/powershell'
@@ -7,6 +8,7 @@ import { common, createLowlight } from 'lowlight'
 import { h, render } from 'vue'
 import { writeClipboard } from '../../packages/sdk/clipboard'
 import Icon from '../../packages/ui/Icon.vue'
+import { markdownTable } from './markdownTable'
 
 const lowlight = createLowlight({ ...common, dart, dockerfile, powershell })
 const languages = {
@@ -21,6 +23,7 @@ const languages = {
 }
 
 export const CodeBlock = CodeBlockLowlight.extend({
+  marks: 'annotation',
   addNodeView: () => ({ node, view, getPos }) => {
     const dom = document.createElement('div')
     dom.className = 'code-block'
@@ -53,12 +56,27 @@ export const CodeBlock = CodeBlockLowlight.extend({
       timer = window.setTimeout(showCopy, 1600)
     }
 
-    function showLanguage(language: string | null) {
+    const convert = document.createElement('button')
+    convert.type = 'button'
+    convert.textContent = '转为表格'
+    convert.onmousedown = event => event.preventDefault()
+    function showTools(block: typeof node) {
+      const language = block.attrs.language
       select.value = language || 'plaintext'
       // Fenced code and pasted snippets can use aliases such as js or py.
       if (!select.value && language) select.add(new Option(language, language, false, true))
+      const table = (language === 'markdown' || language === 'md') && markdownTable(block.type.schema, block.textContent)
+      if (!table) return convert.remove()
+      tools.prepend(convert)
+      convert.onclick = () => {
+        const pos = getPos()
+        if (pos === undefined) return
+        const tr = closeHistory(view.state.tr).replaceWith(pos, pos + block.nodeSize, table)
+        view.dispatch(tr.setSelection(TextSelection.near(tr.doc.resolve(pos + 1))).scrollIntoView())
+        view.focus()
+      }
     }
-    showLanguage(node.attrs.language)
+    showTools(node)
     select.onchange = () => {
       const pos = getPos()
       if (pos === undefined) return
@@ -80,7 +98,7 @@ export const CodeBlock = CodeBlockLowlight.extend({
       destroy() { clearTimeout(timer); render(null, copy) },
       update(next) {
         if (next.type !== node.type) return false
-        showLanguage(next.attrs.language)
+        showTools(next)
         return true
       },
     }

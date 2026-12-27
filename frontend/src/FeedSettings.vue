@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { feedId, type feedDefaults } from '../../packages/shared/feed'
+import { feedId, publicHosts, type feedDefaults } from '../../packages/shared/feed'
 import { call, useHub } from './store'
 import CacheSetting from './CacheSetting.vue'
 import ConfirmDialog from './ConfirmDialog.vue'
@@ -33,7 +33,7 @@ async function disconnect() {
   <template v-if="form && preview">
     <h2 class="block">同步与阅读</h2>
     <div class="setting">
-      <span>公开 RSS<small>同步时将用户名发送给 teapawt.org，失败后尝试 nitter.netbub.com。浏览仅提供封面的视频时，将该条公开推文的 ID 发给 api.fxtwitter.com 获取播放地址。</small></span>
+      <span>公开 RSS<small>同步时向 {{ publicHosts[0] }} 发送公开用户名，失败后依次尝试 {{ publicHosts.slice(1).join('、') }}。浏览仅提供封面的视频时，将该条公开推文的 ID 发给 api.fxtwitter.com 获取播放地址。</small></span>
       <span>免费</span>
     </div>
     <label class="setting">打开时刷新<input v-model="form.refreshOnOpen" type="checkbox" role="switch" @change="save" /></label>

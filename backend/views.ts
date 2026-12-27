@@ -6,7 +6,9 @@ import appTheme from '../packages/ui/app-theme.css?raw'
 import dialogs from '../packages/ui/dialog.css?raw'
 import scrollbars from '../packages/ui/scrollbars.css?raw'
 import type { AppCall, AppInfo, Bounds } from '../packages/shared/model'
-import type { ReadingContent, ReadingPreview } from '../packages/shared/agent'
+import { forTurn, titlePageSize, type Connection, type NotebookQuery, type ReadingContent, type ReadingPreview, type Turn } from '../packages/shared/agent'
+import type { CollaborationDraft } from '../packages/shared/collaboration'
+import { notebookQuery, titleInstructions } from './notebookContext'
 import { isFeed } from '../packages/shared/feed'
 import { isChecklist, readCountdown } from '../packages/shared/widgets'
 import { isCreativeApp, mediaKey, usesImages, type BoardReference } from '../packages/shared/creative'
@@ -25,6 +27,7 @@ type Entry = {
   lifetime: AbortController
   modelTasks?: Map<string, AbortController>
   question?: { id: string; version: string; finish: (data?: Pick<ReadingContent, 'body' | 'images'>) => void }
+  retrieval?: { id: string; version: string; receive?: (id: string, data: unknown) => void }
   view: WebContentsView
   window?: BaseWindow
   info: AppInfo
@@ -34,9 +37,11 @@ type Entry = {
   boardImages?: Set<string>
   boardsChanged?: boolean
   tool?: { id: string; finish: (text?: string, error?: string) => void }
+  offers?: Map<string, { id: string; hash: string; tool: string }>
   queue: Array<{ type: string; payload: unknown }>
 }
 type Request = (method: string, ...args: any[]) => Promise<any>
+type Pane = { id: string; rect: Bounds }
 export class AppViews {
   readonly browser: Browser
   private theme: 'light' | 'dark' = 'light'
@@ -50,7 +55,11 @@ export class AppViews {
   }
   entries = new Map<string, Entry>()
   private window: BrowserWindow
-  private reading?: { view: WebContentsView; rect: Bounds; enteredFullscreen: boolean }
+  private primary?: Pane
+  private secondary?: Pane
+  private preview?: WebContentsView
+  private dragging?: AbortController
+  private reading?: { view: WebContentsView; enteredFullscreen: boolean }
   private request: Request
   private emit: (type: string, payload: any) => void
   constructor(win: BrowserWindow, request: Request, emit: (type: string, payload: any) => void, root: string, connections: Connections,
@@ -60,7 +69,8 @@ export class AppViews {
     this.emit = emit
     this.browser = new Browser(win, browserSession(root),
       state => this.tell('browser', 'browser-state', state),
-      login => void this.reviewLogin(login).catch(() => emit('error', '无法打开密码箱，未保存此次登录')))
+      login => void this.reviewLogin(login).catch(() => emit('error', '无法打开密码箱，未保存此次登录')),
+      () => this.activatePane('browser'))
     const lock = () => {
       this.tell('vault', 'lock', null)
       this.tell('notebook', 'lock', null)
@@ -68,6 +78,7 @@ export class AppViews {
     powerMonitor.on('lock-screen', lock)
     powerMonitor.on('suspend', lock)
     win.on('resize', () => this.fitReader())
+    win.on('blur', () => this.cancelTabDrag())
     win.on('leave-full-screen', () => this.exitReading())
     ipcMain.on('web-link', (e, url) => {
       const entry = this.find(e.sender)
@@ -160,7 +171,8 @@ export class AppViews {
     ipcMain.handle('export-file', async (e, name, content) => {
       const entry = this.owner(e.sender)
       const { info, view, lifetime } = entry
-      if (e.senderFrame !== e.sender.mainFrame || info.builtin || !info.enabled || !info.permissions.includes('file.export') ||
+      if (e.senderFrame !== e.sender.mainFrame || (info.builtin && info.id !== 'xmind') ||
+          !info.enabled || !info.permissions.includes('file.export') ||
           !view.getVisible() || entry.exporting) throw Error('请在已授权的应用中导出文件')
       entry.exporting = true
       try {
@@ -208,7 +220,7 @@ export class AppViews {
         const { info, view } = entry
         if (info.builtin && info.enabled && info.id === 'notebook' && view.getVisible() &&
             typeof data?.id === 'string' && Array.isArray(data.checked) && Array.isArray(data.disabled))
-          notebookMenu(entry.window ?? win, data.checked, data.disabled, (group, key) => {
+          notebookMenu(entry.window ?? win, data.checked, data.disabled, data.photo === true, (group, key) => {
             if (this.find(e.sender) === entry && view.getVisible()) this.tell(info.id, type, { id: data.id, group, key })
           })
         return
@@ -221,6 +233,12 @@ export class AppViews {
         entry.dialog = data === 'preview' || data === 'blocked' ? data : undefined
         return
       }
+      if (type === 'notebook-content') {
+        entry.retrieval?.receive?.(data?.id, data?.data)
+        return
+      }
+      if (type === 'notebook-context' && entry.retrieval && entry.retrieval.version !== data?.version)
+        entry.modelTasks?.get(entry.retrieval.id)?.abort()
       if (type === 'reader-content') {
         if (entry.question && entry.question.id === data?.id) entry.question.finish(data.data)
         return
@@ -242,8 +260,8 @@ export class AppViews {
         }
         if (data === true && !this.reading) {
           const enteredFullscreen = win.isVisible() && !win.isFullScreen() && !(process.platform === 'darwin' && win.isSimpleFullScreen())
-          this.reading = { view: entry.view, rect: entry.view.getBounds(), enteredFullscreen }
-          this.fitReader()
+          this.reading = { view: entry.view, enteredFullscreen }
+          this.layoutApps()
           if (enteredFullscreen) this.setReaderFullscreen(true)
         } else if (data === false) this.exitReading()
       } else if (type === 'assistant-result') {
@@ -253,7 +271,7 @@ export class AppViews {
         if (state) emit('countdown', { id: entry.info.id, hash: entry.info.hash, state })
       } else if (entry.info.builtin || (type === 'assistant' && entry.info.enabled && entry.info.assistant && entry.view.getVisible())) {
         // Side panels live in the workspace renderer. Return the view before dispatching their action.
-        if (entry.window && ['assistant', 'reader-show-notes', 'feed-panel', 'feed-connect', 'feed-ai'].includes(type))
+        if (entry.window && ['assistant', 'reader-show-notes', 'notebook-show-annotations', 'feed-panel', 'feed-connect', 'feed-ai'].includes(type))
           entry.window.close()
         if (entry.window && ['edit', 'timelineTask', 'newTodo', 'open-whiteboard'].includes(type))
           this.focus(win)
@@ -309,7 +327,7 @@ export class AppViews {
   }
   active(id: string, hash: string) {
     const entry = this.entries.get(id)
-    if (!entry || entry.info.hash !== hash || !entry.view.getVisible())
+    if (!entry || entry.info.hash !== hash || !entry.view.getVisible() || this.secondary?.id === id)
       throw Error('请在对应应用的助手侧栏中操作。')
     return entry
   }
@@ -331,10 +349,93 @@ export class AppViews {
       this.tell('reader', 'reader-question', { id, version: preview.version })
     })
   }
-  async confirmTool(id: string, hash: string, call: AppCall) {
-    const action: AppCall = await this.request('confirmAppTool', id, hash, call)
-    const entry = this.active(id, hash)
-    if (!entry.ready || entry.tool) throw Error('应用尚未就绪或正在执行其他操作。')
+  readNotebook(turn: Turn, preview: ReadingPreview, connection: Connection) {
+    const entry = this.active('notebook', turn.appHash!)
+    if (!entry.info.builtin || !entry.info.assistant || !entry.info.permissions.includes('storage.read') || !preview?.version)
+      throw Error('请先打开笔记、文件夹或全部文档。')
+    const model = forTurn(connection, turn.model, turn.effort)
+    if (entry.retrieval) entry.modelTasks?.get(entry.retrieval.id)?.abort()
+    const job: NonNullable<Entry['retrieval']> = { id: turn.id, version: preview.version }
+    entry.retrieval = job
+    return this.runModelTask(entry, turn.id, async (signal, requestId) => {
+      const progress = (progress: string) => this.emit('delta', { id: turn.id, progress })
+      const read = <T>(query: NotebookQuery) => new Promise<T>((resolve, reject) => {
+        signal.throwIfAborted()
+        this.active('notebook', turn.appHash!)
+        const id = crypto.randomUUID()
+        const stop = () => finish()
+        const timer = setTimeout(stop, 60000)
+        function finish(data?: T) {
+          clearTimeout(timer)
+          signal.removeEventListener('abort', stop)
+          job.receive = undefined
+          if (data) resolve(data)
+          else reject(Error('笔记已切换或读取失败，请重新提问。'))
+        }
+        signal.addEventListener('abort', stop, { once: true })
+        job.receive = (key, data) => { if (id === key) finish(data as T) }
+        this.tell('notebook', 'notebook-question', { id, version: preview.version, query })
+      })
+      try {
+        const count = preview.count ?? 0
+        const query = await notebookQuery(turn, count, offset => {
+          progress('正在筛选标题 · ' + Math.min(count, offset + titlePageSize) + ' / ' + count)
+          return read<string[]>({ offset })
+        }, prompt => {
+          signal.throwIfAborted()
+          return this.request('model', model, prompt, titleInstructions, requestId)
+        })
+        progress(count ? '正在检索相关笔记…' : '正在读取当前笔记…')
+        const result = await read<ReadingContent>(query)
+        signal.throwIfAborted()
+        progress(count ? '已读取 ' + result.sources?.length + ' 篇笔记，正在回答…' : '正在回答…')
+        return result
+      } finally {
+        if (entry.retrieval === job) entry.retrieval = undefined
+      }
+    })
+  }
+  offer(source: string, hash: string, reply: { proposals?: CollaborationDraft[] }) {
+    if (!reply.proposals?.length) return reply
+    const entry = this.active(source, hash)
+    const offers = entry.offers ??= new Map()
+    for (const draft of reply.proposals) {
+      const { id, hash, action } = draft
+      draft.ticket = crypto.randomUUID()
+      offers.set(draft.ticket, { id, hash, tool: 'tool' in action ? action.tool : action.name })
+      if (offers.size > 128) offers.delete(offers.keys().next().value!)
+    }
+    return reply
+  }
+  async confirmCollaboration(source: string, ticket: string, data: any) {
+    const entry = this.entries.get(source)
+    const offer = entry?.offers?.get(ticket)
+    if (!entry || !offer) throw Error('协作草稿已失效，请重新提问。')
+    this.active(source, entry.info.hash)
+    entry.offers!.delete(ticket)
+    const { id, hash, tool } = offer
+    if (id === 'plan') {
+      const schedule = tool === 'plan_schedule_today'
+      const name = schedule ? tool : data.tasks ? 'plan_create_tasks' : data.operation?.name ??
+        (data.original ? 'plan_update_task' : 'plan_create_task')
+      if (data.hash !== hash || (name !== tool &&
+          !(tool === 'plan_cancel_task' && ['plan_delete_task', 'plan_reopen_task'].includes(name))))
+        throw Error('协作任务已变化。')
+      const rows = await this.request(schedule ? 'confirmSchedule' : 'confirmTask', data)
+      this.tell(id, 'refresh', rows)
+      return rows
+    }
+    if (data.tool !== tool) throw Error('协作工具已变化。')
+    return this.confirmTool(id, hash, data, entry)
+  }
+  async confirmTool(id: string, hash: string, call: AppCall, source?: Entry) {
+    const action: AppCall = await this.request('confirmAppTool', id, hash, call, !!source)
+    if (source) {
+      await this.open(id)
+      if (this.active(source.info.id, source.info.hash) !== source) throw Error('来源应用已变化。')
+    }
+    const entry = source ? this.entries.get(id) : this.active(id, hash)
+    if (!entry || entry.info.hash !== hash || (!source && !entry.ready) || entry.tool) throw Error('应用尚未就绪或正在执行其他操作。')
     return new Promise<string>((resolve, reject) => {
       const key = crypto.randomUUID()
       const timer = setTimeout(() => entry.tool?.finish(), 30000)
@@ -342,6 +443,7 @@ export class AppViews {
         id: key,
         finish(text, error) {
           clearTimeout(timer)
+          entry.queue = entry.queue.filter(m => m.type !== 'assistant-tool')
           entry.tool = undefined
           if (typeof error === 'string' && error) reject(Error(error.slice(0, 500)))
           else if (typeof text === 'string' && text.trim()) resolve(text.slice(0, 4096))
@@ -367,6 +469,10 @@ export class AppViews {
       entry.queue.push({ type, payload })
       return
     }
+    if (type === 'notebook-find' && id === 'notebook' && entry.info.builtin) {
+      if (entry.window || this.primary?.id !== id || !entry.view.getVisible()) return
+      if (!this.backgroundTest && this.window.isFocused()) entry.view.webContents.focus()
+    }
     entry.view.webContents.send('app-message', { type, payload })
   }
   private setReaderFullscreen(value: boolean) {
@@ -381,9 +487,9 @@ export class AppViews {
   }
   private exitReading() {
     if (!this.reading) return
-    const { view, rect, enteredFullscreen } = this.reading
+    const { view, enteredFullscreen } = this.reading
     this.reading = undefined
-    view.setBounds(rect)
+    this.layoutApps()
     if (!view.webContents.isDestroyed()) this.tell('reader', 'exit-fullscreen', null)
     if (enteredFullscreen) this.setReaderFullscreen(false)
   }
@@ -465,17 +571,83 @@ export class AppViews {
       if (!apps.some((a) => a.enabled && a.id === key && a.hash === info.hash)) this.close(key)
     }
   }
-  place(id: string, rect?: Bounds) {
-    if (this.reading) {
-      if (id === 'reader' && rect) {
-        this.reading.rect = rect
-        return
+  tabDrag(active: boolean) {
+    this.dragging?.abort()
+    this.dragging = undefined
+    this.splitPreview()
+    if (!active) return
+    this.dragging = new AbortController()
+    for (const view of this.window.contentView.children) {
+      if (view instanceof WebContentsView && view.getVisible()) this.trackTab(view)
+    }
+  }
+  private cancelTabDrag() {
+    if (!this.dragging) return
+    this.tabDrag(false)
+    this.emit('tab-drag', { type: 'cancel' })
+  }
+  // Native app, browser and preview views can receive the rest of a drag started on the host.
+  private trackTab(view: WebContentsView) {
+    const wc = view.webContents
+    const forward = (event: Electron.Event, mouse: Electron.MouseInputEvent) => {
+      if (mouse.type === 'mouseDown') return this.cancelTabDrag()
+      if (mouse.type !== 'mouseMove' && mouse.type !== 'mouseUp') return
+      if (mouse.type === 'mouseUp' && mouse.button !== 'left') return
+      event.preventDefault()
+      const { x, y } = view.getBounds()
+      const zoom = this.window.webContents.getZoomFactor()
+      this.emit('tab-drag', { type: mouse.type, clientX: (x + mouse.x) / zoom, clientY: (y + mouse.y) / zoom })
+    }
+    wc.on('before-mouse-event', forward)
+    this.dragging!.signal.addEventListener('abort', () => wc.off('before-mouse-event', forward))
+  }
+  // Use the same native layer as the apps, without reading or modifying their contents.
+  splitPreview(rect?: Bounds | null) {
+    if (!rect) {
+      if (!this.preview) return
+      this.window.contentView.removeChildView(this.preview)
+      // Keep the frame ready while the pointer crosses the center of the workspace.
+      if (rect === undefined) {
+        this.preview.webContents.close({ waitForBeforeUnload: false })
+        this.preview = undefined
       }
-      this.exitReading()
+      return
     }
+    if (!this.dragging) return
+    if (!this.preview) {
+      const frame = new WebContentsView({ webPreferences: { sandbox: true, javascript: false } })
+      this.trackTab(frame)
+      frame.setBackgroundColor('#00000000')
+      frame.setBorderRadius(10)
+      const html = `<!doctype html><style>
+        html { height: 100%; border-radius: 10px; background: #4580ff30; box-shadow: inset 0 0 0 2px #598fff,
+          inset 0 0 0 3px #ffffff45, inset 0 0 24px #4486ff24; }
+      </style>`
+      void frame.webContents.loadURL('data:text/html,' + encodeURIComponent(html)).catch(() => {
+        if (this.preview === frame) this.splitPreview()
+      })
+      this.preview = frame
+    }
+    this.preview.setBounds(rect)
+    this.window.contentView.addChildView(this.preview)
+  }
+  private activatePane(id: string) {
+    if (this.secondary?.id !== id || this.reading || this.entries.get(id)?.window) return
+    this.emit('pane-focus', id)
+  }
+  place(id: string, rect?: Bounds, other?: Pane) {
+    this.primary = rect ? { id, rect } : undefined
+    this.secondary = rect ? other : undefined
+    if (this.reading && this.primary?.id !== 'reader') return this.exitReading()
+    this.layoutApps()
+  }
+  private layoutApps() {
     for (const [key, entry] of this.entries) {
-      if (!entry.window) this.layout(entry, key === id ? rect : undefined)
+      if (entry.window || this.reading?.view === entry.view) continue
+      const pane = key === this.primary?.id ? this.primary : key === this.secondary?.id ? this.secondary : undefined
+      this.layout(entry, this.reading ? undefined : pane?.rect)
     }
+    this.fitReader()
   }
   private layout(entry: Entry, rect?: Bounds) {
     const { view, info } = entry
@@ -517,6 +689,11 @@ export class AppViews {
       + (whiteboard ? "; font-src 'self' data:" : '')
     bucket.protocol.handle('awh', async (req) => {
       const path = new URL(req.url).pathname
+      if (info.builtin && id === 'notebook' && /^\/[a-z]+\.webp$/.test(path)) {
+        const body = await readFile(join(this.builtin, 'notebook', path)).catch(() => null)
+        if (!body) return new Response(null, { status: 404 })
+        return new Response(body, { headers: { 'Content-Type': 'image/webp' } })
+      }
       if (whiteboard && /^\/(chunks\/[\w-]+\.js|fonts\/[\w-]+\/[\w.-]+\.woff2)$/.test(path)) {
         const body = await readFile(join(this.builtin, 'whiteboard', path)).catch(() => null)
         if (!body) return new Response(null, { status: 404 })
@@ -561,9 +738,13 @@ export class AppViews {
     wc.setWindowOpenHandler(() => ({ action: 'deny' }))
     wc.on('will-navigate', (e) => e.preventDefault())
     wc.on('will-attach-webview', (e) => e.preventDefault())
+    wc.on('before-mouse-event', (_, mouse) => {
+      if (mouse.type === 'mouseDown') this.activatePane(id)
+    })
     wc.on('before-input-event', (e, k) => {
+      if (k.type === 'keyDown') this.activatePane(id)
       if ((videos || feed || isCreativeApp(info) || (!info.builtin && this.entries.get(id)?.customNavigation) ||
-          (info.builtin && ['routine', 'notebook', 'browser', 'bookmarks', 'vault'].includes(id))) && k.key === 'Escape') return
+          (info.builtin && ['routine', 'notebook', 'browser', 'bookmarks', 'vault', 'daily-weekly-report', 'xmind'].includes(id))) && k.key === 'Escape') return
       if (k.type === 'keyDown' && ((k.control && k.key.toLowerCase() === 'k') || k.key === 'Escape')) {
         if (this.entries.get(id)?.window) {
           if (k.key === 'Escape') return

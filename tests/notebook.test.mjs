@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { firstBook, label, moveFolder, newNote, plain, references, tasks } from '../apps/notebook/book.ts'
+import { firstBook, folderTree, label, moveFolder, newNote, plain, readBook, references, removeFolder, reorderNotes, tasks } from '../apps/notebook/book.ts'
 import { notebookStorage, unlockFolder } from '../apps/notebook/privateFolder.ts'
 import { annualReview } from '../apps/notebook/annual.ts'
 
@@ -36,15 +36,56 @@ test('笔记本示例的卡片按文档标识关联，任务和高亮文本可�
   assert.equal(tasks(main.body)[1].attrs.checked, true)
 })
 
+test('旧文件夹保留名称和引用，其他归集原来未分类和找不到文件夹的文档', () => {
+  const book = readBook({ current: '', folders: ['笔记/资料', '其他'], notes: [
+    newNote('笔记/资料'), newNote(), newNote('其他'), newNote('已移除'),
+  ] })
+  assert.deepEqual(book.folders, [{ id: '笔记/资料', name: '笔记/资料' }])
+  assert.deepEqual(book.notes.map(n => n.folder), ['笔记/资料', '', '', ''])
+  assert.deepEqual(readBook(book), book)
+})
+
+test('拖动文件夹连同子树移动，支持移回根层，拒绝循环嵌套和同级重名', () => {
+  const book = firstBook()
+  const root = book.folders[0]
+  const folders = book.folders
+  folders.push({ id: 'a', name: '国内' }, { id: 'b', name: '山谷', parent: 'a' }, { id: 'c', name: '山谷' })
+  const entry = id => folderTree(folders).find(f => f.id === id)
+  assert.ok(moveFolder(folders, 'a', entry(root.id), 'inside'))
+  assert.deepEqual(entry('b').ancestors.map(f => f.name), ['旅行手记', '国内'])
+  assert.ok(!moveFolder(folders, root.id, entry('b'), 'inside'))
+  assert.ok(!moveFolder(folders, root.id, entry('b'), 'before'))
+  assert.ok(!moveFolder(folders, 'c', entry('a'), 'inside'))
+  assert.ok(moveFolder(folders, 'a', entry(root.id), 'before'))
+  assert.deepEqual(folderTree(folders).map(f => f.id), ['a', 'b', root.id, 'c'])
+  assert.deepEqual(entry('b').ancestors.map(f => f.name), ['国内'])
+  removeFolder(book, 'a')
+  assert.deepEqual(folderTree(folders).map(f => f.name), ['山谷 2', '旅行手记', '山谷'])
+})
+
+test('文件夹手动排序只保存每篇笔记的位置，不修改时间，移出文件夹后清除原位置', () => {
+  const book = firstBook()
+  const [a, b, c] = book.notes
+  const original = structuredClone(book.notes)
+  reorderNotes(book.notes, c, a, false)
+  assert.deepEqual(book.notes.map(n => n.folderOrder), [1, 2, 0])
+  reorderNotes([c, a, b], a, b, true)
+  const loaded = readBook(JSON.parse(JSON.stringify(book)))
+  assert.deepEqual(loaded.notes.map(n => n.folderOrder), [2, 1, 0])
+  assert.deepEqual(book.notes.map(({ folderOrder, ...n }) => n), original)
+  removeFolder(loaded, a.folder)
+  assert.ok(loaded.notes.every(n => n.folderOrder === undefined))
+})
+
 test('重命名和删除文件夹不丢失笔记，也处理最近删除里的笔记', () => {
   const book = firstBook()
   const daily = newNote('', '2026-06-01')
   book.notes.push(daily)
   book.notes[1].deleted = true
-  moveFolder(book, book.folders[0], '周末')
-  assert.deepEqual(book.folders, ['周末'])
-  assert.deepEqual(book.notes.map(n => n.folder), ['周末', '周末', '周末', ''])
-  moveFolder(book, '周末', '')
+  const folder = book.folders[0]
+  folder.name = '周末'
+  assert.deepEqual(book.notes.map(n => n.folder), [folder.id, folder.id, folder.id, ''])
+  removeFolder(book, folder.id)
   assert.deepEqual(book.folders, [])
   assert.deepEqual(book.notes.map(n => n.folder), ['', '', '', ''])
   assert.equal(book.notes[1].deleted, true)
@@ -84,6 +125,7 @@ test('移动文档在一次写入中完成，保存失败时保留来源，普�
   const pass = 'move document test'
   const folder = await unlockFolder(pass)
   const note = book.notes[0]
+  note.folderOrder = 2
   let saved
   let fail = true
   const store = notebookStorage(book, async rows => {
@@ -105,6 +147,7 @@ test('移动文档在一次写入中完成，保存失败时保留来源，普�
   assert.deepEqual(JSON.parse(saved)[0].encrypted, encrypted)
   const reopened = await unlockFolder(pass, encrypted)
   assert.equal(reopened.notes[0].title, note.title)
+  assert.equal(reopened.notes[0].folderOrder, undefined)
   fail = true
   await assert.rejects(store.transfer(reopened, reopened.notes[0], ''), /保留/)
   assert.equal(book.notes.length, 2)

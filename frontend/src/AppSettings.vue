@@ -3,8 +3,16 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { isCreativeApp } from '../../packages/shared/creative'
 import { isFeed } from '../../packages/shared/feed'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
+import I from '../../packages/ui/Icon.vue'
+import SystemFontPicker from '../../packages/ui/SystemFontPicker.vue'
+import { covers, names } from '../../apps/notebook/art'
+import FontSize from '../../apps/notebook/FontSize.vue'
+import { fontSizes } from '../../apps/notebook/book'
+import { systemFonts } from './systemFonts'
 import { appSource, icon, useHub } from './store'
+import AppTools from './AppTools.vue'
 import BrowserSettings from './BrowserSettings.vue'
+import CalloutSettings from './CalloutSettings.vue'
 import FeedSettings from './FeedSettings.vue'
 import LocalOptions from './LocalOptions.vue'
 import PlanCategories from './PlanCategories.vue'
@@ -15,11 +23,26 @@ const busy = defineModel<boolean>('busy', { required: true })
 const panel = ref<HTMLElement>()
 const app = computed(() => s.loaded.find((item) => item.id === s.configAppId) ?? s.loaded[0])
 
-async function setCompletion(enabled: boolean) {
+const fonts = ref<Awaited<ReturnType<typeof systemFonts>>>()
+const fontSize = ref(s.notebookFontSize)
+async function loadFonts() {
+  fonts.value = await systemFonts()
+}
+async function setFontSize(size: number) {
+  fontSize.value = size
+  try {
+    await s.saveSettings({ notebookFontSize: size })
+    s.notebookFontSize = size
+  } catch (e) {
+    fontSize.value = s.notebookFontSize
+    s.fail(e)
+  }
+}
+async function setNotebook(patch: { notebookAutoComplete?: boolean; notebookFont?: string; notebookCover?: typeof s.notebookCover }) {
   busy.value = true
   try {
-    await s.saveSettings({ notebookAutoComplete: enabled })
-    s.notebookAutoComplete = enabled
+    await s.saveSettings(patch)
+    Object.assign(s, patch)
   } catch (e) { s.fail(e) } finally { busy.value = false }
 }
 
@@ -54,6 +77,7 @@ onUnmounted(() => { s.configAppId = '' })
         </div>
         <small>已安装</small>
       </div>
+      <AppTools :app="app" />
       <FeedSettings v-if="isFeed(app)" />
       <BrowserSettings v-if="app.builtin && app.id === 'browser'" />
       <LocalOptions v-if="!app.builtin && app.settings?.length" :app="app" v-model:busy="busy" />
@@ -64,13 +88,42 @@ onUnmounted(() => { s.configAppId = '' })
       <div v-if="app.builtin && app.id === 'notebook'" class="setting">
         <span>文档与文件夹</span><button class="btn" @click="s.page = undefined; s.navigate(app.id)">打开笔记本</button>
       </div>
+      <details v-if="app.builtin && app.id === 'notebook'" class="default-cover">
+        <summary class="setting">
+          <span>新笔记默认封面</span>
+          <span class="flex">
+            <img v-if="s.notebookCover" :src="covers[s.notebookCover]" alt="" />
+            {{ s.notebookCover ? names[s.notebookCover] : '无封面' }}
+            <I name="down" :size="16" />
+          </span>
+        </summary>
+        <div role="group" aria-label="选择默认封面">
+          <button v-for="(src, key) in covers" :key="key" :title="names[key]" :aria-pressed="s.notebookCover === key"
+            @click="setNotebook({ notebookCover: key })"><img :src="src" :alt="names[key]" loading="lazy" /></button>
+          <button :aria-pressed="!s.notebookCover" @click="setNotebook({ notebookCover: '' })">无封面</button>
+        </div>
+      </details>
+      <div v-if="app.builtin && app.id === 'notebook'" class="setting">
+        <span>笔记默认字体
+          <small class="font-preview cut" :style="{ fontFamily: s.notebookFont ? JSON.stringify(s.notebookFont) : undefined,
+            fontSize: fontSize + 'px' }">山间清风 Aa 123</small>
+        </span>
+        <SystemFontPicker label="笔记默认字体" placeholder="系统默认" reset="系统默认"
+          :value="s.notebookFont" :fonts="fonts" @load="loadFonts" @choose="setNotebook({ notebookFont: $event })" />
+      </div>
+      <div v-if="app.builtin && app.id === 'notebook'" class="setting">
+        <span>笔记默认字号</span>
+        <FontSize v-model="fontSize" label="笔记默认字号" reset="还原" :can-reset="fontSize !== fontSizes.base"
+          @commit="setFontSize(fontSize)" @reset="setFontSize(fontSizes.base)" />
+      </div>
       <div v-if="app.builtin && app.id === 'notebook'" class="setting">
         <span>AI 行内补全<small>自动模式会在停笔后将光标附近的文字发送给默认模型。</small></span>
         <GlassTrack class="segments" aria-label="AI 行内补全">
-          <button :aria-pressed="!s.notebookAutoComplete" @click="setCompletion(false)">手动</button>
-          <button :aria-pressed="s.notebookAutoComplete" @click="setCompletion(true)">自动</button>
+          <button :aria-pressed="!s.notebookAutoComplete" @click="setNotebook({ notebookAutoComplete: false })">手动</button>
+          <button :aria-pressed="s.notebookAutoComplete" @click="setNotebook({ notebookAutoComplete: true })">自动</button>
         </GlassTrack>
       </div>
+      <CalloutSettings v-if="app.builtin && app.id === 'notebook'" v-model:busy="busy" />
       <ReaderSettings v-if="app.builtin && app.id === 'reader'" />
       <div v-if="isCreativeApp(app) || (app.builtin && ['browser', 'bookmarks', 'vault'].includes(app.id))" class="setting">
         <span>{{ app.description }}</span>
@@ -115,4 +168,13 @@ onUnmounted(() => { s.configAppId = '' })
 .app-summary h2 {
   font-size: 19px;
 }
+.default-cover summary { cursor: pointer }
+.default-cover summary img { width: 94px; height: 36px; border-radius: 7px; object-fit: cover }
+.default-cover[open] svg { transform: rotate(180deg) }
+.default-cover > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; padding: 14px 4px }
+.default-cover button { padding: 0; background: var(--tint); border-radius: 8px; height: 50px; text-align: center }
+.default-cover button img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: inherit }
+.default-cover button:hover, .default-cover [aria-pressed=true] { outline: 2px solid var(--blue); outline-offset: 2px }
+.setting :deep(.font-picker), .setting .note-size { flex: none; width: min(215px, 48%) }
+.font-preview { line-height: 40px }
 </style>

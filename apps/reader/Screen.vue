@@ -480,14 +480,6 @@ onWidget(({ action, id }) => {
         </template>
       </div>
     </template>
-    <template #bottom>
-      <div class="line">
-        <button title="刷新所有订阅" class="icon-btn" :disabled="!!syncing.size || !data.feeds.some(f => f.url)" @click="sync(data.feeds)">
-          <RefreshCw :class="{ spin: syncing.size }" />
-        </button>
-        <small class="subtle grow cut">{{ syncing.size ? '正在同步' : latest ? time(latest) + ' 更新' : '尚未同步' }}</small>
-      </div>
-    </template>
     <template #header>
       <h1 class="cut">{{ title }}</h1>
       <button v-if="feed" class="icon-btn" :title="feed.star ? '取消特别关注' : '特别关注'" :aria-pressed="!!feed.star"
@@ -497,7 +489,10 @@ onWidget(({ action, id }) => {
       <label class="find-box"><Search /><input ref="search" v-model="query" type="search" :placeholder="section === '发现订阅' ? '搜索订阅源或主题' : '搜索文章与批注'" /></label>
       <template v-if="section !== '发现订阅'">
         <button class="icon-btn" title="标记全部已读" :disabled="!pendingCount" @click="markRead"><CheckCheck /></button>
-        <button v-if="section !== '我的收藏'" class="icon-btn" title="刷新 (R)" :disabled="!!syncing.size || !sources.length" @click="sync(sources)"><RefreshCw :class="{ spin: syncing.size }" /></button>
+        <div v-if="section !== '我的收藏'" class="line sync-status">
+          <button class="icon-btn" title="刷新 (R)" :disabled="!!syncing.size || !sources.length" @click="sync(sources)"><RefreshCw :class="{ spin: syncing.size }" /></button>
+          <small class="subtle cut">{{ syncing.size ? '正在同步' : latest ? time(latest) + ' 更新' : '尚未同步' }}</small>
+        </div>
       </template>
       <button v-else class="action" @click="fromFile"><FileUp />导入 OPML 或订阅文件</button>
     </template>
