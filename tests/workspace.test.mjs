@@ -30,7 +30,7 @@ function add(base, id, permissions = ['storage.read', 'storage.write']) {
 test('sidebar roles follow the approved app version and keep reading and X text-only', () => {
   const { w, builtin } = setup()
   const prompts = new Set()
-  for (const id of ['plan', 'routine', 'whiteboard', 'reader', 'notebook', 'x-feed']) {
+  for (const id of ['plan', 'routine', 'whiteboard', 'reader', 'notebook', 'x-feed', 'browser']) {
     const dir = add(builtin, id)
     const manifest = readFileSync(new URL('../apps/' + id + '/manifest.json', import.meta.url), 'utf8')
     writeFileSync(join(dir, 'manifest.json'), manifest)
@@ -40,7 +40,7 @@ test('sidebar roles follow the approved app version and keep reading and X text-
     const { prompt, tools } = w.assistantContext(id, info.hash)
     assert.ok(prompt.includes(info.name))
     assert.equal(prompt, info.assistantPrompt)
-    assert.equal(tools.length, ({ plan: 9, routine: 1, whiteboard: 1, reader: 0, notebook: 0, 'x-feed': 0 })[id])
+    assert.equal(tools.length, ({ plan: 9, routine: 1, whiteboard: 1, reader: 0, notebook: 0, 'x-feed': 0, browser: 0 })[id])
     if (id === 'notebook') {
       const call = { tool: 'notebook_create', args: { title: '摘要', body: '正文' } }
       assert.throws(() => w.confirmAppTool(id, info.hash, call), /工具不可用/)
@@ -51,7 +51,7 @@ test('sidebar roles follow the approved app version and keep reading and X text-
     prompts.add(prompt)
     assert.throws(() => w.assistantContext(id, 'stale'), /接入/)
   }
-  assert.equal(prompts.size, 6)
+  assert.equal(prompts.size, 7)
   assert.deepEqual(w.assistantContext('bot'), { prompt: '', tools: [] })
   const file = join(add(w.appsDir, 'notes'), 'manifest.json')
   const manifest = JSON.parse(readFileSync(file, 'utf8'))

@@ -1,11 +1,13 @@
-import { dialog, session, WebContentsView, type BaseWindow, type BrowserWindow } from 'electron'
-import { createHash } from 'node:crypto'
+import { dialog, Menu, session, WebContentsView, type BaseWindow, type BrowserWindow } from 'electron'
+import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   browserPreferences, toolbarHeight, webAddress, type BrowserCommand, type BrowserPreferences, type BrowserState, type Login,
 } from '../packages/shared/browser'
 import type { Bounds } from '../packages/shared/model'
+import type { BrowserPages, BrowserQuestion, BrowserQuote } from '../packages/shared/browser'
+import { browserImage, browserText } from './browserContext'
 
 export function browserSession(root: string) {
   const partition = 'persist:browser-' + createHash('sha256').update(root).digest('hex')
@@ -28,7 +30,7 @@ function loginEndpoint(url: URL) {
   return url.origin === 'https://appleid.apple.com' && url.pathname === '/auth/authorize'
 }
 
-type Tab = { id: number; url: string; error: string; page?: WebContentsView; auth?: AbortController }
+type Tab = { id: number; url: string; error: string; page?: WebContentsView; auth?: AbortController; document?: string }
 
 export class Browser {
   private tabs: Tab[] = []
@@ -43,7 +45,9 @@ export class Browser {
   private offer: (login: Login) => void
 
   constructor(win: BrowserWindow, bucket: Electron.Session, update: (state: BrowserState) => void,
-    offer: (login: Login) => void, private activate: () => void) {
+    offer: (login: Login) => void, private activate: () => void,
+    private pages: (pages: BrowserPages) => void, private quote: (quote: BrowserQuote) => void,
+    private warn: (message: string) => void) {
     this.window = win
     this.session = bucket
     this.sessionFile = join(bucket.storagePath!, 'awh-tabs.json')
@@ -128,16 +132,47 @@ export class Browser {
     if (!wc.isLoadingMainFrame() && webAddress(url)) return { url, title: wc.getTitle() }
   }
 
+  private currentDocument(id: string) {
+    const tab = this.active
+    if (!id || tab?.document !== id || !tab.page?.getVisible() || !this.bookmark)
+      throw Error('当前网页已变化，请重新选择。')
+    return tab.page.webContents
+  }
+
+  async read(question: BrowserQuestion) {
+    const wc = this.currentDocument(question?.id)
+    const { includePage, selection } = question
+    if (typeof includePage !== 'boolean' || typeof selection !== 'string' || selection.length > 24100)
+      throw Error('网页引用无效，请重新选择。')
+    const body = includePage ? await browserText(wc, false) : ''
+    this.currentDocument(question.id)
+    const name = wc.getTitle()
+    const title = includePage ? [new URL(wc.getURL()).host, !webAddress(name) && name.slice(0, 300)].filter(Boolean).join(' · ') : ''
+    return { title, body, selection, images: [] }
+  }
+
+  private async ask(id: string, image?: Electron.ContextMenuParams) {
+    const wc = this.currentDocument(id)
+    const content = image ? { image: await browserImage(wc, image) } : { selection: await browserText(wc, true) }
+    this.currentDocument(id)
+    this.quote({ id, ...content })
+  }
+
   private refresh() {
     const tab = this.active
     if (!tab) return
     const wc = tab.page?.webContents
+    const ready = this.bookmark
+    this.pages({
+      open: this.tabs.flatMap(t => t.document ? [t.document] : []),
+      current: ready && tab.document ? { id: tab.document, title: ready.title.slice(0, 300) || new URL(ready.url).host } : undefined,
+    })
     this.update({
       tabs: this.tabs.map(({ id, url, page }) => ({
         id, title: page?.webContents.getTitle() || webAddress(url)?.host || '新标签页',
       })),
       active: tab.id, url: tab.url, error: tab.error, loading: !!wc?.isLoadingMainFrame(),
-      canBookmark: !!this.bookmark,
+      canBookmark: !!ready,
       back: !!wc?.navigationHistory.canGoBack(), forward: !!wc?.navigationHistory.canGoForward(),
       position: wc?.navigationHistory.getActiveIndex() ?? 0,
     })
@@ -163,6 +198,18 @@ export class Browser {
     const wc = page.webContents
     wc.on('before-mouse-event', (_, mouse) => {
       if (mouse.type === 'mouseDown') this.activate()
+    })
+    wc.on('context-menu', (_, params) => {
+      const id = tab.document
+      if (!id || tab !== this.active || !page.getVisible() || !this.bookmark ||
+          params.isEditable || params.frame !== wc.mainFrame) return
+      const image = params.mediaType === 'image' && params.hasImageContents
+      if (!image && !params.selectionText.trim()) return
+      const menu = Menu.buildFromTemplate([{
+        label: image ? '向浏览器助手询问这张图片' : '向浏览器助手询问选文',
+        click: () => void this.ask(id, image ? params : undefined).catch(e => this.warn(e.message)),
+      }, ...(params.selectionText ? [{ role: 'copy' as const }] : [])])
+      menu.popup({ window: this.window })
     })
     let loginWindow: BrowserWindow | undefined
     wc.setWindowOpenHandler(({ url, postBody, disposition }) => {
@@ -201,31 +248,43 @@ export class Browser {
     wc.on('will-attach-webview', e => e.preventDefault())
     wc.on('did-start-navigation', e => {
       if (!e.isMainFrame || tab.page !== page) return
-      if (!e.isSameDocument) loginWindow?.destroy()
+      if (!e.isSameDocument) {
+        loginWindow?.destroy()
+        tab.document = undefined
+      }
       tab.error = ''
       // Keep the displayed origin tied to the committed document while a new page loads.
-      tab.url = wc.getURL() || e.url
+      if (!e.isSameDocument) tab.url = wc.getURL() || e.url
       this.refresh()
     })
     const committed = () => {
       if (tab.page !== page) return
       tab.url = wc.getURL()
+      if (!tab.auth) tab.document = randomUUID()
       this.refresh()
     }
     wc.on('did-navigate', committed)
-    wc.on('did-navigate-in-page', committed)
-    const changed = () => { if (tab.page === page) this.refresh() }
+    wc.on('did-navigate-in-page', (_, url, main) => {
+      if (main && url !== tab.url) committed()
+    })
+    const changed = () => {
+      if (tab.page !== page) return
+      if (wc.getURL() && !tab.auth && !tab.error && !wc.isLoadingMainFrame()) tab.document ??= randomUUID()
+      this.refresh()
+    }
     wc.on('did-stop-loading', changed)
     wc.on('page-title-updated', changed)
     wc.on('did-fail-load', (_, code, reason, url, main) => {
       if (!main || tab.page !== page || code === -3) return
       tab.error = reason || '无法连接网站'
+      tab.document = undefined
       tab.url = url
       this.refresh()
     })
     wc.on('render-process-gone', () => {
       if (tab.page !== page) return
       tab.error = '网页已停止响应'
+      tab.document = undefined
       this.refresh()
     })
 
@@ -263,6 +322,7 @@ export class Browser {
     const tab = this.active
     if (!tab) return
     const wc = tab.page?.webContents
+    if (command === 'assistant') return this.ask(tab.document ?? '')
     if (command === 'new') this.add()
     else if (command === 'home') {
       if (this.prefs.homepage) this.load(tab, this.prefs.homepage)
@@ -305,6 +365,7 @@ export class Browser {
   }
 
   private destroy(tab: Tab) {
+    tab.document = undefined
     const auth = tab.auth
     tab.auth = undefined
     auth?.abort()
@@ -329,6 +390,7 @@ export class Browser {
     }
     for (const tab of this.tabs) this.destroy(tab)
     this.tabs = []
+    this.pages({ open: [] })
     this.bounds = undefined
     this.active = undefined
     this.session.flushStorageData()

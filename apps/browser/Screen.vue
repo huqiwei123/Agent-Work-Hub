@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useNavigation } from '../../packages/sdk/navigation'
 import { ref, watch } from 'vue'
-import { ArrowLeft, ArrowRight, ArrowRightCircle, Bookmark, Eraser, Globe, House, KeyRound, LockKeyhole, Plus, RefreshCw, Search, TriangleAlert, X } from 'lucide-vue-next'
+import { ArrowLeft, ArrowRight, ArrowRightCircle, Bookmark, Eraser, Globe, House, KeyRound, LockKeyhole, Plus, RefreshCw, Search, Sparkles, TriangleAlert, X } from 'lucide-vue-next'
 import { destination, toolbarHeight, type BrowserCommand, type BrowserState } from '../../packages/shared/browser'
 import { fail, notify } from '../../packages/sdk/desk'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
@@ -83,6 +83,7 @@ function visit(text: string) {
           @blur="editing = false; address = state.url" @keydown.esc="($event.target as HTMLInputElement).blur()" />
         <button type="button" class="icon-btn small" title="收藏当前网页" :disabled="!state.canBookmark" @click="run('bookmark')"><Bookmark /></button>
       </form>
+      <button class="icon-btn accent" title="浏览器助手" :disabled="!state.canBookmark" @click="run('assistant')"><Sparkles /></button>
       <button class="icon-btn" title="打开密码箱" @click="awh.request('open-vault')"><KeyRound /></button>
       <button class="icon-btn" title="清除浏览数据" @click="run('clear')"><Eraser /></button>
     </header>

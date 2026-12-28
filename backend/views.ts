@@ -70,7 +70,17 @@ export class AppViews {
     this.browser = new Browser(win, browserSession(root),
       state => this.tell('browser', 'browser-state', state),
       login => void this.reviewLogin(login).catch(() => emit('error', '无法打开密码箱，未保存此次登录')),
-      () => this.activatePane('browser'))
+      () => this.activatePane('browser'),
+      pages => emit('browser-pages', pages),
+      quote => {
+        const entry = this.entries.get('browser')
+        if (!entry?.info.builtin || !entry.info.enabled || !entry.info.assistant || !entry.view.getVisible()) return
+        entry.window?.close()
+        this.activatePane('browser')
+        emit('browser-quote', quote)
+        emit('action', { id: 'browser', type: 'assistant' })
+      },
+      message => emit('error', message))
     const lock = () => {
       this.tell('vault', 'lock', null)
       this.tell('notebook', 'lock', null)

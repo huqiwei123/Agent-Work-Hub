@@ -1,5 +1,5 @@
 <script lang="ts">
-import { BookOpenText, CalendarClock, Network, NotebookPen, PenTool, Radio, Sprout, type LucideIcon } from 'lucide-vue-next'
+import { BookOpenText, CalendarClock, Globe, Network, NotebookPen, PenTool, Radio, Sprout, type LucideIcon } from 'lucide-vue-next'
 import { assistantName } from '../../packages/shared/collaboration'
 import type { AppInfo } from '../../packages/shared/model'
 
@@ -8,6 +8,7 @@ const roles: Record<string, { icon: LucideIcon; color: string }> = {
   routine: { icon: Sprout, color: '#098569' },
   notebook: { icon: NotebookPen, color: '#5962c8' },
   reader: { icon: BookOpenText, color: '#cc641e' },
+  browser: { icon: Globe, color: '#146acb' },
   whiteboard: { icon: PenTool, color: '#8a50ca' },
   'x-feed': { icon: Radio, color: '#344059' },
 }

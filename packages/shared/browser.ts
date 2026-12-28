@@ -1,7 +1,7 @@
 export const toolbarHeight = 98
 export const appLinkLimit = 4096
 export type BrowserPreferences = { homepage: string; restore: boolean }
-export type BrowserCommand = 'back' | 'forward' | 'stop' | 'reload' | 'home' | 'clear' | 'new' | 'bookmark'
+export type BrowserCommand = 'back' | 'forward' | 'stop' | 'reload' | 'home' | 'clear' | 'new' | 'bookmark' | 'assistant'
   | { url: string } | { select: number } | { close: number }
 export type BrowserState = {
   tabs: { id: number; title: string }[]
@@ -15,6 +15,10 @@ export type BrowserState = {
   error: string
 }
 export type Login = { origin: string; username: string; password: string }
+export type BrowserPage = { id: string; title: string }
+export type BrowserPages = { current?: BrowserPage; open: string[] }
+export type BrowserQuote = { id: string; selection?: string; image?: string }
+export type BrowserQuestion = { id: string; includePage: boolean; selection: string }
 
 export function webAddress(value: string) {
   if (typeof value !== 'string' || value.length > 16384 || !URL.canParse(value)) return

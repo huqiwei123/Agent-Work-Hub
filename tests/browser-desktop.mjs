@@ -16,20 +16,40 @@ const master = 'test-keys-are-temporary'
 const user = 'sample.user@example.test'
 const password = 'AWH-fake-password-42'
 const iconPrompts = []
+const questions = []
 const server = createServer((request, response) => {
   if (request.method === 'POST') {
     let input = ''
     request.on('data', chunk => input += chunk)
     request.on('end', () => {
-      iconPrompts.push(JSON.parse(input))
+      const payload = JSON.parse(input)
+      if (payload.messages[0].content.includes('浏览器助手')) {
+        questions.push(payload)
+        response.end(JSON.stringify({ choices: [{ message: { content: '网页回答 ' + questions.length } }] }))
+        return
+      }
+      iconPrompts.push(payload)
       const content = JSON.stringify({ color: '#196397', path: 'M3 18L10 5L14 12L17 9L21 18Z' })
       response.end(JSON.stringify({ choices: [{ message: { content } }] }))
     })
     return
   }
   const signed = request.headers.cookie?.includes('sample=kept')
+  if (request.url === '/chart.svg') {
+    response.setHeader('Content-Type', 'image/svg+xml')
+    response.end('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><rect width="120" height="80" fill="blue"/></svg>')
+    return
+  }
   if (request.url === '/sign-in') response.setHeader('Set-Cookie', 'sample=kept; HttpOnly; SameSite=Lax; Max-Age=86400; Path=/')
   response.setHeader('Content-Type', 'text/html; charset=utf-8')
+  if (request.url.startsWith('/context')) {
+    response.end(`<title>网页测试</title><p>当前页面正文</p><p id="quote">选中这一段</p>
+      <input type="password" value="password-secret"><textarea>draft-secret</textarea>
+      <span hidden>hidden-secret</span><div contenteditable>editor-secret</div>
+      <iframe srcdoc="frame-secret"></iframe><script>const secret="script-secret"</script>
+      <img width="80" height="60" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='60'%3E%3Crect width='80' height='60' fill='red'/%3E%3C/svg%3E">`)
+    return
+  }
   response.end('<title>' + request.url + '</title><p>' + (signed ? 'active' : 'guest') + '</p><a href="/next" target="_blank">next</a>')
 })
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -137,6 +157,87 @@ async function go(url) {
   await web.waitForURL(url)
 }
 
+async function checkBrowserAssistant(initial) {
+  await host.evaluate(url => window.desktop.call('saveConnection', {
+    kind: 'api', id: '', name: '网页问答测试', url, model: 'browser-test', key: '', primary: true, remember: true,
+  }), site)
+  await app.close()
+  await start(initial)
+  await go(site + '/context?token=url-secret')
+  await web.locator('#quote').evaluate(node => getSelection().selectAllChildren(node))
+  await title('浏览器助手').click()
+  const panel = host.locator('#right-panel-assistant')
+  const input = panel.getByLabel('输入消息')
+  const confirm = panel.getByText('确认发送', { exact: true })
+  await panel.getByText('选中这一段', { exact: true }).waitFor()
+  await input.fill('解释这段话')
+  await input.press('Enter')
+  await confirm.waitFor()
+  assert.equal(questions.length, 0)
+  await confirm.click()
+  await panel.getByText('网页回答 1').waitFor()
+  const first = questions[0].messages.at(-1).content
+  assert.match(first, /当前页面正文/)
+  assert.match(first, /"selection":"选中这一段"/)
+  assert.doesNotMatch(first, /secret/)
+  assert.equal(questions[0].tools, undefined)
+  await app.evaluate(({ Menu }) => {
+    // Exercise Chromium's real context-menu event without showing a native popup.
+    Menu.prototype.popup = function () {
+      const item = this.items.find(item => item.label.includes('浏览器助手'))
+      item?.click()
+    }
+  })
+  await web.locator('#quote').evaluate(node => getSelection().setBaseAndExtent(node.firstChild, 0, node.firstChild, 2))
+  await web.locator('#quote').click({ button: 'right', position: { x: 8, y: 8 } })
+  await panel.locator('.reading-context').getByText('选中', { exact: true }).waitFor()
+  await panel.getByTitle('清除选文').click()
+  await web.locator('img').click({ button: 'right' })
+  await panel.getByText('网页图片.jpg').waitFor()
+  await panel.locator('.web-page').click()
+  await input.fill('图里有什么？')
+  await title('新建标签页').click()
+  if (initial) await activePage(initial)
+  else await browser.locator('.home').waitFor()
+  await panel.getByText('网页回答 1').waitFor({ state: 'hidden' })
+  if (initial) assert.equal(await input.inputValue(), '')
+  else await panel.getByText('打开网页后即可提问').waitFor()
+  assert.equal(await panel.getByText('网页图片.jpg').count(), 0)
+  await browser.getByRole('tab', { name: '网页测试' }).click()
+  await panel.getByText('网页图片.jpg').waitFor()
+  assert.equal(await input.inputValue(), '图里有什么？')
+  await input.press('Enter')
+  await panel.locator('.web-images img').waitFor()
+  await captureApp('browser-assistant', await panel.boundingBox(), true)
+  await confirm.click()
+  await panel.getByText('网页回答 2').waitFor()
+  const second = questions[1].messages.at(-1).content
+  assert.doesNotMatch(second[0].text, /网页测试|当前页面正文|选中这一段|secret/)
+  assert.match(second[1].image_url.url, /^data:image\/jpeg;base64,/)
+  assert.equal(questions[1].messages.at(-2).content, '网页回答 1')
+  assert.ok(!(await host.evaluate(() => window.desktop.call('history'))).some(row => row.app === 'browser'))
+  await web.locator('img').evaluate(async (img, src) => {
+    img.src = src
+    await img.decode()
+  }, site.replace('127.0.0.1', 'localhost') + '/chart.svg')
+  await web.locator('img').click({ button: 'right' })
+  await panel.getByText('网页图片.jpg').waitFor()
+  assert.ok(await panel.locator('.attachment img').evaluate(async img => {
+    await img.decode()
+    const ctx = document.createElement('canvas').getContext('2d')
+    ctx.drawImage(img, 0, 0, 10, 10)
+    const [red, green, blue] = ctx.getImageData(5, 5, 1, 1).data
+    return red < 25 && green < 25 && blue > 230
+  }))
+  await web.evaluate(() => history.pushState({}, '', '/new-document'))
+  await panel.getByText('网页图片.jpg').waitFor({ state: 'hidden' })
+  await panel.getByText('网页回答 2').waitFor({ state: 'hidden' })
+  await input.fill('未发送的草稿')
+  await go(site + '/next')
+  await activePage(site + '/next')
+  assert.equal(await input.inputValue(), '')
+}
+
 async function checkBookmarks() {
   // Serve public-site fixtures in the test process, without live DNS or network requests.
   await app.evaluate(() => {
@@ -172,7 +273,7 @@ async function checkBookmarks() {
   await bookmarks.keyboard.press('Escape')
   await add.waitFor()
   assert.equal(await bookmarks.getByRole('link').count(), 0)
-  await bookmarks.screenshot({ path: 'test-results/bookmarks-empty.png', scale: 'css' })
+  await captureApp('bookmarks-empty')
   await sidebar('浏览器').click()
   await star.click()
   await name.fill('项目指南')
@@ -211,10 +312,10 @@ async function checkBookmarks() {
   await search.fill('没有这条收藏')
   await bookmarks.getByText('没有匹配的收藏').waitFor()
   await search.clear()
-  await bookmarks.screenshot({ path: 'test-results/bookmarks.png', scale: 'css' })
+  await captureApp('bookmarks')
   await bookmarks.getByTitle('画廊').click()
   await bookmarks.locator('.gallery').waitFor()
-  await bookmarks.screenshot({ path: 'test-results/bookmarks-gallery.png', scale: 'css' })
+  await captureApp('bookmarks-gallery')
   await Promise.all([bookmarks.waitForEvent('close'), host.getByLabel('关闭网页收藏', { exact: true }).click()])
   await sidebar('浏览器').click()
   const [again] = await Promise.all([app.context().waitForEvent('page'), star.click()])
@@ -277,19 +378,30 @@ async function submit(secret, open = false) {
   await web.getByText('submitted').waitFor()
 }
 
-try {
-  await start()
+// Hidden child views don't reliably produce Playwright compositor screenshots on Windows.
+async function captureApp(name, rect, workspace = false) {
+  const data = await app.evaluate(async ({ BrowserWindow }, { rect, workspace }) => {
+    const win = BrowserWindow.getAllWindows()[0]
+    const view = workspace ? win : win.contentView.children.find(v =>
+      v.getVisible() && v.webContents.getURL() === 'awh://app/')
+    await view.webContents.executeJavaScript('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))')
+    return (await view.webContents.capturePage(rect, { stayHidden: true, stayAwake: true })).toDataURL()
+  }, { rect: rect && Object.fromEntries(Object.entries(rect).map(([key, n]) => [key, Math.round(n)])), workspace })
+  assert.ok(data.startsWith('data:image/png;base64,'))
+  writeFileSync('test-results/' + name + '.png', Buffer.from(data.split(',')[1], 'base64'))
+}
+
+async function checkBrowser() {
   const partitionPath = await app.evaluate(({ session }, id) => session.fromPartition(id).storagePath, partition)
   const snapshot = join(partitionPath, 'awh-tabs.json')
   assert.ok(await title('收藏当前网页').isDisabled())
-  await browser.screenshot({ path: 'test-results/browser-home.png', scale: 'css' })
+  await captureApp('browser-home')
   await go(site + '/sign-in')
   await accountMenu(web)
   await activePage(site + '/sign-in')
-  const [planner, browserId] = await Promise.all([
-    app.context().waitForEvent('page', p => p.waitForURL('awh://app/').then(() => true, () => false)),
-    detach(app, host, '浏览器'),
-  ])
+  const browserId = await detach(app, host, '浏览器')
+  const planner = app.context().pages().find(p => p !== browser && p.url() === 'awh://app/') ??
+    await app.context().waitForEvent('page', p => p.waitForURL('awh://app/').then(() => true, () => false))
   await planner.locator('.planner').waitFor()
   const urls = await app.evaluate(({ BaseWindow }, id) => BaseWindow.fromId(id).contentView.children
     .filter(view => view.getVisible()).map(view => view.webContents.getURL()), browserId)
@@ -345,7 +457,7 @@ try {
   await vault.locator('aside').getByRole('button', { name: '收藏' }).click()
   await host.evaluate(() => window.desktop.call('navigate', 'vault', -1))
   await vault.locator('.details').waitFor()
-  await vault.screenshot({ path: 'test-results/vault-detail.png', scale: 'css' })
+  await captureApp('vault-detail')
   assert.ok(!await vault.locator('.details').innerText().then(text => text.includes(password)))
   for (const secret of [user, password, master, 'login.example.test'])
     assert.ok(!readFileSync(database).includes(secret))
@@ -408,7 +520,7 @@ try {
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(990, 680))
   await vault.waitForFunction(() => innerWidth < 790 && document.documentElement.dataset.awhTheme === 'dark')
   assert.ok(await vault.evaluate(() => document.querySelector('.columns').scrollWidth <= innerWidth))
-  await vault.screenshot({ path: 'test-results/vault-dark.png', scale: 'css' })
+  await captureApp('vault-dark')
   await vault.getByTitle('锁定密码箱').click()
   await button('解锁').waitFor()
   await closeBrowser()
@@ -422,7 +534,7 @@ try {
   await homepage.press('Enter')
   await prefs.getByRole('button', { name: '恢复上次的标签页' }).click()
   await prefs.evaluate(el => Promise.all(el.getAnimations({ subtree: true }).map(a => a.finished)))
-  await prefs.screenshot({ path: 'test-results/browser-settings.png', scale: 'css' })
+  await captureApp('browser-settings', await prefs.boundingBox(), true)
   const launch = prefs.getByRole('button', { name: '打开浏览器' })
   await openBrowser(launch, site + '/home')
   await go(site + '/one')
@@ -431,7 +543,7 @@ try {
   await go(site + '/two')
   await browser.getByRole('tab').first().click()
   await activePage(site + '/one')
-  await browser.locator('.chrome').screenshot({ path: 'test-results/browser-tabs.png', scale: 'css' })
+  await captureApp('browser-tabs', await browser.locator('.chrome').boundingBox())
   await app.close()
 
   await start(site + '/one')
@@ -494,8 +606,15 @@ try {
   assert.equal(await browser.getByRole('tab').count(), 2)
   assert.equal(await host.locator('.tab').getByText('浏览器', { exact: true }).count(), 1)
   await checkBookmarks()
+}
+
+try {
+  await start()
+  const onlyAssistant = process.argv.includes('--assistant')
+  if (!onlyAssistant) await checkBrowser()
+  await checkBrowserAssistant(onlyAssistant ? '' : site + '/home')
   assert.deepEqual(errors, [])
-  console.log('浏览器多标签、启动设置、会话恢复、隔离、网页收藏、保存授权和密码箱桌面测试通过')
+  console.log(onlyAssistant ? '浏览器助手测试通过' : '浏览器、网页收藏、浏览器助手和密码箱桌面测试通过')
 } finally {
   await app?.close()
   server.close()

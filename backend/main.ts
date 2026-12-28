@@ -335,7 +335,7 @@ async function start() {
       case 'navigate':
         return views.navigate(id, data)
       case 'appBackdrop': {
-        // Never copy credentials or browser content into the host renderer.
+        // Never include the vault or a web page in a workspace snapshot.
         if (id === 'vault' || id === 'browser') return ''
         const entry = views.entries.get(id)
         if (!entry?.view.getVisible()) return ''
@@ -455,6 +455,11 @@ async function start() {
       case 'model':
       case 'assistant':
         if (typeof id !== 'string') throw Error('请选择已保存的连接')
+        if (action === 'assistant' && data.active === 'browser') {
+          const { info } = views.active('browser', data.appHash)
+          if (!info.builtin || !info.enabled || !info.assistant) throw Error('浏览器助手已停用')
+          data.reading = await views.browser.read(value)
+        }
         if (action === 'assistant' && data.active === 'notebook') {
           const connection = connections.resolve(id)
           const reading = await views.readNotebook(data, value, connection)
