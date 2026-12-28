@@ -33,12 +33,6 @@ const reader = computed(() => Boolean(props.compact && a.reader))
 const notebook = computed(() => reader.value && s.active === 'notebook')
 const browser = computed(() => reader.value && s.active === 'browser')
 const assistantName = computed(() => notebook.value ? '笔记助手' : '阅读助手')
-const webSources = computed(() => {
-  const { web, attachments } = chat.value
-  return [web?.includePage && '网页正文', web?.selection && '选文', attachments.length && attachments.length + ' 个附件']
-    .filter(Boolean).join('、')
-})
-const webImages = computed(() => browser.value ? chat.value.attachments.filter(file => file.image) : [])
 function askExample(question: string) {
   chat.value.text = question
   submit()
@@ -545,13 +539,7 @@ function retry(index: number) {
           </div>
           <div v-if="tooLong">内容过长，请减少文件或选择片段。</div>
           <div v-else-if="chat.warning === 'confirm' && a.connection" class="consent">
-            <template v-if="browser">
-              <div v-if="webImages.length" class="web-images scroll">
-                <img v-for="(file, i) in webImages" :key="i" :src="file.image" :alt="file.name" />
-              </div>
-              将问题{{ webSources ? '、' + webSources : '' }}{{ chat.messages.length ? '和近期问答' : '' }}发送至 {{ a.connection.name }}。服务商可能保留记录。
-            </template>
-            <template v-else>将 {{ chat.files.length + chat.attachments.length }} 个文件的所选内容发送至 {{ a.connection.url || a.connection.name }}。CLI 或服务商可能保留记录。</template>
+            将 {{ chat.files.length + chat.attachments.length }} 个文件的所选内容发送至 {{ a.connection.url || a.connection.name }}。CLI 或服务商可能保留记录。
             <button type="button" class="blue" :disabled="drops?.busy" @click="a.send(chat, false, true)">确认发送</button>
             <button type="button" @click="chat.warning = ''">取消</button>
           </div>
@@ -789,19 +777,6 @@ h2 {
 }
 .consent {
   overflow-wrap: anywhere;
-}
-.web-images {
-  display: flex;
-  gap: 6px;
-  overflow-x: auto;
-  margin-block: 6px;
-}
-.web-images img {
-  flex: none;
-  max-width: 100%;
-  max-height: min(140px, 18vh);
-  border-radius: 6px;
-  object-fit: contain;
 }
 .consent button {
   margin-left: 8px;

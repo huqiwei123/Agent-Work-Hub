@@ -471,10 +471,6 @@ export const useAgent = defineStore('agent', () => {
       chat.warning = '引用图片需要支持图片输入的第三方 API，请更换连接或移除图片。'
       return
     }
-    if (chat.web && !confirmed) {
-      chat.warning = 'confirm'
-      return
-    }
     if (!chat.web && hasFiles && c && !consent.has(c.id)) {
       if (!confirmed) {
         chat.warning = 'confirm'
