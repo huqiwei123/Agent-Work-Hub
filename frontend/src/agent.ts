@@ -5,6 +5,8 @@ import { shareDefaults } from './preferences'
 import { schedule } from '../../packages/shared/schedule'
 import { dayKey, type AppCall, type AppInfo, type Item } from '../../packages/shared/model'
 import { mentions } from '../../packages/shared/collaboration'
+import type { BrowserPages, BrowserQuestion, BrowserQuote } from '../../packages/shared/browser'
+import { attachmentImageLimit } from '../../packages/shared/agent'
 import type { CollaborationPreview } from './CollaborationCard.vue'
 import { localPlan } from '../../packages/shared/localPlan'
 import { finishSteps, savedSteps } from '../../packages/shared/chatActivity'
@@ -50,6 +52,7 @@ type Session = Omit<Conversation, 'messages'> & {
   text: string
   files: Source[]
   attachments: ChatAttachment[]
+  web?: BrowserQuestion
   running: string
   skill?: string
   warning: string
@@ -76,7 +79,8 @@ if (import.meta.hot) {
 export const useAgent = defineStore('agent', () => {
   const s = useHub()
   const previews = reactive<Record<string, ReadingPreview | undefined>>({})
-  const scoped = (app: string) => app === 'reader' || app === 'notebook'
+  const scoped = (app: string) => app === 'reader' || app === 'notebook' || app === 'browser'
+  const browserChats = new Map<string, Session>()
   const reader = computed(() => s.activeApp?.builtin && scoped(s.active))
   const reading = computed(() => reader.value ? previews[s.active] : undefined)
   const catalogs = new Map<string, Promise<CliModel[]>>()
@@ -101,6 +105,7 @@ export const useAgent = defineStore('agent', () => {
       updated: 0,
       app,
       article: scoped(app) ? previews[app]?.id : undefined,
+      web: app === 'browser' ? { id: previews.browser?.id ?? '', includePage: true, selection: '' } : undefined,
       connection,
       messages: [],
       ...data,
@@ -139,7 +144,10 @@ export const useAgent = defineStore('agent', () => {
   const snapshot = () => JSON.stringify([s.find('plan')?.hash, dayKey(), s.items.plan, s.habits])
   function enter(chat: Session) {
     if (scoped(chat.app)) {
-      if (reader.value && chat.app === s.active && chat.article === reading.value?.id) side[s.active] = chat
+      if (reader.value && chat.app === s.active && chat.article === reading.value?.id) {
+        side[s.active] = chat
+        if (chat.web) browserChats.set(chat.web.id, chat)
+      }
       return
     }
     page.value = chat
@@ -148,6 +156,7 @@ export const useAgent = defineStore('agent', () => {
   }
   function start(connection = s.model.id, app = s.activeApp?.id || '') {
     const chat = session(app, connection)
+    if (chat.web) browserChats.set(chat.web.id, chat)
     if (app) side[app] = chat
     else enter(chat)
     return chat
@@ -171,6 +180,7 @@ export const useAgent = defineStore('agent', () => {
     if (chat.messages.length) return save(chat)
   }
   function save(chat: Session) {
+    if (chat.web) return Promise.resolve()
     const { id, title, pinned, archived, updated, app, article, connection, model, effort } = chat
     const messages = chat.messages.map(
       ({ ask, answer, status, time, files, date, tool, toolState, steps, model, effort, change, draft, appCall, quote, skill, sources }) => ({
@@ -215,7 +225,8 @@ export const useAgent = defineStore('agent', () => {
   async function remove(chat: Session, next?: Session) {
     if (chat.running || !list.value.includes(chat)) return
     try {
-      await call('deleteChat', chat.id)
+      if (chat.web) browserChats.delete(chat.web.id)
+      else await call('deleteChat', chat.id)
     } catch (e) {
       return s.toast('删除对话失败，' + errorText(e))
     }
@@ -225,8 +236,35 @@ export const useAgent = defineStore('agent', () => {
   function ensureSide() {
     if (!loaded.value || !s.activeApp) return
     const article = reader.value ? reading.value?.id : undefined
-    if (!side[s.active] || side[s.active].article !== article)
-      side[s.active] = list.value.find(c => !c.archived && c.app === s.active && c.article === article) ?? session(s.active, s.model.id)
+    if (side[s.active] && side[s.active].article === article) return
+    const cached = s.active === 'browser' && article ? browserChats.get(article) : undefined
+    const chat = cached ?? list.value.find(c => !c.archived && c.app === s.active && c.article === article) ?? session(s.active, s.model.id)
+    side[s.active] = chat
+    if (chat.web && article) browserChats.set(article, chat)
+  }
+  function updateBrowser({ current, open }: BrowserPages) {
+    // Keep drafts when changing tabs, but discard every conversation for a departed document.
+    const live = new Set(open)
+    for (const id of browserChats.keys()) if (!live.has(id)) browserChats.delete(id)
+    for (const chat of list.value) {
+      if (chat.web && !live.has(chat.web.id) && chat.running) void stop(chat)?.catch(s.fail)
+    }
+    list.value = list.value.filter(c => !c.web || live.has(c.web.id))
+    if (side.browser?.web && !live.has(side.browser.web.id)) delete side.browser
+    previews.browser = current ? { ...current, version: current.id, selection: '', pictures: 0 } : undefined
+  }
+  function quoteBrowser({ id, selection, image }: BrowserQuote) {
+    if (id !== previews.browser?.id) return
+    const chat = browserChats.get(id) ?? session('browser', s.model.id)
+    browserChats.set(id, chat)
+    if (s.active === 'browser') side.browser = chat
+    chat.warning = ''
+    if (selection) chat.web!.selection = selection
+    if (image && !chat.attachments.some(file => file.image === image)) {
+      if (chat.attachments.reduce((n, file) => n + file.image.length, image.length) > attachmentImageLimit)
+        return s.toast('图片总大小超出限制，请减少图片')
+      chat.attachments.push({ name: '网页图片.jpg', text: '', image })
+    }
   }
   async function load(changed?: string[]) {
     const saved: Conversation[] = await call('history')
@@ -252,6 +290,7 @@ export const useAgent = defineStore('agent', () => {
         return session(row.app, row.connection, row)
       })
     if (changed) {
+      list.value.push(...Array.from(old.values()).filter(chat => chat.web))
       for (const [id, chat] of old) if (!list.value.includes(chat) && changed.includes('chat:' + id)) leave(chat)
       ensureSide()
       return
@@ -331,6 +370,8 @@ export const useAgent = defineStore('agent', () => {
     }
   )
   window.desktop.listen(({ type, payload }) => {
+    if (type === 'browser-pages') return updateBrowser(payload)
+    if (type === 'browser-quote') return quoteBrowser(payload)
     if (type === 'sync-applied' && loaded.value && payload.keys.some((key: string) => key.startsWith('chat:')))
       void load(payload.keys).catch(s.fail)
     if (type === 'action' && scoped(payload.id) && payload.type === payload.id + '-context' && s.find(payload.id)?.builtin)
@@ -430,7 +471,11 @@ export const useAgent = defineStore('agent', () => {
       chat.warning = '引用图片需要支持图片输入的第三方 API，请更换连接或移除图片。'
       return
     }
-    if (hasFiles && c && !consent.has(c.id)) {
+    if (chat.web && !confirmed) {
+      chat.warning = 'confirm'
+      return
+    }
+    if (!chat.web && hasFiles && c && !consent.has(c.id)) {
       if (!confirmed) {
         chat.warning = 'confirm'
         return
@@ -443,7 +488,8 @@ export const useAgent = defineStore('agent', () => {
       .map(({ ask, answer }) => ({ ask, answer }))
     const id = crypto.randomUUID()
     chat.running = id
-    const msg = reactive<Message>({ ask: input, skill, answer: '', time: Date.now(), status: 'pending', files, quote: preview?.selection })
+    const web = chat.web && { ...chat.web }
+    const msg = reactive<Message>({ ask: input, skill, answer: '', time: Date.now(), status: 'pending', files, quote: web?.selection || preview?.selection })
     if (!fallback && chat.model) msg.model = chat.model
     if (!fallback && chat.effort) msg.effort = chat.effort
     chat.messages.push(msg)
@@ -454,6 +500,7 @@ export const useAgent = defineStore('agent', () => {
       chat.skill = undefined
       chat.files = files.filter((f) => f.pinned).map(f => ({ ...f }))
       chat.attachments = []
+      if (chat.web) chat.web.selection = ''
     }
     list.value = [chat, ...list.value.filter((row) => row !== chat)]
     try {
@@ -476,7 +523,7 @@ export const useAgent = defineStore('agent', () => {
         attachments,
         tools: useTools,
       }
-      const reply: AssistantReply & { proposals?: CollaborationPreview[]; model?: string; sources?: SavedMessage['sources']; steps?: SavedMessage['steps'] } = await call('assistant', chat.connection, plain(turn), preview && plain(preview))
+      const reply: AssistantReply & { proposals?: CollaborationPreview[]; model?: string; sources?: SavedMessage['sources']; steps?: SavedMessage['steps'] } = await call('assistant', chat.connection, plain(turn), web ?? (preview && plain(preview)))
       if (chat.running !== id || msg.status !== 'pending') return
       msg.steps = reply.steps
       if (reply.model) msg.model = reply.model
@@ -515,6 +562,7 @@ export const useAgent = defineStore('agent', () => {
           chat.skill = skill
           chat.files = files
           chat.attachments = attachments
+          if (web && chat.web && !chat.web.selection) chat.web.selection = web.selection
         }
       }
     } finally {

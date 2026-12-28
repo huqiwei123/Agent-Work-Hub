@@ -4,7 +4,7 @@ import { assistantToken } from '../../packages/shared/collaboration'
 import CollaborationCard from './CollaborationCard.vue'
 import ChatReply from './ChatReply.vue'
 import ChatTool from './ChatTool.vue'
-import { Pencil, TextSelect } from 'lucide-vue-next'
+import { Globe, Pencil, TextSelect } from 'lucide-vue-next'
 import I from '../../packages/ui/Icon.vue'
 import { useHub, call } from './store'
 import { confirmReference, errorText, useAgent } from './agent'
@@ -31,7 +31,14 @@ const s = useHub(),
 const chat = computed(() => a.selected)
 const reader = computed(() => Boolean(props.compact && a.reader))
 const notebook = computed(() => reader.value && s.active === 'notebook')
+const browser = computed(() => reader.value && s.active === 'browser')
 const assistantName = computed(() => notebook.value ? '笔记助手' : '阅读助手')
+const webSources = computed(() => {
+  const { web, attachments } = chat.value
+  return [web?.includePage && '网页正文', web?.selection && '选文', attachments.length && attachments.length + ' 个附件']
+    .filter(Boolean).join('、')
+})
+const webImages = computed(() => browser.value ? chat.value.attachments.filter(file => file.image) : [])
 function askExample(question: string) {
   chat.value.text = question
   submit()
@@ -198,6 +205,7 @@ function retry(index: number) {
   chat.value.text = row.ask
   chat.value.skill = row.skill
   chat.value.files = row.files.map((f) => ({ ...f }))
+  if (chat.value.web) chat.value.web.selection = row.quote ?? ''
   if (!row.files.length) submit()
 }
 </script>
@@ -223,13 +231,13 @@ function retry(index: number) {
       <div v-if="compact" class="chat-tools r">
         <button class="sm" title="新对话" @click="a.start()"><I name="edit" :size="16" />新对话</button>
         <template v-if="reader">
-          <button class="sm" :title="notebook ? '当前范围的对话' : '本文对话'" :aria-expanded="history" @click="history = !history">
-            <I name="history" :size="16" />历史对话
+          <button class="sm" :title="browser ? '离开此网页后清除对话' : notebook ? '当前范围的对话' : '本文对话'" :aria-expanded="history" @click="history = !history">
+            <I name="history" :size="16" />{{ browser ? '临时对话' : '历史对话' }}
           </button>
           <template v-if="chat.messages.length">
             <button class="sm" popovertarget="reader-delete" :disabled="!!chat.running">删除对话</button>
             <div id="reader-delete" popover="auto" class="menu-panel" role="alertdialog" aria-label="删除对话" @keydown.esc.stop>
-              <b>{{ notebook ? '删除当前笔记对话？' : '删除当前阅读对话？' }}</b>
+              <b>{{ browser ? '删除当前网页对话？' : notebook ? '删除当前笔记对话？' : '删除当前阅读对话？' }}</b>
               <p class="muted">仅删除本机记录，服务商保留的记录不受影响。</p>
               <div class="r fields">
                 <span class="sp"></span>
@@ -266,7 +274,8 @@ function retry(index: number) {
         <div v-else-if="welcome" class="greeting">
           <AssistantBadge v-if="compact && s.activeApp" :app="s.activeApp" :size="42" icon-only />
           <I v-else name="spark" class="blue" :size="48" />
-          <h2 v-if="notebook">{{ !a.reading ? '打开普通笔记或有文档的文件夹' : a.reading.count ? '想从笔记中找什么？' : a.reading.selection ? '想了解选中的内容？' : '想了解这篇笔记的什么？' }}</h2>
+          <h2 v-if="browser">{{ a.reading ? '想了解这个网页的什么？' : '打开网页后即可提问' }}</h2>
+          <h2 v-else-if="notebook">{{ !a.reading ? '打开普通笔记或有文档的文件夹' : a.reading.count ? '想从笔记中找什么？' : a.reading.selection ? '想了解选中的内容？' : '想了解这篇笔记的什么？' }}</h2>
           <h2 v-else-if="reader">{{ !a.reading ? '打开一篇文章开始提问' : a.reading.selection ? '想了解这段话的什么？' : '想了解这篇文章的什么？' }}</h2>
           <h2 v-else-if="whiteboard">想画点什么？</h2>
           <h2 v-else-if="mapTools.length">想把什么画成导图？</h2>
@@ -275,6 +284,11 @@ function retry(index: number) {
             <template v-if="notebook && a.reading?.count && !chat.text">
               <button class="btn" @click="fillExample('帮我找出提到以下内容的笔记：')">查找笔记</button>
               <button class="btn" @click="askExample('这些笔记主要涉及哪些主题？按主题归纳并标注来源。')">归纳主题</button>
+            </template>
+            <template v-else-if="browser && a.reading && !chat.text">
+              <button v-if="chat.web?.includePage" class="btn" @click="askExample('概括当前网页的要点')">概括网页</button>
+              <button v-if="chat.web?.selection" class="btn" @click="askExample('解释选中的文字')">解释选文</button>
+              <button v-if="chat.attachments.some(file => file.image)" class="btn" @click="askExample('解读我选中的图片')">解读图片</button>
             </template>
             <template v-else-if="reader && a.reading && !chat.text">
               <button v-if="a.reading.selection" type="button" class="btn" @click="askExample('结合上下文解释选中的文字')">解释选文</button>
@@ -430,7 +444,23 @@ function retry(index: number) {
             :token="match.token" :files="chat.files" :cli="cli" @choose="choose" @dismiss="match = undefined" />
           <ChatAttachments ref="drops" v-model="chat.attachments" @update:model-value="chat.warning = ''"
             @ready="input?.focus()">
-            <div v-if="reader && a.reading" class="reading-context">
+            <div v-if="browser && chat.web && a.reading" class="reading-context">
+              <button type="button" class="chat-reference web-page" :aria-pressed="chat.web.includePage"
+                :title="(chat.web.includePage ? '取消引用网页正文 · ' : '引用网页正文 · ') + a.reading.title"
+                @click="chat.web.includePage = !chat.web.includePage; chat.warning = ''">
+                <Globe :size="15" aria-hidden="true" />
+                <span class="cut">{{ chat.web.includePage ? a.reading.title : '引用网页正文' }}</span>
+                <I v-if="chat.web.includePage" name="check" :size="14" />
+              </button>
+              <span v-if="chat.web.selection" class="chat-reference article-quote" :title="chat.web.selection">
+                <TextSelect :size="15" aria-hidden="true" />
+                <span class="cut">{{ chat.web.selection }}</span>
+                <button type="button" class="remove" title="清除选文" @click="chat.web.selection = ''; chat.warning = ''">
+                  <I name="close" :size="14" />
+                </button>
+              </span>
+            </div>
+            <div v-else-if="reader && a.reading" class="reading-context">
               <span class="chat-reference" :title="a.reading.title">
                 <I :name="a.reading.count ? 'folder' : 'file'" :size="15" />
                 <span class="cut">{{ a.reading.title }}</span>
@@ -469,7 +499,7 @@ function retry(index: number) {
             aria-autocomplete="list"
             :aria-controls="menu?.id"
             :aria-activedescendant="menu?.activeId"
-            :placeholder="reader ? '向' + assistantName + '提问' : routine ? '描述想养成的习惯，例如每天睡前阅读' : cli ? '输入消息，使用 @ 引用文件，/ 引用技能' : '输入消息，使用 @ 引用文件'"
+            :placeholder="browser ? '输入问题，右键引用网页选文或图片' : reader ? '向' + assistantName + '提问' : routine ? '描述想养成的习惯，例如每天睡前阅读' : cli ? '输入消息，使用 @ 引用文件，/ 引用技能' : '输入消息，使用 @ 引用文件'"
             @input="changeText"
             @keydown="keyDown"
             @blur="match = undefined"
@@ -515,7 +545,13 @@ function retry(index: number) {
           </div>
           <div v-if="tooLong">内容过长，请减少文件或选择片段。</div>
           <div v-else-if="chat.warning === 'confirm' && a.connection" class="consent">
-            将 {{ chat.files.length + chat.attachments.length }} 个文件的所选内容发送至 {{ a.connection.url || a.connection.name }}。CLI 或服务商可能保留记录。
+            <template v-if="browser">
+              <div v-if="webImages.length" class="web-images scroll">
+                <img v-for="(file, i) in webImages" :key="i" :src="file.image" :alt="file.name" />
+              </div>
+              将问题{{ webSources ? '、' + webSources : '' }}{{ chat.messages.length ? '和近期问答' : '' }}发送至 {{ a.connection.name }}。服务商可能保留记录。
+            </template>
+            <template v-else>将 {{ chat.files.length + chat.attachments.length }} 个文件的所选内容发送至 {{ a.connection.url || a.connection.name }}。CLI 或服务商可能保留记录。</template>
             <button type="button" class="blue" :disabled="drops?.busy" @click="a.send(chat, false, true)">确认发送</button>
             <button type="button" @click="chat.warning = ''">取消</button>
           </div>
@@ -722,6 +758,16 @@ h2 {
 .reading-context {
   display: contents;
 }
+.web-page[aria-pressed=true] {
+  color: var(--blue);
+  background: color-mix(in srgb, var(--blue) 10%, transparent);
+}
+.web-page[aria-pressed=false] {
+  border: 1px dashed var(--muted);
+}
+.web-page svg {
+  flex: none;
+}
 .chat-reference .r {
   gap: 5px;
 }
@@ -743,6 +789,19 @@ h2 {
 }
 .consent {
   overflow-wrap: anywhere;
+}
+.web-images {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  margin-block: 6px;
+}
+.web-images img {
+  flex: none;
+  max-width: 100%;
+  max-height: min(140px, 18vh);
+  border-radius: 6px;
+  object-fit: contain;
 }
 .consent button {
   margin-left: 8px;

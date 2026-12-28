@@ -78,7 +78,8 @@ async function reply(c: Connection, text: string, options: {
       send({ chunk })
     }
     const notebook = turn?.active === 'notebook' && ws.app('notebook').info.builtin
-    const reading = notebook || (turn?.active === 'reader' && ws.app('reader').info.builtin)
+    const browser = turn?.active === 'browser' && ws.app('browser').info.builtin
+    const reading = browser || notebook || (turn?.active === 'reader' && ws.app('reader').info.builtin)
     const instructions = reading ? '' : turn?.instructions ?? options.instructions
     const skill = turn?.skill
     if (skill) {
@@ -88,7 +89,7 @@ async function reply(c: Connection, text: string, options: {
       if (c.kind === 'claude') text = text.slice(marker.length).trimStart()
     }
     const attachments = turn?.attachments ?? options.attachments
-    const temporary = !!attachments?.length || notebook || !!articleId?.startsWith('notebook:')
+    const temporary = !!attachments?.length || notebook || browser || !!articleId?.startsWith('notebook:')
     const content = reading ? readingInput(turn) : turn
       ? await library.attach(text, turn.files, c.kind === 'api')
       : { text, images: [] }
@@ -98,7 +99,7 @@ async function reply(c: Connection, text: string, options: {
     if (reading && turn.reading) {
       const count = turn.reading.sources?.length
       report?.({ type: 'tool', id: 'reading', name: count ? 'Search' : 'Read',
-        detail: count ? count + ' 篇笔记' : turn.reading.title, state: 'done' })
+        detail: browser ? '网页引用' : count ? count + ' 篇笔记' : turn.reading.title, state: 'done' })
     }
     for (const file of turn?.files ?? [])
       report?.({ type: 'tool', id: 'file:' + file.id, name: 'Read', detail: file.path, state: 'done' })
@@ -121,7 +122,7 @@ async function reply(c: Connection, text: string, options: {
             : ws.assistantContext(app.id, app.hash, true),
         })
         // The next regular turn resumes from saved Q&A, never from the last guest's CLI role.
-        if (turn && c.kind !== 'api') agent.set(key, JSON.stringify({ signature }))
+        if (turn && !browser && c.kind !== 'api') agent.set(key, JSON.stringify({ signature }))
         return { ...result, steps }
       }
     }
@@ -160,7 +161,7 @@ async function reply(c: Connection, text: string, options: {
     controller.signal.throwIfAborted()
     if (testing) return { model: result.model }
     if (!turn) return options.feedRequest ? { text: result.text, steps } : result.text
-    agent.set(key, JSON.stringify({ signature, id: temporary ? undefined : result.session }))
+    if (!browser) agent.set(key, JSON.stringify({ signature, id: temporary ? undefined : result.session }))
     if (planMode)
       return { ...await planReply(result.text, tools, today, c, cliFolder, controller.signal, report), steps, model: result.model }
     const action = tools.length && readCliProposal(result.text, tools)

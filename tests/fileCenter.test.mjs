@@ -9,7 +9,8 @@ import { ledgerSample } from './ledger-sample.mjs'
 
 function setup(t) {
   const root = mkdtempSync(join(tmpdir(), 'awh-files-'))
-  const device = mkdirSync(join(root, 'device'), { recursive: true })
+  const device = join(root, 'device')
+  mkdirSync(device)
   const libraries = []
   const open = (workspace = root) => {
     mkdirSync(join(workspace, '.awh'), { recursive: true })
