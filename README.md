@@ -12,6 +12,7 @@
   </p>
   <p>
     <a href="#下载安装"><strong>下载安装</strong></a> ·
+    <a href="#三维知识图谱">知识图谱</a> ·
     <a href="CHANGELOG.md">更新日志</a> ·
     <a href="#快速开始">快速开始</a> ·
     <a href="#内置应用">内置应用</a> ·
@@ -23,6 +24,18 @@
     <a href="#开源许可与声明">开源许可</a>
   </p>
 </div>
+
+## 三维知识图谱
+
+<a href="docs/images/awh-knowledge-graph.mp4">
+  <img src="docs/images/awh-knowledge-graph.webp" width="100%" alt="笔记本三维知识图谱演示。500 篇示例笔记按文件夹着色，64 条引用在旋转的脑形网格中连接相关笔记。">
+</a>
+
+<p align="center"><strong>500 篇示例笔记 · 64 条引用</strong>　<a href="docs/images/awh-knowledge-graph.mp4">高清演示（MP4，8.4 秒）</a> · <a href="#笔记本">笔记本用法</a></p>
+
+在开发版的「笔记本 → 知识图谱」里，每颗星点代表一篇笔记，流动的光点沿着笔记之间的引用移动。拖动旋转，滚轮缩放，悬停在星点上即可预览笔记并突出显示与它直接相关的内容。
+
+## 工作台
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/awh-home-dark.jpg">
