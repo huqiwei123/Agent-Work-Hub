@@ -4,7 +4,7 @@ import { syncDefaults, type SyncChoice, type SyncOptions, type SyncStatus } from
 import { Github, RetrySync, digest, type Credentials, type Index, type Records, type Remote } from './githubSync.ts'
 import { appId, SyncData } from './syncData.ts'
 import { SyncCache } from './syncCache.ts'
-import { mergeRecord } from './syncMerge.ts'
+import { mergeRecord, onDevice } from './syncMerge.ts'
 
 export type Binding = { auth: Credentials; options: SyncOptions; paused: boolean }
 const names: Record<string, string> = { model: '模型偏好', chat: '对话', file: '文件中心', layout: '组件布局', pref: '本机偏好', setting: '设置' }
@@ -158,6 +158,69 @@ export class WorkspaceSync {
     const before = this.data.snapshot(point.scope)
     return [...new Set(different(before, this.cache.restore(point)).map(appId).filter(Boolean))]
   }
+  // Restore a complete snapshot. Never enter the merge, LFS upload or publish paths.
+  async pull() {
+    const { auth, state, data, cache, git } = this
+    if (!auth || state.busy) throw Error('当前不能从远端恢复')
+    if (state.options.automatic && !state.paused) throw Error('请先暂停自动同步')
+    clearTimeout(this.timer)
+    state.busy = true
+    state.error = ''
+    this.update()
+    try {
+      const scope = state.options
+      const version = this.version
+      const before = data.snapshot(scope)
+      const remote = await git.read(auth, cache.ledger.head)
+      const base = { ...cache.ledger.base }
+      const after = { ...before }
+      const keys = new Set([...Object.keys(before), ...Object.keys(base), ...Object.keys(remote.index)])
+      let restored = 0
+      for (const key of keys) {
+        if (key.startsWith('package:') || !data.includes(key, scope)) continue
+        const block = remote.index[key]
+        if (block) {
+          after[key] = await cache.fetch(key, block, () => git.download(block))
+          base[key] = block
+          restored++
+        } else {
+          delete after[key]
+          delete base[key]
+        }
+      }
+      if (!restored) throw Error('远端没有可恢复的所选数据，本机未更改')
+      const changes = different(before, after)
+      const latest = await git.read(auth, remote.head, remote)
+      if (latest.head !== remote.head) throw Error('远端已更新，请重新恢复')
+      const opened = changes.some(appId) ? await this.opened() : []
+      const active = opened.filter(id => changes.some(key => appId(key) === id))
+      if (active.length) throw Error('请保存并关闭相关应用后再恢复（' +
+        active.map(id => data.ws.bundles.get(id)?.info.name ?? id).join('、') + '）')
+      if (version !== this.version) throw Error('本机已有新修改，请重新恢复')
+      const previous = { pending: state.pending, conflicts: state.conflicts, delayed: state.delayed }
+      state.pending = []
+      state.conflicts = []
+      state.delayed = 0
+      try { this.apply(before, after, changes, base, remote.head) }
+      catch (error) {
+        Object.assign(state, previous)
+        throw error
+      }
+      this.remote = remote
+      this.scanned = this.version
+      this.failures = this.since = 0
+      state.dirty = false
+      this.update('已从远端恢复 ' + changes.length + ' 项，未上传本机数据')
+    } catch (error) {
+      state.error = error instanceof Error && !(error instanceof SyntaxError) && !('code' in error)
+        ? error.message : '从远端恢复失败，请检查网络和本机存储'
+      this.update(state.error)
+      throw Error(state.error)
+    } finally {
+      state.busy = false
+      this.update()
+    }
+  }
   async restore(time: number) {
     if (!this.auth || this.state.busy) throw Error('当前不能恢复')
     const point = this.cache.ledger.history.find(p => p.time === time)
@@ -194,9 +257,9 @@ export class WorkspaceSync {
     const scope = state.options, ledger = cache.ledger
     const remote = await git.read(auth, ledger.head, this.remote)
     if (automatic && this.remote?.head === remote.head && ledger.head === remote.head &&
-        !state.dirty && !state.conflicts.length && !state.pending.length && !state.delayed &&
+        !state.dirty && !state.pending.length && !state.delayed &&
         !this.failures && !download && !Object.keys(choices).length && !state.error && this.scanned === this.version) {
-      state.last = Date.now()
+      if (!state.conflicts.length) state.last = Date.now()
       return
     }
     this.remote = remote
@@ -259,7 +322,7 @@ export class WorkspaceSync {
         continue
       }
       if (selected === undefined) delete result[key]
-      else result[key] = selected
+      else result[key] = onDevice(key, selected, value)!
       if (selected !== incoming) {
         if (selected === undefined) delete next[key]
         else {
@@ -277,7 +340,7 @@ export class WorkspaceSync {
         state.uploads++
       }
       merged.push(key)
-      if (selected !== value) state.downloads++
+      if (result[key] !== value) state.downloads++
     }
     if (version !== this.version) throw new RetrySync('本机已有新修改，正在重新比较')
     const changes = different(local, result)

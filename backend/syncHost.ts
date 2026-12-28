@@ -50,12 +50,14 @@ export class SyncHost {
       if (action === 'preview') return await this.request('syncPreview', data)
       if (action === 'connect' && !this.binding) {
         const auth = await this.request('syncConnect', data)
-        const binding = { auth, options: data.options as SyncOptions, paused: false }
+        const pull = !data.create && data.pull === true
+        const binding = { auth, options: data.options as SyncOptions, paused: pull }
         const saved = this.persist(binding)
         await this.request('syncSetup', binding, saved)
         this.binding = binding
         this.unavailable = false
-        await this.request('syncRun')
+        if (pull && binding.options.apps) close(['x-feed'])
+        await this.request(pull ? 'syncPull' : 'syncRun')
         return { recovery: data.create ? 'AWH1-' + auth.key : '' }
       }
       if (action === 'disconnect') {
@@ -66,6 +68,17 @@ export class SyncHost {
         return
       }
       if (!this.binding) throw Error('请先连接 GitHub')
+      if (action === 'pull') {
+        if (!status.paused) {
+          const next = { ...this.binding, paused: true }
+          const saved = this.persist(next)
+          await this.request('syncConfigure', next.options, true, saved)
+          this.binding = next
+        }
+        // X subscriptions can stay active even after the user closes the tab.
+        if (status.options.apps) close(['x-feed'])
+        return await this.request('syncPull')
+      }
       if (action === 'configure') {
         const next = { ...this.binding, options: data.options, paused: !!data.paused }
         const saved = this.persist(next)

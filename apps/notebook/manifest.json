@@ -21,5 +21,5 @@
     }
   }],
   "cardBackground": { "light": "hills.webp", "dark": "sunset.webp" },
-  "permissions": ["storage.read", "storage.write"]
+  "permissions": ["storage.read", "storage.write", "file.export"]
 }

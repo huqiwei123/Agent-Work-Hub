@@ -1,4 +1,4 @@
-import { BaseWindow, BrowserWindow, WebContentsView, clipboard, dialog, ipcMain, powerMonitor, screen, session, type WebContents } from 'electron'
+import { BaseWindow, BrowserWindow, ClipboardItem, WebContentsView, clipboard, dialog, ipcMain, powerMonitor, screen, session, type WebContents } from 'electron'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -30,6 +30,7 @@ type Entry = {
   retrieval?: { id: string; version: string; receive?: (id: string, data: unknown) => void }
   view: WebContentsView
   window?: BaseWindow
+  enteredFullscreen?: boolean
   info: AppInfo
   ready: boolean
   customNavigation?: { blocked: boolean }
@@ -59,7 +60,7 @@ export class AppViews {
   private secondary?: Pane
   private preview?: WebContentsView
   private dragging?: AbortController
-  private reading?: { view: WebContentsView; enteredFullscreen: boolean }
+  private reading?: { id: string; view: WebContentsView; enteredFullscreen: boolean }
   private request: Request
   private emit: (type: string, payload: any) => void
   constructor(win: BrowserWindow, request: Request, emit: (type: string, payload: any) => void, root: string, connections: Connections,
@@ -148,6 +149,27 @@ export class AppViews {
         return boards
       }
       if (info.builtin && info.enabled && view.getVisible()) {
+        if (info.id === 'notebook' && action === 'copyNoteImage' && !lifetime.signal.aborted) {
+          const { png, html } = value ?? {}
+          if (typeof png !== 'string' || !png.startsWith('data:image/png;base64,') || png.length > 10 * 1024 ** 2 ||
+              typeof html !== 'string' || html.length > 16 * 1024 ** 2) throw Error('无效的笔记图片')
+          const image = new Blob([Buffer.from(png.slice(png.indexOf(',') + 1), 'base64')], { type: 'image/png' })
+          return clipboard.write([new ClipboardItem({ 'image/png': image, 'text/html': html })])
+        }
+        if (info.id === 'notebook' && action === 'noteFiles' && !lifetime.signal.aborted) {
+          if (value === 'list') return request('files')
+          if (value !== 'upload' || entry.importing) throw Error('无法导入附件')
+          entry.importing = true
+          try {
+            const { canceled, filePaths } = await dialog.showOpenDialog(entry.window ?? win, {
+              title: '上传到文件中心并插入笔记', buttonLabel: '上传并插入', properties: ['openFile', 'multiSelections'],
+            })
+            if (canceled || lifetime.signal.aborted) return []
+            const { added, failed } = await request('uploadFiles', filePaths)
+            if (failed.length) emit('error', failed.join('\n'))
+            return added
+          } finally { entry.importing = false }
+        }
         if (action === 'open' && ['ideas', 'reader', 'projects', 'whiteboard'].includes(info.id))
           return this.openLink(entry, value)
         if (info.id === 'browser' && action === 'browse') {
@@ -171,11 +193,19 @@ export class AppViews {
     ipcMain.handle('export-file', async (e, name, content) => {
       const entry = this.owner(e.sender)
       const { info, view, lifetime } = entry
-      if (e.senderFrame !== e.sender.mainFrame || (info.builtin && info.id !== 'xmind') ||
+      const notebook = info.builtin && info.id === 'notebook'
+      if (e.senderFrame !== e.sender.mainFrame || (info.builtin && info.id !== 'xmind' && !notebook) ||
           !info.enabled || !info.permissions.includes('file.export') ||
           !view.getVisible() || entry.exporting) throw Error('请在已授权的应用中导出文件')
       entry.exporting = true
       try {
+        if (notebook && content === null && typeof name === 'string' && name.endsWith('.pdf')) {
+          content = await view.webContents.printToPDF({ pageSize: 'A4', printBackground: true,
+            margins: { top: .68, bottom: .68, left: .72, right: .72 } })
+          if (lifetime.signal.aborted || !view.getVisible()) return false
+        } else if (notebook && (typeof content !== 'string' || typeof name !== 'string' || !name.endsWith('.md'))) {
+          throw Error('笔记仅支持导出 Markdown 和 PDF')
+        }
         return await saveAs(entry.window ?? win, info, lifetime.signal, { name, content })
       } finally {
         entry.exporting = false
@@ -220,7 +250,7 @@ export class AppViews {
         const { info, view } = entry
         if (info.builtin && info.enabled && info.id === 'notebook' && view.getVisible() &&
             typeof data?.id === 'string' && Array.isArray(data.checked) && Array.isArray(data.disabled))
-          notebookMenu(entry.window ?? win, data.checked, data.disabled, data.photo === true, (group, key) => {
+          notebookMenu(entry.window ?? win, data.checked, data.disabled, data.photo === true, data.readOnly === true, (group, key) => {
             if (this.find(e.sender) === entry && view.getVisible()) this.tell(info.id, type, { id: data.id, group, key })
           })
         return
@@ -253,17 +283,26 @@ export class AppViews {
           }).catch(() => emit('error', '应用配置读取失败'))
         }
         for (const msg of entry.queue.splice(0)) this.tell(entry.info.id, msg.type, msg.payload)
-      } else if (type === 'reader-fullscreen' && entry.info.builtin && entry.info.id === 'reader' && entry.view.getVisible()) {
+      } else if (type === 'reader-fullscreen' || type === 'notebook-fullscreen') {
+        const id = type === 'reader-fullscreen' ? 'reader' : 'notebook'
+        if (!entry.info.builtin || !entry.info.enabled || entry.info.id !== id || !entry.view.getVisible()) return
         if (entry.window) {
-          if (!this.backgroundTest) entry.window.setFullScreen(data === true)
+          if (this.backgroundTest) return
+          if (data === true && !entry.window.isFullScreen()) {
+            entry.enteredFullscreen = true
+            entry.window.setFullScreen(true)
+          } else if (data === false && entry.enteredFullscreen) {
+            entry.enteredFullscreen = false
+            entry.window.setFullScreen(false)
+          }
           return
         }
         if (data === true && !this.reading) {
           const enteredFullscreen = win.isVisible() && !win.isFullScreen() && !(process.platform === 'darwin' && win.isSimpleFullScreen())
-          this.reading = { view: entry.view, enteredFullscreen }
+          this.reading = { id, view: entry.view, enteredFullscreen }
           this.layoutApps()
           if (enteredFullscreen) this.setReaderFullscreen(true)
-        } else if (data === false) this.exitReading()
+        } else if (data === false && this.reading?.view === entry.view) this.exitReading()
       } else if (type === 'assistant-result') {
         if (entry.tool && entry.tool.id === data?.id) entry.tool.finish(data.text, data.error)
       } else if (type === 'countdown' && entry.info.widget?.type === 'countdown') {
@@ -273,7 +312,7 @@ export class AppViews {
         // Side panels live in the workspace renderer. Return the view before dispatching their action.
         if (entry.window && ['assistant', 'reader-show-notes', 'notebook-show-annotations', 'feed-panel', 'feed-connect', 'feed-ai'].includes(type))
           entry.window.close()
-        if (entry.window && ['edit', 'timelineTask', 'newTodo', 'open-whiteboard'].includes(type))
+        if (entry.window && ['edit', 'timelineTask', 'newTodo', 'open-whiteboard', 'open-note-file'].includes(type))
           this.focus(win)
         emit('action', { id: entry.info.id, type, data: entry.info.builtin ? data : undefined })
       }
@@ -487,10 +526,10 @@ export class AppViews {
   }
   private exitReading() {
     if (!this.reading) return
-    const { view, enteredFullscreen } = this.reading
+    const { id, view, enteredFullscreen } = this.reading
     this.reading = undefined
     this.layoutApps()
-    if (!view.webContents.isDestroyed()) this.tell('reader', 'exit-fullscreen', null)
+    if (!view.webContents.isDestroyed()) this.tell(id, 'exit-fullscreen', null)
     if (enteredFullscreen) this.setReaderFullscreen(false)
   }
   private focus(win: BaseWindow) {
@@ -503,7 +542,7 @@ export class AppViews {
     const entry = this.entries.get(id)
     if (!entry) throw Error('请先打开应用')
     if (entry.window) return this.focus(entry.window)
-    if (id === 'reader') this.exitReading()
+    if (this.reading?.id === id) this.exitReading()
     const point = screen.getCursorScreenPoint()
     const area = screen.getDisplayNearestPoint(point).workArea
     const width = Math.min(area.width, Math.max(900, entry.view.getBounds().width))
@@ -526,16 +565,20 @@ export class AppViews {
       this.layout(entry, { x: 0, y: 0, width, height })
     }
     win.on('resize', fit)
-    if (id === 'reader') win.on('leave-full-screen', () => this.tell(id, 'exit-fullscreen', null))
+    if (id === 'reader' || id === 'notebook') win.on('leave-full-screen', () => {
+      entry.enteredFullscreen = false
+      this.tell(id, 'exit-fullscreen', null)
+    })
     if (id === 'notebook' || id === 'vault') win.on('blur', () => this.tell(id, 'lock', null))
     win.once('close', () => {
       if (this.entries.get(id) !== entry) return
       entry.window = undefined
+      entry.enteredFullscreen = false
       this.layout(entry)
       win.contentView.removeChildView(entry.view)
       this.window.contentView.addChildView(entry.view)
       if (id === 'browser') this.browser.moveTo(this.window)
-      if (id === 'reader') this.tell(id, 'exit-fullscreen', null)
+      if (id === 'reader' || id === 'notebook') this.tell(id, 'exit-fullscreen', null)
       this.emit('app-window', { id, detached: false })
       this.focus(this.window)
     })
@@ -548,7 +591,7 @@ export class AppViews {
     const entry = this.entries.get(id)
     if (!entry) return
     if (id === 'browser') this.browser.close()
-    if (id === 'reader') this.exitReading()
+    if (this.reading?.id === id) this.exitReading()
     entry.question?.finish()
     entry.tool?.finish()
     this.entries.delete(id)
@@ -638,7 +681,8 @@ export class AppViews {
   place(id: string, rect?: Bounds, other?: Pane) {
     this.primary = rect ? { id, rect } : undefined
     this.secondary = rect ? other : undefined
-    if (this.reading && this.primary?.id !== 'reader') return this.exitReading()
+    if (this.reading && this.primary?.id !== this.reading.id && this.secondary?.id !== this.reading.id)
+      return this.exitReading()
     this.layoutApps()
   }
   private layoutApps() {
@@ -686,7 +730,7 @@ export class AppViews {
     })
     const csp =
       "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:" + (media || boardImages ? " 'self'" : '') + (whiteboard ? " blob:; connect-src 'self' data: blob:" : media ? "; connect-src 'self'" : '') + (feed ? " https://pbs.twimg.com; media-src https://video.twimg.com" : "") + (videos ? "; media-src 'self'" : "") + "; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src " + worker
-      + (whiteboard ? "; font-src 'self' data:" : '')
+      + (whiteboard ? "; font-src 'self' data:" : boardImages ? "; font-src data:; media-src 'self'" : '')
     bucket.protocol.handle('awh', async (req) => {
       const path = new URL(req.url).pathname
       if (info.builtin && id === 'notebook' && /^\/[a-z]+\.webp$/.test(path)) {
@@ -694,8 +738,12 @@ export class AppViews {
         if (!body) return new Response(null, { status: 404 })
         return new Response(body, { headers: { 'Content-Type': 'image/webp' } })
       }
-      if (whiteboard && /^\/(chunks\/[\w-]+\.js|fonts\/[\w-]+\/[\w.-]+\.woff2)$/.test(path)) {
-        const body = await readFile(join(this.builtin, 'whiteboard', path)).catch(() => null)
+      if (boardImages && path.startsWith('/attachment/') && mediaKey.test(path.slice(12))) {
+        return videoResponse(req, part => this.request('noteMedia', path.slice(12), part))
+      }
+      if (((whiteboard || boardImages) && /^\/chunks\/[\w-]+\.js$/.test(path)) ||
+          (whiteboard && /^\/fonts\/[\w-]+\/[\w.-]+\.woff2$/.test(path))) {
+        const body = await readFile(join(this.builtin, id, path)).catch(() => null)
         if (!body) return new Response(null, { status: 404 })
         return new Response(body, { headers: { 'Content-Type': path.endsWith('.js') ? 'text/javascript' : 'font/woff2' } })
       }

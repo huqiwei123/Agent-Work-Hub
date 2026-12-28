@@ -1,0 +1,62 @@
+#notebook-print { display: none }
+@media print {
+  html, body {
+    display: block !important;
+    color-scheme: light !important;
+    height: auto !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: white !important;
+  }
+  body > :not(#notebook-print) { display: none !important }
+  #notebook-print {
+    display: block;
+    print-color-adjust: exact;
+    color: #202630;
+    line-height: 1.75;
+    overflow-wrap: anywhere;
+    orphans: 3;
+    widows: 3;
+  }
+  #notebook-print :is(h1,h2,h3,h4,h5,h6) {
+    line-height: 1.35;
+    margin: 1.25em 0 .4em;
+    break-after: avoid;
+    break-inside: avoid;
+    font-weight: 650;
+  }
+  #notebook-print .print-title { font-size: 24pt; margin: 0 0 18pt; letter-spacing: -.02em }
+  #notebook-print h1 { font-size: 1.65em }
+  #notebook-print h2 { font-size: 1.4em }
+  #notebook-print h3 { font-size: 1.15em }
+  #notebook-print p { margin: .45em 0; white-space: pre-wrap }
+  #notebook-print :is(img, tr, .print-reference) { break-inside: avoid }
+  #notebook-print img { display: block; max-width: 100%; max-height: 240mm; object-fit: contain; margin: 12pt 0 }
+  #notebook-print .print-cover { width: 100%; height: 36mm; object-fit: cover; margin: 0 0 16pt; border-radius: 6pt }
+  #notebook-print :is(blockquote, aside, .print-reference) {
+    border-left: 3px solid #809ab5;
+    padding: .4em 1em;
+    margin: .85em 0;
+    background: #f3f6f9;
+  }
+  #notebook-print aside::before { content: attr(data-callout); font-weight: bold }
+  #notebook-print a { color: #195aaa; text-decoration: underline }
+  #notebook-print :is(pre, code) { background: #f2f4f6; font-family: Consolas, monospace; white-space: pre-wrap }
+  #notebook-print pre { padding: .8em; font-size: .9em }
+  #notebook-print hr { border: none; border-top: 1px solid #ccd3de; margin: 1.5em 0 }
+  #notebook-print :is(ul,ol) { padding-left: 1.6em; margin: .5em 0 }
+  #notebook-print li[data-checked] { list-style: none; position: relative }
+  #notebook-print li[data-checked] > label { display: none }
+  #notebook-print li[data-checked]::before { content: '☐'; position: absolute; left: -1.45em }
+  #notebook-print li[data-checked=true]::before { content: '☑' }
+  #notebook-print table {
+    width: 100% !important; min-width: 0 !important; table-layout: fixed;
+    border-collapse: collapse; margin: 1em 0; font-size: .93em;
+  }
+  #notebook-print col { width: auto !important; min-width: 0 !important }
+  #notebook-print :is(td, th) { border: 1px solid #c1cbd5; padding: .2em .65em; vertical-align: top }
+  #notebook-print th { text-align: left; background: #e8eef5 }
+  #notebook-print :is(mark, [data-cell-highlight]) { color: inherit; background: #ffedab }
+  #notebook-print [data-columns] { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 1.5em }
+}

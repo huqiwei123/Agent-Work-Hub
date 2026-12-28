@@ -25,8 +25,8 @@ import {
   type Page,
 } from './preferences'
 import { dayKey, type AppInfo, type Catalog, type Item, type PlanCategory, type UninstallOptions } from '../../packages/shared/model'
+import type { SplitEdge } from '../../packages/ui/splitEdge'
 const pages = ['home', 'widgetBoard', 'market', 'bot', 'folder']
-export type SplitEdge = 'left' | 'right' | 'top' | 'bottom'
 export const call = window.desktop.call
 export const signedOut = localStorage.getItem('awh:signedOut') === '1'
 export function setSignedOut(value: boolean) {
@@ -56,6 +56,7 @@ export const useHub = defineStore('hub', () => {
     planOpen = ref(false),
     readerOpen = ref(false),
     notebookOpen = ref(true),
+    noteFileId = ref(''),
     otherOpen = ref(false),
     mini = ref(false)
   const split = ref<{ ids: [string, string]; axis: 'x' | 'y'; ratio: number }>()
@@ -577,13 +578,26 @@ export const useHub = defineStore('hub', () => {
             !tabs.value.includes(id) && !(page.value === 'apps' && configAppId.value === id))
           await call('close', id)
         if (detached.value.has(id) && (modal.value || page.value) &&
-            ['edit', 'newTodo', 'timelineTask', 'open-bookmarks', 'open-vault', 'open-whiteboard'].includes(action))
+            ['edit', 'newTodo', 'timelineTask', 'open-bookmarks', 'open-vault', 'open-whiteboard', 'open-note-file'].includes(action))
           return toast('请先完成主窗口中的操作')
         const visible = active.value === id || companion.value === id || detached.value.has(id)
+        if (id === 'notebook' && action === 'open-note-file' && visible && find(id)?.builtin &&
+            typeof data === 'string' && /^[a-f0-9-]{36}$/.test(data)) {
+          noteFileId.value = data
+          navigate('folder')
+        }
         if (id === 'notebook' && action === 'notebook-fonts' && visible && find(id)?.builtin)
           await call('tell', id, 'notebook-fonts', await systemFonts())
         if (id === 'notebook' && action === 'notebook-sidebar-width' && visible && find(id)?.builtin && Number.isFinite(data))
           localStorage.setItem('awh:notebookSidebarWidth', String(data))
+        if (id === 'notebook' && action === 'notebook-position' && find(id)?.builtin && typeof data?.id === 'string') {
+          const key = 'awh:notebookPosition:' + JSON.stringify([root.value, data.id])
+          if (data.position === null) localStorage.removeItem(key)
+          else if (data.position === undefined) {
+            const saved = localStorage.getItem(key)
+            if (saved) await call('tell', id, action, { id: data.id, saved })
+          } else localStorage.setItem(key, JSON.stringify(data.position))
+        }
         if (id === 'browser' && action === 'open-vault' && visible && find('vault')?.builtin)
           navigate('vault')
         if (id === 'browser' && action === 'open-bookmarks' && visible && find('bookmarks')?.builtin)
@@ -672,6 +686,7 @@ export const useHub = defineStore('hub', () => {
     timelineFolded,
     notebookAutoComplete,
     notebookCover,
+    noteFileId,
     notebookFont,
     notebookFontSize,
     notebookCallouts,

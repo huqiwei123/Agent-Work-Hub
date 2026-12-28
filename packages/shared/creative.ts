@@ -22,6 +22,7 @@ export type NotebookOutline = {
 export type NotebookAnnotations = {
   noteId: string
   title: string
+  readOnly?: boolean
   entries: { id: string; text: string; image?: string; comment: string }[]
 }
 export type ReaderNotes = {

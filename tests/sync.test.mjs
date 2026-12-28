@@ -12,6 +12,7 @@ import { FileCenter } from '../backend/fileCenter.ts'
 import { AgentData } from '../backend/agentData.ts'
 import { syncDefaults } from '../packages/shared/sync.ts'
 import { initialFitness } from '../apps/fitness/fitness.ts'
+import { mergeRecord } from '../backend/syncMerge.ts'
 
 const password = 'test-sync-passphrase'
 const client = () => new Github('someone/awh', 'mock-pat')
@@ -76,7 +77,7 @@ function device(t, auth, scope = options) {
   const root = mkdtempSync(join(tmpdir(), 'awh-sync-test-'))
   const builtin = join(root, 'apps')
   mkdirSync(builtin)
-  for (const id of ['plan', 'notebook', 'fitness', 'ideas', 'vault']) {
+  for (const id of ['plan', 'notebook', 'fitness', 'ideas', 'vault', 'reader', 'whiteboard']) {
     const dir = join(builtin, id)
     mkdirSync(dir)
     const permissions = ['storage.read', 'storage.write']
@@ -107,6 +108,124 @@ async function run(sync, choices, download) {
   assert.equal(state.error, '')
   return state
 }
+
+function reader(id, last, note = '') {
+  return {
+    version: 1,
+    feeds: [{ id, url: 'https://example.org/feed', name: 'News', group: 'AI', last, error: '' }],
+    items: [{ id: 'item-' + id, feed: id, key: 'article', title: 'News', blocks: [],
+      read: false, later: false, favorite: false, note }],
+  }
+}
+
+test('同一订阅按网址和文章键合并，不让刷新时间、随机 ID 或当前白板反复触发同步', async t => {
+  const git = remote(t)
+  const auth = await client().connect(true, password)
+  const a = device(t, auth), b = device(t, auth)
+  const first = reader('a', 1), second = reader('b', 2)
+  first.feeds[0].star = true
+  second.items[0].read = true
+  function save(d, value, current) {
+    const records = {
+      'app:reader': JSON.stringify(value),
+      'app:whiteboard': JSON.stringify({ version: 1, boards: [{ id: 'one' }, { id: 'two' }], current }),
+    }
+    d.data.apply(records, Object.keys(records), options)
+  }
+  save(a, first, 'one')
+  save(b, second, 'two')
+  await run(a.sync)
+  assert.deepEqual((await run(b.sync)).conflicts, [])
+  const head = git.head
+  for (const [d, id, current, last] of [[a, 'a', 'one', 1], [b, 'b', 'two', 2]]) {
+    assert.deepEqual((await run(d.sync)).conflicts, [])
+    const snapshot = d.data.snapshot(options)
+    const { feeds, items } = JSON.parse(snapshot['app:reader'])
+    assert.equal(feeds.length, 1)
+    assert.equal(feeds[0].id, id)
+    assert.equal(feeds[0].star, true)
+    assert.equal(feeds[0].last, last)
+    assert.equal(items.length, 1)
+    assert.equal(items[0].id, 'item-' + id)
+    assert.equal(items[0].feed, id)
+    assert.equal(items[0].read, true)
+    assert.equal(JSON.parse(snapshot['app:whiteboard']).current, current)
+    feeds[0].last += 100
+    save(d, { version: 1, feeds, items }, current)
+    assert.deepEqual((await run(d.sync)).conflicts, [])
+    assert.equal(git.head, head)
+  }
+  await b.sync.pull()
+  const restored = b.data.snapshot(options)
+  assert.equal(JSON.parse(restored['app:whiteboard']).current, 'one')
+  assert.equal(JSON.parse(restored['app:reader']).feeds[0].id, 'a')
+  assert.equal(git.head, head)
+})
+
+test('两台设备的笔记访问顺序不同时保留本机顺序，不产生正文冲突', () => {
+  const book = (...recentIds) => JSON.stringify([{ notes: [{ id: 'a' }, { id: 'b' }], folders: [], recentIds }])
+  const conflicts = []
+  const result = mergeRecord('app:notebook', '笔记本', book(), book('a', 'b'), book('b', 'a'), conflicts, {})
+  assert.deepEqual(conflicts, [])
+  assert.deepEqual(JSON.parse(result)[0].recentIds, ['a', 'b'])
+})
+
+test('同一篇文章的笔记存在真实冲突时仍需选择，选择远端可解决', () => {
+  const conflicts = []
+  const merge = choices => mergeRecord('app:reader', '信息订阅', JSON.stringify(reader('a', 1)),
+    JSON.stringify(reader('b', 2, '本机笔记')), JSON.stringify(reader('a', 3, '远端笔记')), conflicts, choices)
+  merge({})
+  assert.equal(conflicts.length, 1)
+  const id = conflicts.pop().id
+  assert.equal(JSON.parse(merge({ [id]: 'remote' })).items[0].note, '远端笔记')
+  assert.deepEqual(conflicts, [])
+})
+
+test('远端覆盖只下载已选范围，保留恢复点且重复执行不再改写', async t => {
+  const git = remote(t)
+  const auth = await client().connect(true, password)
+  const source = device(t, auth)
+  const target = device(t, auth, { ...options, appearance: false })
+  source.ws.settings({ name: 'remote' })
+  target.ws.settings({ name: 'local', bio: 'local-only' })
+  target.data.prefs.general = '{"keep":true}'
+  await run(source.sync)
+  const head = git.head
+  const local = target.data.snapshot(target.sync.state.options)
+  await target.sync.pull()
+  assert.equal(target.ws.settings().name, 'remote')
+  assert.equal(target.ws.settings().bio, undefined)
+  assert.equal(target.data.prefs.general, '{"keep":true}')
+  assert.equal(target.sync.state.conflicts.length, 0)
+  assert.ok(target.sync.state.last)
+  assert.equal(target.sync.state.history.length, 1)
+  await target.sync.pull()
+  assert.equal(target.sync.state.history.length, 1)
+  assert.equal(git.head, head)
+  await target.sync.restore(target.sync.state.history[0])
+  assert.deepEqual(target.data.snapshot(target.sync.state.options), local)
+})
+
+test('远端为空、离线或应用打开时不部分覆盖本机', async t => {
+  const git = remote(t)
+  const auth = await client().connect(true, password)
+  const target = device(t, auth)
+  target.ws.settings({ name: 'local' })
+  await assert.rejects(target.sync.pull(), /没有可恢复/)
+  const source = device(t, auth)
+  source.ws.settings({ name: 'remote' })
+  source.data.apply({ 'app:plan': '[{"id":"1","title":"remote"}]' }, ['app:plan'], options)
+  await run(source.sync)
+  const head = git.head
+  git.offline = true
+  await assert.rejects(target.sync.pull())
+  git.offline = false
+  target.opened.push('plan')
+  await assert.rejects(target.sync.pull(), /关闭相关应用/)
+  assert.equal(target.ws.settings().name, 'local')
+  assert.equal(target.sync.state.history.length, 0)
+  assert.equal(git.head, head)
+})
 
 test('私有仓库、口令与恢复密钥校验，拒绝覆盖已有仓库和改写历史', async t => {
   const git = remote(t)

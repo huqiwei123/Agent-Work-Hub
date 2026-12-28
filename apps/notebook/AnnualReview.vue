@@ -2,10 +2,11 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { CalendarDays, Files, Images, LayoutGrid, Orbit, Pause, Play, RotateCcw, Type } from 'lucide-vue-next'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
-import { annualReview } from './annual'
+import { annualReview, wallGrid } from './annual'
 import { cover } from './art'
 import type { Folder, Note } from './book'
 import I from './NoteIcon.vue'
+import StarField from './StarField.vue'
 
 const props = defineProps<{ notes: Note[]; folders: Map<string, Folder> }>()
 const year = defineModel<number>('year', { required: true })
@@ -23,14 +24,21 @@ const metrics = [
 const wall = ref(false)
 const spread = ref(false)
 const layout = ref('moving')
+const selected = computed(() => {
+  const { cards } = review.value
+  if (filter.value === '全部') return cards
+  if (filter.value === '数据') return []
+  const photos = filter.value === '照片'
+  return cards.filter(c => !!c.image === photos)
+})
 const tiles = computed(() => {
   const { cards, totals } = review.value
   if (!cards.length) return []
-  const selected = cards.filter(c => filter.value === '全部' || filter.value === (c.image ? '照片' : '记录'))
   // Sample across the year for the rotating view. The wall includes every card.
-  const count = spread.value ? selected.length : Math.min(72, selected.length)
-  const items: (typeof cards[number] & { metric?: number })[] = Array.from({ length: count },
-    (_, i) => selected[Math.floor(i * selected.length / count)])
+  const source = selected.value
+  const count = spread.value ? source.length : Math.min(72, source.length)
+  const items: (typeof cards[number] & { metric?: number })[] = count === source.length
+    ? source.slice() : Array.from({ length: count }, (_, i) => source[Math.floor(i * source.length / count)])
   if (filter.value === '全部' || filter.value === '数据') {
     metrics.forEach((m, i) => items.splice(Math.round((i + .5) * count / metrics.length) + i, 0,
       { id: '', date: '', title: m.name, tag: m.unit, metric: totals[i] }))
@@ -40,16 +48,29 @@ const tiles = computed(() => {
 
 const stage = ref<HTMLElement>()
 const deck = ref<HTMLElement>()
+const width = ref(0), height = ref(0), firstRow = ref(0)
+const grid = computed(() => wallGrid(tiles.value.length, width.value, height.value))
+const visible = computed(() => {
+  const all = tiles.value
+  const { start, end } = spread.value ? grid.value.range(firstRow.value) : { start: 0, end: all.length }
+  return all.slice(start, end).map((item, offset) => ({ item, i: start + offset }))
+})
+function scrollWall() {
+  firstRow.value = spread.value ? grid.value.rowAt(stage.value!.scrollTop) : 0
+}
+function measure() {
+  const area = stage.value
+  if (!area) return
+  width.value = area.clientWidth
+  height.value = area.clientHeight
+  scrollWall()
+}
 const motion = matchMedia('(prefers-reduced-motion: reduce)')
 const reduceMotion = () => motion.matches || document.documentElement.hasAttribute('data-awh-reduce')
 const reduced = ref(reduceMotion())
-const paused = ref(false)
-const stars = Array.from({ length: 112 }, () => ({
-  left: Math.random() * 100 + '%', top: Math.random() * 100 + '%',
-  animationDuration: 3 + Math.random() * 5 + 's', animationDelay: -Math.random() * 8 + 's',
-}))
+const paused = ref(reduced.value)
 const observer = new MutationObserver(motionChanged)
-const resize = new ResizeObserver(schedule)
+const resize = new ResizeObserver(measure)
 let frame = 0, last = 0, yaw = 0, pitch = -.19, phase = .5
 let drag: { x: number; y: number; yaw: number; pitch: number } | undefined
 let moved = false
@@ -65,8 +86,8 @@ function schedule() {
 }
 function draw(time: number) {
   frame = 0
-  const area = stage.value, field = deck.value
-  if (!area || !field || !tiles.value.length) return
+  const area = stage.value
+  if (!area || !tiles.value.length) return
   const dt = Math.min(48, time - last)
   last = time
   const target = wall.value ? 1 : 0
@@ -78,51 +99,72 @@ function draw(time: number) {
   if (spread.value !== (phase > .5)) {
     spread.value = phase > .5
     area.scrollTop = 0
+    firstRow.value = 0
     schedule()
     return
   }
+  paint()
+  if (rotating || phase !== target) schedule()
+}
 
-  const w = area.clientWidth, h = area.clientHeight, n = field.children.length
-  const diameter = Math.min(w * .92, h * .96, 740)
-  const size = Math.min(205, diameter * Math.min(.47, 1.48 / Math.sqrt(n)))
+// Cache the fixed part of the projection when the viewport or the mounted rows change.
+const points = computed(() => {
+  const n = tiles.value.length
+  const diameter = Math.min(width.value * .92, height.value * .96, 740)
+  const size = Math.min(205, diameter * Math.min(.47, 1.48 / Math.sqrt(Math.min(n, 76))))
   const radius = n === 1 ? 0 : (diameter - size * 1.04) / 2
-  const cols = Math.min(n, Math.max(1, Math.floor((w - 32) / 136)))
-  const step = Math.min(188, (w - 32) / cols)
-  const rows = Math.ceil(n / cols)
-  const height = rows * step + 26
-  const center = h / 2 + area.scrollTop
-  field.style.height = (spread.value ? Math.max(h, height) : h) + 'px'
+  const { cols, step, top } = grid.value
+  return visible.value.map(({ i }) => {
+    const row = Math.floor(i / cols)
+    const rowSize = Math.min(cols, n - row * cols)
+    const v = 1 - (2 * i + 1) / n
+    const ring = Math.sqrt(1 - v * v)
+    return {
+      x: (i % cols - (rowSize - 1) / 2) * step, y: top + (row + .5) * step,
+      v, sin: ring * Math.sin(i * 2.399963), cos: ring * Math.cos(i * 2.399963),
+      turn: Math.sin(i * 17 + 1) * 7, size, radius, layer: -1, alpha: -1,
+    }
+  })
+})
+function paint() {
+  const field = deck.value
+  if (!field) return
+  const positions = points.value
+  const flat = spread.value
+  const cx = width.value / 2
+  const center = height.value / 2 + (flat && phase < 1 ? stage.value!.scrollTop : 0)
   const t = Math.abs(phase * 2 - 1)
   const open = t * t * (3 - 2 * t)
   const tilt = pitch + .18 * Math.sin(yaw * .75)
-  for (let i = 0; i < n; i++) {
-    const tile = field.children[i] as HTMLElement
-    let x, y, depth, width
-    if (spread.value) {
-      const rowSize = Math.min(cols, n - Math.floor(i / cols) * cols)
-      x = (i % cols - (rowSize - 1) / 2) * step
-      y = Math.max(13, (h - height) / 2 + 13) + (Math.floor(i / cols) + .5) * step - center
-      width = step * .88
-      depth = 0
-    } else {
-      // Evenly spaced points on a sphere, with each card facing the viewer.
-      const v = 1 - (2 * i + 1) / n
-      const ring = Math.sqrt(1 - v * v)
-      const angle = yaw + i * 2.399963
-      const z = ring * Math.cos(angle)
-      depth = v * Math.sin(tilt) + z * Math.cos(tilt)
-      x = radius * ring * Math.sin(angle)
-      y = radius * (v * Math.cos(tilt) - z * Math.sin(tilt))
-      width = size * (.8 + .24 * depth)
+  const sy = Math.sin(yaw), cy = Math.cos(yaw), st = Math.sin(tilt), ct = Math.cos(tilt)
+  const wallSize = grid.value.step * .88
+  for (let i = 0; i < positions.length; i++) {
+    const style = (field.children[i] as HTMLElement).style
+    const p = positions[i]
+    let x = p.x, y = p.y - center, depth = 0, cardSize = wallSize
+    if (!flat) {
+      const z = p.cos * cy - p.sin * sy
+      depth = p.v * st + z * ct
+      x = p.radius * (p.sin * cy + p.cos * sy)
+      y = p.radius * (p.v * ct - z * st)
+      cardSize = p.size * (.8 + .24 * depth)
     }
-    const turn = (Math.sin(i * 17 + 1) * 7 + (spread.value ? 0 : x * .018)) * open
-    const scale = (Math.min(size, 140) * (1 - open) + width * open) / 160
-    tile.style.transform = 'translate3d(' + (w / 2 + x * open) + 'px,' + (center + y * open) +
-      'px,0) translate(-50%,-50%) rotate(' + turn + 'deg) scale(' + scale + ')'
-    tile.style.zIndex = String(1000 + Math.round(depth * 990))
-    tile.style.opacity = String((spread.value ? 1 : Math.min(1, .88 + depth * .44)) * (.32 + .68 * open))
+    const turn = (p.turn + (flat ? 0 : x * .018)) * open * Math.PI / 180
+    const scale = (Math.min(p.size, 140) * (1 - open) + cardSize * open) / 160
+    const a = Math.cos(turn) * scale, b = Math.sin(turn) * scale
+    style.transform = `matrix(${a},${b},${-b},${a},${cx + x * open},${center + y * open})`
+    // Avoid rebuilding the stacking order and rewriting opacity for sub-pixel depth changes.
+    const layer = 100 + Math.round(depth * 64)
+    const alpha = Math.round(255 * (flat ? 1 : Math.min(1, .88 + depth * .44)) * (.32 + .68 * open))
+    if (p.layer !== layer) {
+      p.layer = layer
+      style.zIndex = String(layer)
+    }
+    if (p.alpha !== alpha) {
+      p.alpha = alpha
+      style.opacity = String(alpha / 255)
+    }
   }
-  if (rotating || phase !== target) schedule()
 }
 function start(event: PointerEvent) {
   moved = false
@@ -140,6 +182,7 @@ function turn(event: PointerEvent) {
   schedule()
 }
 function end() {
+  if (!drag) return
   drag = undefined
   schedule()
 }
@@ -157,9 +200,11 @@ function wheel(event: WheelEvent) {
 }
 
 watch(year, () => { filter.value = '全部'; reset() })
-watch(filter, () => { stage.value!.scrollTop = 0; phase = .5 })
+watch(filter, () => { stage.value!.scrollTop = 0; firstRow.value = 0; phase = .5 })
+watch(points, paint, { flush: 'post' })
 watch([tiles, wall, paused], schedule, { flush: 'post' })
 onMounted(() => {
+  measure()
   resize.observe(stage.value!)
   motion.addEventListener('change', motionChanged)
   observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-awh-reduce'] })
@@ -176,7 +221,7 @@ onBeforeUnmount(() => {
 <template>
   <section class="annual" aria-label="年度笔记">
     <div class="year-sky" :class="{ still: reduced || paused || wall, quiet: wall || !tiles.length }" aria-hidden="true">
-      <i v-for="(style, i) in stars" :key="i" :style="style"></i>
+      <StarField />
       <div class="year-orbit"></div>
       <div class="year-orbit cool"></div>
       <div class="year-meteor"></div>
@@ -205,14 +250,15 @@ onBeforeUnmount(() => {
     </div>
     <p v-if="review.cards.length" class="year-sub">{{ review.totals[3] }} 天的记录，{{ review.totals[0] }} 篇笔记，{{ review.totals[1] }} 张照片。</p>
     <div ref="stage" class="year-stage" :data-layout="layout" :class="{ spread }"
-      @pointerdown="start" @pointermove="turn" @pointerup="end" @pointercancel="end" @pointerleave="end" @wheel.passive="wheel">
-      <div v-if="tiles.length" ref="deck" class="year-deck">
-        <component :is="item.id ? 'button' : 'div'" v-for="(item, i) in tiles" :key="i" class="year-tile"
-          :class="{ snapshot: item.image, number: item.metric != null }" :style="{ '--tint': (i * 83 + 19) % 360 }"
+      @scroll.passive="scrollWall" @pointerdown="start" @pointermove="turn" @pointerup="end" @pointercancel="end" @pointerleave="end" @wheel.passive="wheel">
+      <div v-if="tiles.length" ref="deck" class="year-deck" :style="{ height: (spread ? grid.fullHeight : height) + 'px' }">
+        <component :is="item.id ? 'button' : 'div'" v-for="{ item, i } in visible" :key="i" class="year-tile"
+          :class="{ snapshot: item.image, number: item.metric != null, tall: i % 3 === 2, narrow: i % 5 === 4 }"
+          :style="{ '--tint': (i * 83 + 19) % 360 }"
           :title="item.id ? item.title || item.text : undefined"
           @click="item.id && (!moved || !$event.detail) && emit('open', item.id)">
           <span class="year-paper">
-            <img v-if="item.image" :src="cover(item.image)" :alt="item.title" draggable="false" loading="lazy" />
+            <img v-if="item.image" :src="cover(item.image)" :alt="item.title" draggable="false" loading="lazy" decoding="async" />
             <template v-else-if="item.metric != null">
               <b>{{ item.metric.toLocaleString() }}<small>{{ item.tag }}</small></b>
               <span>{{ item.title }}</span>
@@ -281,6 +327,7 @@ onBeforeUnmount(() => {
   animation: year-twinkle ease-in-out infinite;
 }
 .year-sky i:nth-child(3n) { color: var(--ice) }
+.year-sky i:nth-child(even) { animation: none; opacity: .48 }
 .year-sky i:nth-child(5n) { color: light-dark(#b17caa, #ffeaff) }
 .year-sky i:nth-child(11n)::after {
   content: ''; position: absolute; inset: -5px -4px; background: currentColor;
@@ -346,7 +393,8 @@ onBeforeUnmount(() => {
 .year-stage:not(.spread):active, .year-stage:not(.spread):active .year-tile { cursor: grabbing }
 .year-stage.spread { overflow: hidden auto; touch-action: pan-y }
 .year-deck { position: relative; overflow: clip; isolation: isolate }
-.year-tile { position: absolute; left: 0; top: 0; width: 160px; text-align: left; color: var(--year-ink); opacity: 0 }
+.year-tile { position: absolute; left: 0; top: 0; translate: -50% -50%; width: 160px; text-align: left; color: var(--year-ink); opacity: 0 }
+.year-stage:not([data-layout="wall"]) .year-tile { will-change: transform, opacity }
 .year-paper {
   display: flex;
   flex-direction: column;
@@ -362,9 +410,9 @@ onBeforeUnmount(() => {
 }
 .year-tile.snapshot .year-paper { padding: 5px; background: light-dark(white, #201e1c) }
 .year-paper img { width: 100%; height: 111px; border-radius: 8px; object-fit: cover }
-.year-tile:nth-child(3n) img { height: 145px }
-.year-tile.snapshot:nth-child(5n) { width: 121px }
-.year-tile.snapshot:nth-child(5n) img { height: 146px }
+.year-tile.tall img { height: 145px }
+.year-tile.snapshot.narrow { width: 121px }
+.year-tile.snapshot.narrow img { height: 146px }
 .year-paper time { font-size: 10px; font-weight: 550; color: var(--year-soft); letter-spacing: .045em }
 .year-paper strong, .year-paper .excerpt {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere;

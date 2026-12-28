@@ -4,8 +4,9 @@ import type { Editor } from '@tiptap/core'
 import { closeHistory } from '@tiptap/pm/history'
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Search, X } from 'lucide-vue-next'
 import { findKey, findPlugin, replaceMatches } from './find'
+import { revealSection } from './folding'
 
-const { editor } = defineProps<{ editor: Editor }>()
+const { editor, readOnly } = defineProps<{ editor: Editor; readOnly?: boolean }>()
 const panel = ref<HTMLElement>()
 const field = ref<HTMLInputElement>()
 const replaceField = ref<HTMLInputElement>()
@@ -22,6 +23,8 @@ editor.on('transaction', sync)
 onBeforeUnmount(() => editor.off('transaction', sync))
 
 function reveal() {
+  const { hits, index } = result.value
+  if (hits[index]) revealSection(editor.view, hits[index].from)
   editor.view.dom.querySelector('.find-current')?.scrollIntoView({ block: 'center', inline: 'nearest' })
 }
 function search(query: string, from = 0) {
@@ -30,7 +33,7 @@ function search(query: string, from = 0) {
 }
 function open(replace = false) {
   visible.value = true
-  if (replace) expanded.value = true
+  if (replace && !readOnly) expanded.value = true
   const { empty, $from, $to } = editor.state.selection
   if (editor.isFocused && !empty && $from.sameParent($to) && $from.parent.isTextblock) {
     const text = editor.state.doc.textBetween($from.pos, $to.pos, '', '\n')
@@ -65,7 +68,7 @@ function move(step: number) {
   reveal()
 }
 function replace(all: boolean) {
-  if (!result.value.hits.length) return
+  if (readOnly || !result.value.hits.length) return
   replaceField.value?.focus()
   const tr = replaceMatches(editor.state, replacement.value, all)
   lastReplace = tr.doc.eq(editor.state.doc) ? undefined : tr.doc
@@ -92,7 +95,7 @@ function keys(event: KeyboardEvent) {
 <template>
   <div v-if="visible" ref="panel" class="note-find" role="search" aria-label="文内搜索" @input="lastReplace = undefined">
     <div class="r">
-      <button class="square" :title="expanded ? '收起替换' : '展开替换'" :aria-expanded="expanded" @click="expanded = !expanded">
+      <button v-if="!readOnly" class="square" :title="expanded ? '收起替换' : '展开替换'" :aria-expanded="expanded" @click="expanded = !expanded">
         <ChevronDown v-if="expanded" :size="16" /><ChevronRight v-else :size="16" />
       </button>
       <label class="finder r sp">
@@ -105,7 +108,7 @@ function keys(event: KeyboardEvent) {
       <button class="square" title="下一个匹配" :disabled="!result.hits.length" @click="move(1)"><ArrowDown :size="16" /></button>
       <button class="square" title="关闭查找" @click="close()"><X :size="16" /></button>
     </div>
-    <div v-if="expanded" class="r replace-row">
+    <div v-if="expanded && !readOnly" class="r replace-row">
       <label class="finder r sp">
         <input ref="replaceField" v-model="replacement" aria-label="替换为" placeholder="替换为" @keydown="keys" />
       </label>

@@ -9,6 +9,7 @@ import { cardImageName, type Manifest } from '../packages/shared/model.ts'
 
 async function bundle(src: string, outDir: string, dev: boolean, builtin = false) {
   const whiteboard = builtin && src === resolve('apps/whiteboard')
+  const notebook = builtin && src === resolve('apps/notebook')
   await build({
     configFile: false,
     plugins: [vue(), whiteboard && {
@@ -26,7 +27,7 @@ async function bundle(src: string, outDir: string, dev: boolean, builtin = false
       outDir,
       emptyOutDir: true,
       minify: whiteboard || !dev,
-      rollupOptions: whiteboard ? { output: { chunkFileNames: 'chunks/[hash].js' } } : undefined,
+      rollupOptions: whiteboard || notebook ? { output: { chunkFileNames: 'chunks/[hash].js' } } : undefined,
       license: builtin && !dev ? { fileName: 'THIRD-PARTY-NOTICES.md' } : false,
       lib: {
         entry: resolve(src, 'main.ts'),

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { resolve } from 'node:path'
 import { createRequire } from 'node:module'
@@ -39,6 +39,34 @@ async function shot(name) {
 const click = name => button(view, name).click()
 const title = () => view.getByLabel('文档标题')
 const body = () => view.getByLabel('笔记正文')
+async function exportDocument() {
+  await app.evaluate(({ dialog }) => { globalThis.originalNotebookSave = dialog.showSaveDialog })
+  try {
+    for (const [format, ext] of [['Markdown', 'md'], ['PDF', 'pdf']]) {
+      const path = resolve(root, 'article.' + ext)
+      await app.evaluate(({ dialog }, filePath) => {
+        dialog.showSaveDialog = async (_, options) => {
+          globalThis.notebookFileName = options.defaultPath
+          return { canceled: false, filePath }
+        }
+      }, path)
+      await click('更多操作')
+      await click('导出为 ' + format)
+      const until = Date.now() + 15000
+      while (!existsSync(path) && Date.now() < until) await view.waitForTimeout(50)
+      assert.equal(await app.evaluate(() => globalThis.notebookFileName), '去山里过个周末.' + ext)
+      const file = readFileSync(path)
+      if (ext === 'md') {
+        assert.match(file.toString(), /^# 去山里过个周末/)
+        assert.match(file.toString(), /- \[x\] 订好山脚下的民宿/)
+        assert.doesNotMatch(file.toString(), /搜索全部文档|沿草坡上的石阶/)
+      } else assert.equal(file.subarray(0, 5).toString(), '%PDF-')
+      assert.ok(await body().locator('blockquote').isHidden())
+    }
+  } finally {
+    await app.evaluate(({ dialog }) => { dialog.showSaveDialog = globalThis.originalNotebookSave })
+  }
+}
 async function dragBeside(source, target, side) {
   await source.hover({ position: { x: 24, y: 20 } })
   await view.locator('.block-grip').hover()
@@ -48,6 +76,52 @@ async function dragBeside(source, target, side) {
   await view.mouse.move(x, box.y + box.height / 2, { steps: 16 })
   await view.locator('.column-drop').waitFor()
   await view.mouse.up()
+}
+async function readOnlyNote() {
+  const changed = await view.locator('.note-stats time').getAttribute('datetime')
+  const content = await body().innerText()
+  await click('锁定为只读')
+  await reopen()
+  await view.getByTitle('解除只读').waitFor()
+  assert.equal(await body().getAttribute('contenteditable'), 'false')
+  assert.ok(await title().evaluate(el => el.readOnly))
+  assert.ok(await body().locator('input[type=checkbox]').first().isDisabled())
+  await body().locator('p').first().click()
+  await view.keyboard.insertText('不可写入')
+  await view.keyboard.press('Backspace')
+  assert.equal(await body().innerText(), content)
+  await view.keyboard.press('ControlOrMeta+f')
+  await view.getByLabel('查找内容').fill('明信片')
+  await body().locator('.find-current').waitFor()
+  assert.equal(await view.getByTitle('展开替换').count(), 0)
+  await view.keyboard.press('Escape')
+  await click('解除只读')
+  await reopen()
+  await view.getByTitle('锁定为只读').waitFor()
+  assert.equal(await body().getAttribute('contenteditable'), 'true')
+  assert.equal(await view.locator('.note-stats time').getAttribute('datetime'), changed)
+}
+async function notebookFocus() {
+  const original = await view.evaluate(() => [innerWidth, innerHeight])
+  const size = await page.evaluate(() => [innerWidth, innerHeight])
+  const waitSize = expected => view.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h, expected)
+  const editor = view.locator('.selected .tiptap')
+  await editor.focus()
+  await view.getByTitle('专注模式', { exact: true }).click()
+  await waitSize(size)
+  assert.equal(await view.locator('.note-pane .page-scroll:visible').count(), 1)
+  assert.equal(await view.locator('.note-stats:visible').count(), 0)
+  assert.equal(await view.locator('.library:visible, .ribbon:visible, .format-bar:visible, .hero-cover:visible, .pane-bar:visible').count(), 0)
+  assert.ok(await editor.evaluate(el => document.activeElement === el && el.isContentEditable))
+  await view.keyboard.press('Escape')
+  await waitSize(original)
+  await view.locator('.ribbon').waitFor()
+  await view.getByTitle('专注模式', { exact: true }).click()
+  await waitSize(size)
+  const exit = view.getByRole('button', { name: '退出专注模式' })
+  await exit.hover()
+  await exit.click()
+  await waitSize(original)
 }
 async function resizeLibrary() {
   const handle = () => view.getByRole('separator', { name: '调整左侧栏宽度' })
@@ -151,6 +225,33 @@ async function documentFind() {
   await reopened.waitFor()
   assert.equal(await view.locator('#options:popover-open').count(), 0)
   await reopened.press('Escape')
+
+  // Read further down without moving the caret in the first paragraph.
+  await body().locator('p:first-child').click()
+  await view.keyboard.press('Home')
+  const stats = view.locator('.note-stats')
+  const timestamp = await stats.locator('time').getAttribute('datetime')
+  await view.keyboard.press('Shift+End')
+  await stats.getByText('选中 5 字', { exact: true }).waitFor()
+  assert.equal(await stats.locator('time').getAttribute('datetime'), timestamp)
+  await view.keyboard.press('Home')
+  await stats.getByText('选中 0 字', { exact: true }).waitFor()
+  await view.keyboard.press('ArrowRight')
+  await view.locator('.page-scroll').evaluate(el => { el.scrollTop = 420 })
+  const checkPosition = () => view.waitForFunction(() => {
+    const selection = getSelection()
+    return Math.abs(document.querySelector('.page-scroll').scrollTop - 420) < 1
+      && document.activeElement === document.querySelector('.tiptap')
+      && selection.isCollapsed && selection.focusOffset === 1
+      && document.querySelector('.tiptap p').contains(selection.focusNode)
+  })
+  await button(view.locator('.library'), '全部文档').click()
+  await view.locator('.preview').filter({ hasText: '灯塔手记' }).click()
+  await checkPosition()
+  await reopen()
+  await checkPosition()
+  await view.keyboard.insertText('记')
+  assert.equal(await body().locator('p:first-child').textContent(), '第记一座航标')
 }
 async function splitReading() {
   await resize([1510, 940])
@@ -167,13 +268,36 @@ async function splitReading() {
     await field.fill(name)
     await field.press('Enter')
   }
-  await click('并排阅读')
-  await choose('海边散步')
+  const area = view.locator('main')
+  async function dropPane(source, edge) {
+    const box = await area.boundingBox()
+    const x = edge === 'right' ? box.x + box.width - 12 : box.x + box.width / 2
+    const y = edge === 'top' ? box.y + 12 : box.y + box.height / 2
+    await source.hover()
+    await view.mouse.down()
+    try {
+      await view.mouse.move(x, y, { steps: 10 })
+      await view.mouse.move(x + 1, y)
+      await view.locator(`.note-split-zone[data-split-edge="${edge}"]`).waitFor()
+    } finally {
+      await view.mouse.up()
+    }
+  }
+  await dropPane(view.locator('.recent button').filter({ hasText: '海边散步' }), 'top')
+  const height = view.getByRole('separator', { name: '调整分栏高度' })
+  assert.equal(await height.getAttribute('aria-orientation'), 'horizontal')
+  const [top, bottom] = await view.locator('.note-pane').evaluateAll(els => els.map(el => el.getBoundingClientRect().toJSON()))
+  assert.ok(top.x === bottom.x && top.bottom <= bottom.top)
+  await height.press('ArrowDown')
+  assert.equal(await height.getAttribute('aria-valuenow'), '55')
+  await dropPane(view.getByTitle('切换上侧文档'), 'right')
+  await notebookFocus()
   const left = view.locator('.note-pane').first()
   const right = view.locator('.note-pane').last()
   const outline = page.getByRole('tabpanel', { name: '大纲' })
   await page.getByRole('tab', { name: '大纲' }).click()
   await outline.getByText('海边散步').waitFor()
+  assert.equal(await view.locator('.recent button').first().innerText(), '海边散步')
   assert.equal(await title().count(), 2)
   assert.equal(await title().first().inputValue(), '山间漫步')
   const divider = view.getByRole('separator', { name: '调整并排宽度' })
@@ -331,8 +455,24 @@ async function nestedFolders() {
   await click('新建子文件夹')
   await nameFolder('小说')
   await folder('其他').click()
-  await click('展开小说')
-  await row().dragTo(tree().getByRole('group', { name: '小说中的文档' }).getByText('暂无文档'))
+  await click('收起文学')
+  await click('收起阅读')
+  await row().hover()
+  await view.mouse.down()
+  try {
+    for (const name of ['阅读', '文学', '小说']) {
+      const box = await folder(name).boundingBox()
+      const x = box.x + box.width / 2, y = box.y + box.height / 2
+      await view.mouse.move(x, y, { steps: 8 })
+      await view.mouse.move(x + 1, y)
+      await folder('收起' + name).waitFor()
+    }
+    const empty = await tree().getByRole('group', { name: '小说中的文档' }).getByText('暂无文档').boundingBox()
+    await view.mouse.move(empty.x + 10, empty.y + 8)
+    await view.mouse.move(empty.x + 11, empty.y + 8)
+  } finally {
+    await view.mouse.up()
+  }
   assert.equal(await row().count(), 0)
   await folder('阅读').click()
   await view.getByLabel('搜索当前列表').fill('尚未整理')
@@ -643,7 +783,18 @@ async function tableAndEmoji() {
   await table().locator('td').first().click()
   await click('插入表情')
   await click('🐭')
+  await table().hover({ position: { x: 24, y: 20 } })
+  await view.locator('.block-grip').click()
+  await click('高亮')
+  const filled = () => table().locator('[data-cell-highlight]')
+  assert.equal(await filled().count(), 8)
+  assert.equal(await table().locator('mark').count(), 0)
+  await click('高亮')
+  assert.equal(await filled().count(), 0)
+  await click('撤销')
+  assert.equal(await filled().count(), 8)
   await reopen()
+  assert.equal(await filled().count(), 8)
   assert.deepEqual(await table().locator('th').allTextContents(), ['物品', ''])
   assert.equal(await table().locator('tr').count(), 4)
   assert.equal(await table().locator('td').first().textContent(), '🐭')
@@ -755,6 +906,32 @@ async function annotations() {
   await view.keyboard.press('ArrowRight')
   await view.keyboard.press('Enter')
   await view.locator('article input[type=file]').setInputFiles('apps/notebook/icon.png')
+  // Verify both clipboard formats without replacing the user's clipboard.
+  await app.evaluate(({ clipboard }) => {
+    globalThis.originalWrite = clipboard.write
+    globalThis.copied = Promise.withResolvers()
+    clipboard.write = async ([item]) => globalThis.copied.resolve(item)
+  })
+  try {
+    await photo().click()
+    await view.keyboard.press('ControlOrMeta+c')
+    const result = await app.evaluate(async ({ nativeImage }) => {
+      const { promise, reject } = globalThis.copied
+      const timer = setTimeout(() => reject(Error('未复制图片')), 5000)
+      const item = await promise
+      clearTimeout(timer)
+      const png = await item.getType('image/png')
+      const html = await item.getType('text/html')
+      return [!nativeImage.createFromBuffer(Buffer.from(await png.arrayBuffer())).isEmpty(), (await html.text()).includes('data-photo')]
+    })
+    assert.deepEqual(result, [true, true])
+  } finally {
+    await app.evaluate(({ clipboard }) => {
+      clipboard.write = globalThis.originalWrite
+      delete globalThis.originalWrite
+      delete globalThis.copied
+    })
+  }
   await selectionMenu('添加批注', undefined, photo())
   await view.getByAltText('选中图片').waitFor()
   await comment().press('Escape')
@@ -820,6 +997,9 @@ async function writingAI() {
     calls.push(messages)
     if (hold) return
     const content = messages[0].content.includes('光标处') ? '沿着松林走到湖边。'
+      : messages[0].content.includes('仅整理格式') ? '[{"line":1,"kind":"h2","bold":"天刚亮"}]'
+      : messages[0].content.includes('优化排版') ? '## 清晨\n\n**出发**\n\n> 记得带水。'
+      : messages[0].content.includes('深度整理') ? '## 行程\n\n- 从民宿出发'
       : messages[0].content.includes('思维导图') ? '山间旅行\n湖水\n松林'
       : messages[0].content.includes('Markdown 表格') ? '| 地点 | 活动 |\n| --- | --- |\n| [湖畔](https://example.org/) | 写生 |'
       : messages[0].content.includes('无序列表') ? '- 湖水\n- 松林' : '晨光初现'
@@ -849,6 +1029,43 @@ async function writingAI() {
     await body().locator('p').filter({ hasText: source }).waitFor()
     await page.locator('#right-panel-outline .heading').waitFor({ state: 'detached' })
     assert.equal(calls.length, 0)
+    await selectionMenu('AI 工具', '智能排版')
+    const layout = view.getByRole('dialog', { name: '智能排版' })
+    const preview = layout.getByRole('region', { name: '排版预览' })
+    await layout.getByText('选中文字', { exact: true }).waitFor()
+    assert.equal(calls.length, 0)
+    await click('生成预览')
+    await preview.locator('h2 strong').waitFor()
+    assert.deepEqual(JSON.parse(calls.at(-1)[1].content), { text: '1\t天刚亮' })
+    await view.keyboard.press('Escape')
+    assert.equal(await body().textContent(), source)
+    await view.keyboard.press('ArrowRight')
+    await click('智能排版')
+    await layout.getByText('全文', { exact: true }).waitFor()
+    await click('生成预览')
+    await preview.locator('h2 strong').waitFor()
+    assert.equal(await body().locator('h2').count(), 0)
+    await click('应用排版')
+    await body().locator('h2 strong').waitFor()
+    assert.equal(await body().textContent(), source)
+    await click('撤销')
+    await body().locator('p').first().click()
+    await ai.click()
+    await option('智能排版').click()
+    await click('优化排版')
+    await click('生成预览')
+    await preview.locator('aside[data-callout="Note"]').waitFor()
+    await click('深度整理')
+    assert.equal(await preview.count(), 0)
+    await click('生成预览')
+    await preview.locator('ul li').waitFor()
+    await click('应用排版')
+    await body().locator('li').filter({ hasText: '从民宿出发' }).waitFor()
+    await click('撤销')
+    assert.equal(await body().textContent(), source)
+    await body().locator('p').first().click()
+    await view.keyboard.press('Home')
+    for (let i = 0; i < 3; i++) await view.keyboard.press('Shift+ArrowRight')
     await selectionMenu('AI 工具', '总结内容')
     await result.waitFor()
     assert.deepEqual(JSON.parse(calls.at(-1)[1].content), { text: '天刚亮' })
@@ -1106,6 +1323,47 @@ async function calloutsAndPairs() {
   })
   assert.doesNotMatch(await body().textContent(), /\/quote|[()]/)
 }
+async function firstBulletIndent() {
+  await click('新建文档')
+  await title().fill('列表缩进')
+  await title().press('Enter')
+  await view.keyboard.type('# ')
+  await view.keyboard.insertText('计划')
+  await view.keyboard.press('Enter')
+  await view.keyboard.insertText('背景资料。'.repeat(380))
+  await view.keyboard.press('Enter')
+  await view.keyboard.type('/task')
+  await view.keyboard.press('Enter')
+  await view.keyboard.insertText('进一步打磨机器：')
+  await view.keyboard.press('Enter')
+  await view.keyboard.press('Enter')
+  await view.keyboard.type('/bullet')
+  await view.keyboard.press('Enter')
+  const first = body().locator('ul:not([data-type]) > li > p').first()
+  await first.waitFor()
+  await first.click()
+  const x = async () => (await first.boundingBox()).x
+  const top = () => view.locator('.page-scroll').evaluate(el => el.scrollTop)
+  const before = await x(), scroll = await top()
+  assert.ok(scroll > 0)
+  await view.keyboard.press('Tab')
+  assert.ok(await x() > before)
+  assert.equal(await top(), scroll)
+  assert.ok(await body().evaluate(el => el === document.activeElement))
+  await view.keyboard.insertText('检查细节')
+  assert.equal(await first.textContent(), '检查细节')
+  const indented = await x()
+  await view.keyboard.press('Enter')
+  await view.keyboard.press('Tab')
+  await view.keyboard.insertText('嵌套项')
+  const nested = body().getByText('嵌套项', { exact: true })
+  assert.ok((await nested.boundingBox()).x > indented)
+  await view.keyboard.press('Shift+Tab')
+  assert.equal((await nested.boundingBox()).x, indented)
+  await view.keyboard.press('Shift+Tab')
+  assert.equal((await nested.boundingBox()).x, before)
+  assert.equal(await body().locator('li').count(), 3)
+}
 async function reorderListItems() {
   await resize([1440, 960])
   await click('新建文档')
@@ -1232,6 +1490,183 @@ async function noteTags() {
   await search().fill('#周末')
   assert.deepEqual(await titles(), ['山间露营'])
 }
+async function richBlocks() {
+  await resize([1480, 960])
+  await click('新建文档')
+  await title().fill('公式和图表')
+  await title().press('Enter')
+  await body().evaluate(el => {
+    const clipboardData = new DataTransfer()
+    clipboardData.setData('text/plain', [
+      '# 计算', '', '**示例** $x^2$', '', '- [x] 完成', '', '$$', '\\frac{1}{2}', '$$', '',
+      '```mermaid', 'flowchart LR', 'A --> B', '```',
+    ].join('\n'))
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
+  })
+  await body().locator('[data-formula=mermaid] img').waitFor({ timeout: 12000 })
+  assert.equal(await body().locator('.katex').count(), 2)
+  assert.ok(await body().locator('li input').isChecked())
+  assert.equal(await body().locator('strong').textContent(), '示例')
+  await body().locator('[data-formula=mermaid]').click()
+  assert.equal(await view.locator('.rich-dialog textarea').evaluate(el => getComputedStyle(el).fontSize), '13px')
+  await click('时序图')
+  await view.locator('.source-preview img').waitFor()
+  await view.getByRole('slider', { name: '图表宽度' }).fill('72')
+  await click('确定')
+  const diagram = () => body().locator('[data-formula=mermaid]')
+  const diagramWidth = () => diagram().evaluate(el => el.style.width)
+  assert.equal(await diagramWidth(), '72%')
+  await diagram().locator('img').waitFor()
+  await diagram().hover()
+  const grip = diagram().locator('.diagram-grip')
+  await grip.hover()
+  const rect = await grip.boundingBox()
+  await view.mouse.down()
+  await view.mouse.move(rect.x - 40, rect.y + rect.height / 2, { steps: 4 })
+  await view.mouse.up()
+  const resized = await diagramWidth()
+  assert.ok(parseInt(resized) < 72)
+  const align = async name => {
+    await diagram().hover()
+    const choice = diagram().getByRole('button', { name, exact: true })
+    await choice.click()
+    assert.equal(await choice.getAttribute('aria-pressed'), 'true')
+    return (await diagram().boundingBox()).x
+  }
+  const left = await align('靠左')
+  const center = await align('居中')
+  const right = await align('靠右')
+  assert.ok(left < center && center < right)
+  assert.ok(await view.locator('.rich-dialog').isHidden())
+  await body().locator('p').last().click()
+  await view.keyboard.insertText('/折叠')
+  await view.getByRole('option', { name: /折叠块/ }).click()
+  await view.keyboard.insertText('详细过程')
+  await view.keyboard.press('Enter')
+  await view.keyboard.insertText('内部文字')
+  await click('收起内容')
+  await reopen()
+  assert.equal(await diagramWidth(), resized)
+  assert.equal(await diagram().getAttribute('data-media-align'), 'right')
+  assert.ok(await body().locator('[data-type=detailsContent]').isHidden())
+  await click('展开内容')
+  await body().getByText('内部文字').waitFor()
+  assert.equal(await body().locator('.katex').count(), 2)
+}
+async function noteCalendar() {
+  await resize([1480, 960])
+  await view.evaluate(async () => {
+    const notes = [
+      { id: 'daily-1', title: '闰日', day: '2024-02-29', createdDay: '2024-02-29', editDays: ['2024-03-03'] },
+      { id: 'old-1', title: '旧笔记' },
+      { id: 'trash-1', title: '丢弃', deleted: true },
+    ].map(n => ({ ...n, changed: new Date('2024-02-29T12:00:00').getTime(), folder: '',
+      body: { type: 'doc', content: [{ type: 'paragraph' }] } }))
+    await window.awh.save([{ folders: [], notes, current: 'daily-1' }])
+  })
+  await reopen()
+  await click('日历视图')
+  const entries = () => view.locator('.activity-entry')
+  const selected = () => view.locator('[data-date][aria-pressed=true]').getAttribute('data-date')
+  assert.equal(await selected(), '2024-02-29')
+  assert.equal(await entries().count(), 2)
+  await click('周历')
+  assert.equal(await view.locator('.calendar-grid button').count(), 7)
+  await view.locator('[data-date="2024-03-03"]').click()
+  assert.equal(await entries().count(), 1)
+  await click('年度热力图')
+  assert.equal(await view.locator('.heat-grid button').count(), 366)
+  await view.locator('[data-date="2024-02-29"]').click()
+  await entries().filter({ hasText: '旧笔记' }).click()
+  await title().fill('旧笔记已更新')
+  await click('后退')
+  await view.locator('.heat-grid').waitFor()
+  assert.equal(await selected(), '2024-02-29')
+  await entries().filter({ hasText: '旧笔记已更新' }).waitFor()
+  await click('今天')
+  await entries().filter({ hasText: '旧笔记已更新' }).waitFor()
+  await view.getByTitle('后退').click()
+}
+
+async function wikiLinks() {
+  await resize([1480, 960])
+  await view.evaluate(async () => {
+    const p = text => ({ type: 'paragraph', content: [{ type: 'text', text }] })
+    const make = (id, title, content) => ({ id, title, folder: '', changed: Date.now(), body: { type: 'doc', content } })
+    const notes = [make('ref', '规划', [{ type: 'paragraph' }]), make('src', '人工智能发展史', [
+      { ...p('大模型时代'), type: 'heading', attrs: { level: 2 } }, p('训练阶段'),
+      { type: 'table', content: [{ type: 'tableRow', content: [
+        { type: 'tableCell', content: [p('项目进度')] }, { type: 'tableCell', content: [p('准备中')] },
+      ] }] },
+    ])]
+    await window.awh.save([{ current: 'ref', folders: [], notes }])
+  })
+  await reopen()
+  await body().click()
+  const start = async text => {
+    await view.keyboard.press('[')
+    await view.keyboard.press('[')
+    await view.locator('.wiki-menu').waitFor()
+    assert.match(await body().textContent(), /\[\[\]\]/)
+    await view.keyboard.insertText(text)
+  }
+  await start('人工')
+  await view.keyboard.press('Enter')
+  await start('人工智能发展史#大模型')
+  await view.locator('.wiki-menu .current button').first().click()
+  await start('人工智能发展史#^训练阶段')
+  await view.keyboard.press(']')
+  await view.keyboard.press(']')
+  const links = () => body().locator('.wiki-inline button')
+  await links().nth(2).waitFor()
+  await view.keyboard.press('Enter')
+  await start('人工智能发展史#项目')
+  await click('同步引用')
+  await body().locator('.wiki-copy table').waitFor()
+  assert.doesNotMatch(await body().textContent(), /[\[\]]/)
+  await links().nth(1).hover()
+  await view.locator('.wiki-preview').getByText('训练阶段', { exact: false }).waitFor()
+  await links().nth(1).click()
+  await view.locator('.references button').waitFor()
+  await title().fill('发展简史')
+  await body().locator('td').last().click()
+  await view.keyboard.press('End')
+  await view.keyboard.insertText(' → 已发布')
+  await view.locator('.references button').click()
+  await body().locator('.wiki-copy table').getByText(/已发布/).waitFor()
+  await reopen()
+  await body().locator('.wiki-copy table').getByText(/已发布/).waitFor()
+  assert.match(await links().nth(1).textContent(), /发展简史.*大模型时代/)
+}
+
+async function noteTemplates() {
+  await click('新建文档')
+  await title().fill('周报 {{日期}}')
+  await body().click()
+  await view.keyboard.insertText('会议时间 {{星期}} {{时间}}')
+  await click('更多操作')
+  await click('保存为模板')
+  await view.getByLabel('模板名称').fill('项目周报')
+  await click('保存模板')
+  await view.locator('.template-dialog[open]').waitFor({ state: 'hidden' })
+  await reopen()
+  await click('新建文档')
+  await click('使用模板 项目周报')
+  await view.waitForFunction(() => !document.querySelector('article textarea').value.includes('{{'))
+  assert.match(await title().inputValue(), /^周报 \d{4}-\d\d-\d\d$/)
+  assert.match(await body().textContent(), /会议时间 星期. \d\d:\d\d/)
+  await title().fill('修改后的标题')
+  await click('新建文档')
+  await click('使用模板 项目周报')
+  assert.match(await title().inputValue(), /^周报 /)
+  await click('新建文档')
+  await click('删除模板 项目周报')
+  await click('确认删除')
+  await view.locator('.template-dialog[open]').waitFor({ state: 'hidden' })
+  await click('新建文档')
+  assert.equal(await title().inputValue(), '')
+}
+
 async function notebookAssistant() {
   const calls = []
   const server = createServer(async (req, res) => {
@@ -1241,7 +1676,9 @@ async function notebookAssistant() {
     calls.push(request)
     const prompt = request.messages.at(-1).content
     let content = '建议带上相机和咖啡。'
-    if (request.messages[0].content.includes('检索步骤')) {
+    if (request.messages[0].content.includes('比较 source 和 candidates')) {
+      content = JSON.stringify([{ index: 1, reason: '两篇笔记都涉及行前准备。' }])
+    } else if (request.messages[0].content.includes('检索步骤')) {
       const { titles, question } = JSON.parse(prompt)
       if (question === '暂停这次检索') return
       const picks = titles.filter(([, title]) => title === '日出计划').map(([i]) => i)
@@ -1333,6 +1770,62 @@ async function notebookAssistant() {
     const saved = await page.evaluate(() => window.desktop.call('history'))
     assert.doesNotMatch(JSON.stringify(saved.filter(c => c.app === 'notebook')), /image\/jpeg|print\(42\)|过期清单/)
     await page.getByRole('tab', { name: '大纲' }).click()
+    await click('知识图谱')
+    const graph = view.locator('.knowledge')
+    const nodes = graph.locator('.graph-node')
+    const preparation = button(graph.locator('.graph-space'), '行前准备')
+    const edges = graph.locator('.graph-lines path')
+    const waitForRotation = async () => {
+      const transform = await nodes.first().evaluate(node => node.style.transform)
+      await view.waitForFunction(previous => document.querySelector('.graph-node').style.transform !== previous, transform)
+    }
+    await waitForRotation()
+    await click('暂停旋转')
+    const paused = await nodes.first().evaluate(node => node.style.transform)
+    await view.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    assert.equal(await nodes.first().evaluate(node => node.style.transform), paused)
+    assert.equal(await nodes.count(), 4)
+    assert.equal(await edges.count(), 0)
+    await preparation.hover()
+    await graph.locator('.graph-preview').getByText(/给相机充电/).waitFor()
+    await preparation.click()
+    await click('更多操作')
+    await click('局部关系图')
+    await click('暂停旋转')
+    assert.equal(await nodes.count(), 1)
+    const before = calls.length
+    await click('AI 关联建议')
+    assert.equal(calls.length, before)
+    await click('开始分析')
+    await button(graph, '建立链接').waitFor()
+    assert.doesNotMatch(JSON.stringify(calls.at(-1)), /过期清单|相机旧电池|image\/jpeg/)
+    assert.equal(await edges.count(), 0)
+    const destination = await graph.locator('.proposal strong').textContent()
+    await click('建立链接')
+    await graph.getByText('已关联', { exact: true }).waitFor()
+    await click('完成')
+    assert.equal(await nodes.count(), 2)
+    assert.equal(await edges.count(), 1)
+    const positions = () => nodes.evaluateAll(items => Object.fromEntries(items.map(item => {
+      const rect = item.getBoundingClientRect()
+      return [item.dataset.noteId, [rect.x + rect.width / 2, rect.y + rect.height / 2]]
+    })))
+    await button(graph, '放大').click()
+    const localPositions = await positions()
+    await button(graph, '全局图谱').click()
+    const globalPositions = await positions()
+    for (const [id, point] of Object.entries(localPositions)) assert.deepEqual(globalPositions[id], point)
+    await button(graph, '局部关系').click()
+    assert.deepEqual(await positions(), localPositions)
+    await button(graph, '重置视图').click()
+    await click('继续旋转')
+    await waitForRotation()
+    await click('暂停旋转')
+    await preparation.click()
+    await reopen()
+    await body().locator('.wiki-inline button').click()
+    assert.equal(await title().inputValue(), destination)
+    await view.locator('.references button').filter({ hasText: '行前准备' }).waitFor()
   } finally {
     server.closeAllConnections()
     server.close()
@@ -1370,6 +1863,8 @@ try {
   await page.waitForSelector('.hero')
   await open()
   await body().waitFor()
+  await readOnlyNote()
+  await notebookFocus()
   await resizeLibrary()
   const outline = page.getByRole('tabpanel', { name: '大纲' })
   await outline.getByText('去山里过个周末').waitFor()
@@ -1390,6 +1885,20 @@ try {
   await sidebar.getByRole('tab', { name: '大纲' }).click()
   assert.equal(await sidebarWidth(), initialWidth)
   assert.deepEqual(await outline.locator('.heading span').allTextContents(), ['沿途停靠', '出发前'])
+  const stops = () => body().locator('h2').filter({ hasText: '沿途停靠' })
+  await stops().hover()
+  await stops().getByRole('button', { name: '收起章节' }).click()
+  assert.equal(await body().locator('.page-card:visible').count(), 0)
+  assert.ok(await body().locator('h2').last().isVisible())
+  await reopen()
+  await stops().getByRole('button', { name: '展开章节' }).waitFor()
+  assert.equal(await body().locator('.page-card:visible').count(), 0)
+  await stops().getByRole('button', { name: '展开章节' }).click()
+  assert.equal(await body().locator('.page-card:visible').count(), 2)
+  await body().locator('h2').last().hover()
+  await body().locator('h2').last().getByRole('button', { name: '收起章节' }).click()
+  assert.ok(await body().locator('blockquote').isHidden())
+  await exportDocument()
   await outline.getByText('出发前').click()
   await view.waitForFunction(() => getSelection()?.anchorNode?.parentElement?.closest('h2')?.textContent === '出发前')
   await page.keyboard.press('ControlOrMeta+f')
@@ -1397,6 +1906,8 @@ try {
   await inNote.waitFor()
   await view.keyboard.insertText('明信片')
   assert.equal(await body().locator('.find-hit').count(), 2)
+  await inNote.press('Enter')
+  assert.ok(await body().locator('blockquote .find-current').isVisible())
   await inNote.press('Escape')
   await view.getByLabel('搜索笔记').press('ControlOrMeta+f')
   assert.ok(await inNote.evaluate(el => el === document.activeElement))
@@ -1647,6 +2158,22 @@ try {
   await view.mouse.up()
   assert.equal(await columns().locator('img.photo').count(), 2)
   await shot('columns')
+  const preview = view.getByRole('dialog', { name: '图片预览' })
+  const large = preview.locator('img')
+  const sources = await photo().evaluateAll(images => images.map(img => img.src))
+  await photo().nth(1).dblclick()
+  await preview.getByText('2 / 2').waitFor()
+  assert.equal(await large.evaluate(img => img.src), sources[1])
+  await preview.getByTitle('放大', { exact: true }).click()
+  assert.match(await large.evaluate(img => img.style.transform), /scale/)
+  await view.keyboard.press('ArrowLeft')
+  await preview.getByText('1 / 2').waitFor()
+  assert.equal(await large.evaluate(img => img.src), sources[0])
+  assert.ok(await preview.getByTitle('缩小', { exact: true }).isDisabled())
+  await preview.getByTitle('下一张').click()
+  await preview.getByText('2 / 2').waitFor()
+  await view.keyboard.press('Escape')
+  await preview.waitFor({ state: 'detached' })
   await view.locator('.references button').click()
   await view.locator('.page-card').filter({ hasText: '山间小屋' }).waitFor()
   await referenceBoard()
@@ -1671,12 +2198,17 @@ try {
   assert.equal(await tabs.evaluateAll(items => new Set(items.map(item => item.getBoundingClientRect().top)).size), 1)
   await notebookFonts()
   await calloutsAndPairs()
+  await firstBulletIndent()
   await reorderListItems()
   await noteTags()
   await nestedFolders()
   await documentFind()
   await splitReading()
   await annotations()
+  await richBlocks()
+  await noteCalendar()
+  await wikiLinks()
+  await noteTemplates()
   await notebookAssistant()
   assert.deepEqual(errors, [])
   console.log('Notebook assistant, editing, references, tasks, search, side-by-side reading, recovery, daily notes and appearance passed')

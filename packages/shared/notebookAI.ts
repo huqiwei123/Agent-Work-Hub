@@ -7,4 +7,7 @@ export const writingGroups = {
 }
 export const complete = '触发 AI 行内补全'
 export const custom = 'AI 自定义改写'
+export const smartLayout = '智能排版'
+export const layoutModes = ['仅整理格式', '优化排版', '深度整理'] as const
+export type LayoutMode = typeof layoutModes[number]
 export type WritingRequest = { id: string; action: string; text: string; instruction?: string; suffix?: string }

@@ -2,6 +2,8 @@
 import I from '../../packages/ui/Icon.vue'
 defineProps<{ name: string; size?: number }>()
 const paths: Record<string, string> = {
+  calendarGrid: 'M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2M7 3v4m10-4v4M3 10h18M7 14h1m4 0h1m4 0h.1M7 17.5h1m4 0h1',
+  graph: 'M12 3a3 3 0 1 0 .01 0 M5 15a3 3 0 1 0 .01 0 M19 15a3 3 0 1 0 .01 0 M10.5 8.6l-4 6.8 M13.5 8.6l4 6.8 M8 18h8',
   trash: 'M3 6h18M9 6V3h6v3M5 6l1 14q0 1 2 1h8q2 0 2-1l1-14M10 10v7m4-7v7',
   brush: 'm9 14 9-11q3-2 3 2L11 16m0 0q0 5-9 5c4-2 0-8 7-7z',
   image: 'M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2M3 17l5-5 4 4 4-5 5 6M9 8a1 1 0 1 0 .01 0',

@@ -5,14 +5,14 @@ import { blockDrop } from './blockDrop.ts'
 const Column = Node.create({
   name: 'column', content: 'block*', isolating: true,
   parseHTML: () => [{ tag: 'div[data-column]' }],
-  renderHTML: () => ['div', { 'data-column': '' }, 0],
+  renderHTML: ({ HTMLAttributes }) => ['div', { ...HTMLAttributes, 'data-column': '' }, 0],
 })
 
 export const Columns = Node.create({
   name: 'columns', group: 'block', content: 'column{2}', isolating: true,
   addExtensions: () => [Column],
   parseHTML: () => [{ tag: 'div[data-columns]' }],
-  renderHTML: () => ['div', { 'data-columns': '' }, 0],
+  renderHTML: ({ HTMLAttributes }) => ['div', { ...HTMLAttributes, 'data-columns': '' }, 0],
   addProseMirrorPlugins() {
     const marker = document.createElement('div')
     const clear = () => marker.remove()

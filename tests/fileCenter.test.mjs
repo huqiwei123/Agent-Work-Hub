@@ -9,7 +9,8 @@ import { ledgerSample } from './ledger-sample.mjs'
 
 function setup(t) {
   const root = mkdtempSync(join(tmpdir(), 'awh-files-'))
-  const device = mkdirSync(join(root, 'device'), { recursive: true })
+  const device = join(root, 'device')
+  mkdirSync(device)
   const libraries = []
   const open = (workspace = root) => {
     mkdirSync(join(workspace, '.awh'), { recursive: true })
@@ -28,6 +29,22 @@ function setup(t) {
   })
   return { root, write, open, library: open() }
 }
+
+test('笔记媒体按文件 ID 分块读取，拒绝非媒体、越界和已删除文件', async t => {
+  const { library, write } = setup(t)
+  const size = 1024 ** 2
+  const { added: [video, audio, file] } = await library.upload([
+    write('clip.mp4', Buffer.alloc(size + 11, 7)), write('sound.wav', 'wave'), write('private.txt', 'text'),
+  ])
+  assert.equal(library.mediaChunk(video.id, 0).bytes.length, size)
+  assert.equal(library.mediaChunk(video.id, 1).bytes.length, 11)
+  assert.equal(library.mediaChunk(video.id, 2), undefined)
+  assert.equal(library.mediaChunk(audio.id, 0).mime, 'audio/wav')
+  assert.equal(library.mediaChunk(audio.id, -1), undefined)
+  assert.equal(library.mediaChunk(file.id, 0), undefined)
+  await library.delete(audio.id)
+  assert.equal(library.mediaChunk(audio.id, 0), undefined)
+})
 
 test('only uploaded copies are available and names never resolve old references', async t => {
   const { library, root, open, write } = setup(t)

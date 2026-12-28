@@ -7,10 +7,12 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { closeHistory } from '@tiptap/pm/history'
 import {
   ArrowDownToLine, ChevronDown, ChevronRight, Copy, Languages, LoaderCircle, MessageCircle,
-  PenLine, RefreshCw, Sparkles, Square, TextCursorInput, WandSparkles, Workflow, X,
+  LayoutTemplate, PenLine, RefreshCw, Sparkles, Square, TextCursorInput, WandSparkles, Workflow, X,
 } from 'lucide-vue-next'
 import { writeClipboard } from '../../packages/sdk/clipboard'
-import { complete, custom, writingGroups } from '../../packages/shared/notebookAI'
+import { complete, custom, smartLayout, writingGroups } from '../../packages/shared/notebookAI'
+import SmartLayout from './SmartLayout.vue'
+import { layoutTarget } from './smartLayout'
 import { label, plain, type Note } from './book'
 import { writingTarget, writingTransaction } from './writing'
 import { markdownTable } from './markdownTable'
@@ -18,8 +20,9 @@ import { markdownTable } from './markdownTable'
 const props = defineProps<{ editor: Editor; automatic: boolean; notes: Note[]; note: Note }>()
 const emit = defineEmits<{ notify: [text: string] }>()
 const editor = props.editor
-const actions = [complete, '编辑', '语气', '翻译', '生成', custom, 'AI 百宝箱']
-const icons = [TextCursorInput, PenLine, MessageCircle, Languages, Sparkles, WandSparkles, Workflow]
+const actions = [complete, '编辑', '语气', '翻译', '生成', smartLayout, custom, 'AI 百宝箱']
+const icons = [TextCursorInput, PenLine, MessageCircle, Languages, Sparkles, LayoutTemplate, WandSparkles, Workflow]
+const layout = shallowRef<ReturnType<typeof layoutTarget>>()
 const trigger = ref<HTMLButtonElement>()
 const menu = ref<HTMLElement>()
 const panel = ref<HTMLDialogElement>()
@@ -165,6 +168,12 @@ onBeforeUnmount(() => {
 
 function start(name: string, silent = false) {
   dismiss()
+  if (name === smartLayout) {
+    const source = layoutTarget(editor.state)
+    if (!source.text.trim()) return emit('notify', '请先输入或选中需要排版的文字。')
+    layout.value = source
+    return
+  }
   action.value = name
   hasResult.value = false
   answer.value = instruction.value = reference.value = error.value = ''
@@ -253,8 +262,12 @@ async function apply(replace: boolean) {
     <template v-if="pending"><LoaderCircle class="spinning" :size="16" /><Square :size="11" /></template>
     <template v-else><Sparkles :size="16" />AI<ChevronDown :size="12" /></template>
   </button>
+  <button :title="smartLayout" :aria-label="smartLayout" aria-haspopup="dialog" @click="start(smartLayout)">
+    <LayoutTemplate :size="17" />
+  </button>
   <i />
   <Teleport to=".notebook">
+    <SmartLayout v-if="layout" :editor="editor" :target="layout" @close="layout = undefined" />
     <div v-if="open" ref="menu" class="ai-menu menu-panel" role="menu" aria-label="AI 写作" @mousedown.prevent>
       <button v-for="(name, i) in actions" :key="name" role="menuitem" :class="{ current: row === i }"
         :aria-haspopup="name in writingGroups ? 'menu' : undefined" @mouseenter="select(i)" @click="choose(i)">

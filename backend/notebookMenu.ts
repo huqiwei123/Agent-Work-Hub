@@ -1,14 +1,17 @@
 import { Menu, type BaseWindow, type MenuItemConstructorOptions } from 'electron'
 import { marks, paragraphs } from '../apps/notebook/commands'
-import { complete, custom, writingGroups } from '../packages/shared/notebookAI'
+import { complete, custom, smartLayout, writingGroups } from '../packages/shared/notebookAI'
 
-export function notebookMenu(win: BaseWindow, checked: string[], disabled: string[], photo: boolean,
+export function notebookMenu(win: BaseWindow, checked: string[], disabled: string[], photo: boolean, readOnly: boolean,
   choose: (group: string, key: string) => void) {
   const separator: MenuItemConstructorOptions = { type: 'separator' }
   const labels: Record<string, string> = { 总结: '总结内容', 解释: '解释这段内容' }
   const ai = (key: string) => ({ label: labels[key] ?? key, click: () => choose('ai', key) })
   const annotate = { label: '添加批注', click: () => choose('annotation', '') }
-  Menu.buildFromTemplate(photo ? [annotate] : [
+  Menu.buildFromTemplate(photo ? [
+    { label: '复制图片', click: () => choose('copyPhoto', '') },
+    { ...annotate, visible: !readOnly },
+  ] : [
     { label: '文本格式', submenu: [
       ...marks.map(([key, label]) => ({
         label, type: 'checkbox' as const, checked: checked.includes(key), enabled: !disabled.includes(key),
@@ -28,7 +31,7 @@ export function notebookMenu(win: BaseWindow, checked: string[], disabled: strin
     { label: '全选', role: 'selectAll' },
     separator,
     { label: 'AI 工具', submenu: [
-      ai(complete), ai(custom), separator,
+      ai(smartLayout), ai(complete), ai(custom), separator,
       ...writingGroups.编辑.map(ai),
       { label: '语气', submenu: writingGroups.语气.map(ai) },
       { label: '翻译', submenu: writingGroups.翻译.map(ai) },
