@@ -18,7 +18,6 @@ button:disabled { opacity: .33 }
 small { font-size: 12px; color: var(--muted) }
 .notebook { height: 100vh; display: flex; overflow: hidden; user-select: none }
 .notebook main {
-  --cover-height: clamp(140px, min(19vw, 24vh), 222px);
   --ribbon-height: 54px;
   container-type: inline-size;
   background: var(--paper);
@@ -192,11 +191,10 @@ small { font-size: 12px; color: var(--muted) }
   background: color-mix(in srgb, var(--blue) 10%, transparent);
 }
 .note-lock.locked:hover { background: color-mix(in srgb, var(--blue) 17%, transparent) }
-.read-only .hero-cover:disabled { opacity: 1; cursor: default }
+.notebook .hero-cover:disabled { opacity: 1; cursor: default }
 .read-only :is(.photo-resize, .block-grip, .code-tools button:first-child, .column-resize-handle) { display: none }
 .read-only .tiptap { cursor: text; user-select: text }
 .notebook.focus-mode main { --ribbon-height: 0px }
-.focus-mode .paper-tint { mask-image: none }
 .focus-mode .format-bar, .focus-mode .block-grip { display: none }
 .focus-mode .exit-focus {
   position: absolute;
@@ -285,6 +283,14 @@ small { font-size: 12px; color: var(--muted) }
 [data-paper='晴蓝'] { --paper: light-dark(#f0f6fe, #1e2837) }
 [data-paper='丁香'] { --paper: light-dark(#f7f3fe, #2c2637) }
 .note-pages:not(.side-by-side), .note-pages:not(.side-by-side) .note-pane { display: contents }
+.note-pane {
+  --page-share: .76;
+  --cover-span: min(100cqw * var(--page-share), 100cqw - 76px);
+  /* Start at 4:1, then grow more slowly on wide screens to leave room for the text. */
+  --cover-height: clamp(var(--cover-min, 140px), min(var(--cover-span) / 4, var(--cover-span) / 8 + 13vh), var(--cover-max, 38vh));
+}
+.note-pane:has(> .page-scroll > article.wide) { --page-share: .92 }
+.note-pane > .page-scroll:has(+ .outline-ruler) { scrollbar-width: none }
 .note-pages.side-by-side {
   flex: 1;
   display: grid;
@@ -299,7 +305,7 @@ small { font-size: 12px; color: var(--muted) }
 }
 .side-by-side .note-pane {
   --ribbon-height: 40px;
-  --cover-height: clamp(104px, 13vw, 164px);
+  --cover-min: 104px;
   position: relative;
   isolation: isolate;
   container-type: inline-size;
@@ -308,6 +314,7 @@ small { font-size: 12px; color: var(--muted) }
   flex-direction: column;
   overflow: clip;
 }
+.stacked .note-pane { --cover-max: 20vh }
 .side-by-side .note-pane.selected { z-index: 1 }
 @container (max-width: 750px) {
   .side-by-side .note-pane.selected { z-index: 2 }
@@ -357,11 +364,11 @@ small { font-size: 12px; color: var(--muted) }
 :is(main[data-paper], .note-pane):has(.paper-wash) {
   isolation: isolate;
   --muted: light-dark(#596375, #bac1cd);
-  --scene-height: calc(var(--cover-height) + var(--scene-extra, 190px) + var(--journal-offset, 0px));
+  --scene-height: calc(var(--cover-height) + var(--ribbon-height) + var(--scene-extra, 136px) + var(--journal-offset, 0px));
 }
 .note-pane:has(.journal) { --journal-offset: 68px }
-.note-pane:has(.hero-cover img[data-cover=nap]) { --focus: 78%; --scene-extra: 130px }
-.note-pane:has(.hero-cover img[data-cover=midnight]) { --focus: 64%; --scene-extra: 150px }
+.note-pane:has(.hero-cover img[data-cover=nap]) { --focus: 78%; --scene-extra: 76px }
+.note-pane:has(.hero-cover img[data-cover=midnight]) { --focus: 64%; --scene-extra: 96px }
 .paper-tint, .paper-wash {
   position: absolute;
   inset: 0;
@@ -382,8 +389,7 @@ small { font-size: 12px; color: var(--muted) }
 .paper-wash {
   z-index: -1;
   mask-image: linear-gradient(transparent, #000 80px, #000 calc(100% - 110px), transparent 99%),
-    linear-gradient(to right, transparent calc(var(--gutter) - 88px), #0008 var(--gutter),
-      #000 calc(100% - var(--gutter)), transparent calc(100% - var(--gutter) + 88px));
+    linear-gradient(to right, #0008, #000 var(--gutter), #000 calc(100% - var(--gutter)), #0008);
   mask-composite: intersect;
   opacity: .32;
 }
@@ -418,11 +424,12 @@ small { font-size: 12px; color: var(--muted) }
 }
 .note-stats > * { white-space: nowrap }
 article, .collection {
-  width: min(760px, 100% - clamp(72px, 10vw, 164px));
   margin: 0 auto;
   padding: 18px 0 160px;
 }
-article.wide, .collection { width: min(1120px, 100% - 76px) }
+/* Use each scroll pane's available width, reserving space for the block handles. */
+article { width: min(100% * var(--page-share), 100% - 76px) }
+.collection { width: min(1120px, 100% - 76px) }
 .journal { gap: 12px; color: var(--blue); margin-bottom: 14px }
 .hero-cover {
   width: 100%;
@@ -775,6 +782,7 @@ article .note-tags { margin: -5px 0 14px }
 .time-order:hover { background: var(--hover) }
 @container (max-width: 660px) {
   .collection-head { flex-wrap: wrap; row-gap: 12px }
+  .collection-head:has(+ .archive-list) h1 { flex-basis: 4em }
   .collection-head .finder { order: 1; flex: 1 0 calc(100% - 112px) }
   .collection-head:has(.finder) .time-order { order: 2 }
 }
@@ -822,6 +830,16 @@ article .note-tags { margin: -5px 0 14px }
 .gallery .preview:has(img) p { -webkit-line-clamp: 2 }
 .gallery .preview:hover { box-shadow: 0 5px 16px var(--shade) }
 .removed { border-bottom: 1px solid var(--border); padding: 14px 0; gap: 15px }
+.links .archive-target { outline: 1px dashed var(--blue); outline-offset: -2px }
+.links .archive-target:hover { background: color-mix(in srgb, var(--blue) 15%, transparent) }
+.archive-entry { min-width: 0; gap: 10px; text-align: left; padding: 5px 0 }
+.archive-entry:hover { color: var(--blue) }
+.archive-entry svg { flex: none }
+.archive-list small { color: var(--muted) }
+.archive-entry small { max-width: 42% }
+@container (max-width: 520px) {
+  .archive-list .removed > small { display: none }
+}
 .vacant { text-align: center; color: var(--muted); padding-top: 15vh }
 .group-tasks { margin-bottom: 30px }
 .group-tasks button { font-size: 17px; font-weight: 600; gap: 5px; margin-bottom: 10px }

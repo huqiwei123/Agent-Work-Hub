@@ -40,9 +40,12 @@ if (backgroundTest) {
   shell.openPath = shell.openExternal = unexpectedUI
 }
 const devURL = !app.isPackaged && process.env.ELECTRON_RENDERER_URL
+// Parallel worktrees need distinct Electron instance locks and default workspaces.
+const devInstance = devURL && !testRoot ? process.env.AWH_DEV_INSTANCE : undefined
+const devSuffix = devInstance && /^[a-zA-Z0-9_-]{1,40}$/.test(devInstance) ? ' - ' + devInstance : ''
 if (testRoot && !app.isPackaged) app.setPath('userData', testRoot)
 else if (devURL) {
-  const profile = join(app.getPath('appData'), 'AWH Development')
+  const profile = join(app.getPath('appData'), 'AWH Development' + devSuffix)
   mkdirSync(profile, { recursive: true })
   app.setPath('userData', profile)
 }
@@ -69,7 +72,7 @@ async function start() {
       ? testRoot
       : existsSync(current)
         ? readFileSync(current, 'utf8')
-        : join(app.getPath('documents'), devURL ? 'AWH Dev Workspace' : 'AWH Workspace')
+        : join(app.getPath('documents'), devURL ? 'AWH Dev Workspace' + devSuffix : 'AWH Workspace')
   mkdirSync(root, { recursive: true })
   const icon = join(app.getAppPath(), devURL ? 'frontend/public/icon.png' : 'out/renderer/icon.png')
   if (!app.isPackaged && !backgroundTest) app.dock?.setIcon(icon)

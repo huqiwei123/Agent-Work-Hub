@@ -5,6 +5,21 @@ import { notebookStorage, unlockFolder } from '../apps/notebook/privateFolder.ts
 import { annualReview, wallGrid } from '../apps/notebook/annual.ts'
 import { splitEdge } from '../packages/ui/splitEdge.ts'
 import { countCharacters } from '../apps/notebook/statistics.ts'
+import { rulerLabels } from '../apps/notebook/ruler.ts'
+
+test('大纲尺按文档位置排布标题，密集章节错开并且保留当前章节', () => {
+  const marks = Array.from({ length: 100 }, (_, i) => ({ top: i * 40, text: '标题' + i }))
+  for (const active of [0, 50, 99]) {
+    const rows = rulerLabels(marks, active, 460, 5000)
+    assert.equal(rows.find(row => row.current)?.index, active)
+    assert.ok(rows[0].y >= 10 && rows.at(-1).y <= 450)
+    assert.ok(rows.slice(1).every((row, i) => row.y - rows[i].y >= 20))
+  }
+  const apart = [marks[0], marks[25], marks[75]]
+  const rows = rulerLabels(apart, 0, 820, 4000)
+  assert.equal(rows[1].y, 210)
+  assert.equal(rows[2].y, 610)
+})
 
 test('正文字数忽略空白，标点、英文和非 BMP 字符各计一字', () => {
   assert.equal(countCharacters(' 甲\t乙　A 1。\n🌊𠮷'), 7)

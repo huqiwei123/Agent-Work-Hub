@@ -6,6 +6,7 @@ import { label, type FolderPath, type Note } from './book'
 import { excerpt } from './wiki'
 import { arrange, groupColor, localGraph, noteGraph } from './graph'
 import GraphSuggestions from './GraphSuggestions.vue'
+import { localEdition } from './edition'
 import vertices from './brain.obj?raw'
 import { axon, camera, cortex, drawCortex, spatialLayout, traceAxon } from './neuralSpace'
 import './graph.css'
@@ -191,7 +192,7 @@ onBeforeUnmount(() => {
           <option v-for="n in local ? graph.notes : [anchor]" :key="n.id" :value="n.id">{{ label(n) }}</option>
         </select>
       </label>
-      <button v-if="!encrypted" class="graph-ai" :disabled="!anchor" @click="suggestions?.open(anchor!.id)">
+      <button v-if="!localEdition && !encrypted" class="graph-ai" :disabled="!anchor" @click="suggestions?.open(anchor!.id)">
         <Sparkles :size="16" />AI 关联建议
       </button>
     </div>
@@ -258,6 +259,6 @@ onBeforeUnmount(() => {
         </button>
       </div>
     </div>
-    <GraphSuggestions v-if="!encrypted" ref="suggestions" :graph="graph" :connect="connect" />
+    <GraphSuggestions v-if="!localEdition && !encrypted" ref="suggestions" :graph="graph" :connect="connect" />
   </section>
 </template>

@@ -14,6 +14,7 @@ import {
 import { mediaKey, type BoardReference, type NotebookOutline } from '../../packages/shared/creative'
 import BoardCard from './BoardCard.vue'
 import PhotoPreview from './PhotoPreview.vue'
+import { localEdition } from './edition'
 import WikiMenu from './WikiMenu.vue'
 import WikiReference from './WikiReference.vue'
 import { wikiNodes } from './wikiNodes'
@@ -47,7 +48,7 @@ import { calloutNode, insertCallout, typeText } from './editorInput'
 import { calloutList, type CalloutStyle } from './callouts'
 import I from './NoteIcon.vue'
 
-const props = defineProps<{ note: Note; notes: Note[]; selected: boolean; encrypted: boolean; roomFor: (src: string) => boolean; autoComplete: boolean; callouts: CalloutStyle[]; defaultCover: string }>()
+const props = defineProps<{ note: Note; notes: Note[]; selected: boolean; encrypted: boolean; roomFor: (src: string) => boolean; autoComplete: boolean; spellcheck: boolean; callouts: CalloutStyle[]; defaultCover: string }>()
 const emit = defineEmits<{
   change: [body: JSONContent]; open: [id: string]; child: [note: Note]; notify: [text: string]
 }>()
@@ -115,7 +116,7 @@ const blocks = [
   ['inlineMath', '行内公式', '∑', 'latex'], ['blockMath', '独立公式块', '∫', 'latex'],
   ['mermaid', 'Mermaid 图表', '◇', '流程图 时序图 架构图'], ['details', '折叠块', '▸', 'toggle'],
   ['attachment', '附件', '↥', '文件中心 PDF 音频 视频'], ['link', '网页链接', '↗'],
-]
+].filter(([key]) => !localEdition || (key !== 'attachment' && key !== 'whiteboard'))
 const callouts = computed(() => calloutList([...props.callouts, ...(props.note.calloutStyles ?? [])]))
 const results = computed(() => {
   const query = slash.value?.query.toLowerCase() ?? ''
@@ -309,6 +310,10 @@ function syncReadOnly(e: Editor) {
   }
 }
 watch(() => props.note.readOnly, () => syncReadOnly(editor.value!))
+watch(() => props.spellcheck, () => {
+  const e = editor.value
+  if (e) e.view.updateState(e.state)
+})
 watch(() => props.selected, selected => {
   if (selected) return sendOutline(editor.value!, true)
   lastOutline = selectionMenu = ''
@@ -346,6 +351,7 @@ const off = window.awh.listen(({ type, payload }) => {
 })
 
 function copyPhoto(e: Editor) {
+  if (localEdition) return false
   const { selection } = e.state
   if (!(selection instanceof NodeSelection) || selection.node.type.name !== 'photo') return false
   // Other apps receive pixels. The editor can also restore the original width, alignment and caption.
@@ -368,6 +374,7 @@ function selectReadOnlyPhoto(event: MouseEvent) {
   selectPhoto(photo)
 }
 function contextMenu(event: MouseEvent) {
+  if (localEdition) return
   const e = editor.value!
   if (!props.note.readOnly && cells.value && (event.target as Element).closest('.selectedCell, .ProseMirror-selectednode')) {
     event.preventDefault()
@@ -653,7 +660,7 @@ onMounted(() => {
     editorProps: {
       attributes: () => ({
         role: 'textbox', 'aria-multiline': 'true', 'aria-label': '笔记正文',
-        'aria-readonly': String(!!props.note.readOnly), tabindex: '0',
+        'aria-readonly': String(!!props.note.readOnly), spellcheck: String(props.spellcheck), tabindex: '0',
       }),
       scrollThreshold: { top: 8, right: 0, bottom: 85, left: 0 },
       scrollMargin: { top: 24, right: 0, bottom: 112, left: 0 },
@@ -829,7 +836,7 @@ defineExpose({
   </Teleport>
   <input ref="file" hidden type="file" accept="image/png,image/jpeg,image/webp" @change="choosePhoto" @cancel="pickedPhoto = undefined" />
   <div v-if="editor" v-show="!note.readOnly && selected && (active || popupOpen)" class="format-bar r" role="toolbar" aria-label="格式" @mousedown.prevent>
-    <WritingAI ref="ai" :editor="editor" :automatic="autoComplete && !note.readOnly" :note="note" :notes="notes" @notify="emit('notify', $event)" />
+    <WritingAI v-if="!localEdition" ref="ai" :editor="editor" :automatic="autoComplete && !note.readOnly" :note="note" :notes="notes" @notify="emit('notify', $event)" />
     <button title="插入块" class="blue" @click="toggleMenu"><I name="plus" :size="20" /></button>
     <button title="添加批注" :disabled="!canAnnotate" @click="annotation?.open()"><MessageSquarePlus :size="18" /></button>
     <i />
@@ -848,9 +855,9 @@ defineExpose({
     <button title="图片" @click="apply('image')"><I name="image" /></button>
     <button v-if="editor.state.selection instanceof NodeSelection && editor.isActive('photo')" title="图片题注"
       @click="rich?.open('photo', editor.state.selection.from)"><Captions :size="18" /></button>
-    <button title="附件" @click="apply('attachment')"><Paperclip :size="18" /></button>
+    <button v-if="!localEdition" title="附件" @click="apply('attachment')"><Paperclip :size="18" /></button>
     <button title="链接文档" @click="apply('card')"><I name="cards" /></button>
-    <button title="引用白板" @click="apply('whiteboard')"><I name="board" /></button>
+    <button v-if="!localEdition" title="引用白板" @click="apply('whiteboard')"><I name="board" /></button>
     <i />
     <button title="撤销" :disabled="!editor.can().undo()" @click="editor.chain().focus().undo().run()"><I name="undo" /></button>
     <button title="重做" :disabled="!editor.can().redo()" @click="editor.chain().focus().redo().run()"><I name="redo" /></button>

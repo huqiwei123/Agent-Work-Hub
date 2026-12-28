@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useNavigation } from '../../packages/sdk/navigation'
+import { localEdition } from './edition'
 import { onWidget } from '../../packages/sdk/widget'
 import { computed, nextTick, onMounted, onUnmounted, provide, reactive, ref, watch } from 'vue'
 import { navigation, pinBlock } from './wiki'
@@ -38,7 +39,21 @@ const unlocked = ref<PrivateFolder>()
 const notes = computed(() => unlocked.value?.notes ?? book.notes)
 const templates = computed(() => (unlocked.value ?? book).templates ?? [])
 const live = computed(() => notes.value.filter(n => !n.deleted).sort((a, b) => b.changed - a.changed))
-const ordered = computed(() => book.oldestFirst ? live.value.toReversed() : live.value)
+const allFolders = computed(() => [...folderTree(book.folders), otherFolder])
+const byId = computed(() => new Map(allFolders.value.map(f => [f.id, f])))
+// Only mark the selected folder. Restoring it preserves independently archived descendants.
+const archiveRoots = computed(() => {
+  const roots = new Map<string, FolderPath>()
+  for (const f of allFolders.value) {
+    const root = (f.parent && roots.get(f.parent)) || (f.archived && f)
+    if (root) roots.set(f.id, root)
+  }
+  return roots
+})
+const folders = computed(() => allFolders.value.filter(f => !archiveRoots.value.has(f.id)))
+const isArchived = (n: Note) => !!n.archived || (!unlocked.value && archiveRoots.value.has(n.folder))
+const activeNotes = computed(() => live.value.filter(n => !isArchived(n)))
+const ordered = computed(() => book.oldestFirst ? activeNotes.value.toReversed() : activeNotes.value)
 const recentLimit = 8
 function initRecent(scope: Book | PrivateFolder, current?: string) {
   // Keep existing shortcuts on upgrade, then change the order only on visits.
@@ -49,7 +64,7 @@ function initRecent(scope: Book | PrivateFolder, current?: string) {
 initRecent(book, book.current)
 const recent = computed(() => {
   const ids = (unlocked.value ?? book).recentIds ?? []
-  const byId = new Map(live.value.map(item => [item.id, item]))
+  const byId = new Map(activeNotes.value.map(item => [item.id, item]))
   return ids.flatMap(id => byId.get(id) ?? [])
 })
 function rememberVisit(item: Note) {
@@ -67,6 +82,7 @@ const destinations = [
   { id: 'annual', name: '年度笔记', icon: 'spark', color: '#9b70de' },
   { id: 'tasks', name: '任务', icon: 'tasks', color: '#23a58d' },
   { id: 'stars', name: '星标文档', icon: 'star', color: '#eaaa2b' },
+  { id: 'archive', name: '归档', icon: 'archive', color: '#b78c65' },
 ]
 let position = 0
 const visit = (id: string) => ({
@@ -80,6 +96,8 @@ const current = computed(() => trail.value[cursor.value])
 const route = computed(() => current.value.id)
 const year = ref(new Date().getFullYear())
 const autoComplete = ref(false)
+const spellcheck = ref(false)
+const outlineRuler = ref(false)
 const defaultCover = ref('ink')
 const defaultFont = ref('')
 const defaultSize = ref(fontSizes.base)
@@ -95,6 +113,10 @@ onUnmounted(window.awh.listen(({ type, payload }) => {
   if (type === 'exit-fullscreen') focusMode.value = false
   if (type === 'notebook-find') openSearch(payload === true)
   if (type === 'notebook-fonts') fonts.value = payload
+  if (type === (localEdition ? 'app-settings' : 'notebook-settings')) {
+    spellcheck.value = payload.spellcheck === true
+    outlineRuler.value = payload.outlineRuler === true
+  }
   if (type === 'notebook-settings') {
     autoComplete.value = payload.autoComplete === true
     defaultCover.value = payload.cover ?? 'ink'
@@ -110,7 +132,7 @@ function setFocusMode(value: boolean) {
   if (value === focusMode.value || (value && !note.value)) return
   closePopup()
   focusMode.value = value
-  window.awh.request('notebook-fullscreen', value)
+  if (!localEdition) window.awh.request('notebook-fullscreen', value)
 }
 const fontSize = computed(() => noteFontSize(note.value?.fontSize, defaultSize.value))
 const customFont = computed(() => {
@@ -124,13 +146,13 @@ function fontFamily({ font }: Note) {
 const noteCover = computed(() => cover(note.value?.cover))
 const activePaper = computed(() => note.value && (note.value.paper || '随封面'))
 const wide = computed(() => note.value?.wide ?? true)
-const folders = computed(() => [...folderTree(book.folders), otherFolder])
-const byId = computed(() => new Map(folders.value.map(f => [f.id, f])))
 const folder = computed(() => route.value.startsWith('f:') ? byId.value.get(route.value.slice(2)) : undefined)
+const archiveRoot = computed(() => unlocked.value ? undefined : archiveRoots.value.get(folder.value?.id ?? note.value?.folder ?? ''))
+const inArchive = computed(() => route.value === 'archive' || !!archiveRoot.value || !!note.value?.archived)
 const folderScope = computed(() => {
   const id = folder.value?.id
   if (id === undefined) return
-  return new Set(folders.value.filter(f => f.id === id || f.ancestors.some(a => a.id === id)).map(f => f.id))
+  return new Set(allFolders.value.filter(f => f.id === id || f.ancestors.some(a => a.id === id)).map(f => f.id))
 })
 const crumbs = computed(() => {
   if (unlocked.value) return []
@@ -139,6 +161,7 @@ const crumbs = computed(() => {
   return [...parent.ancestors, parent]
 })
 const section = computed(() => {
+  if (inArchive.value) return 'archive'
   if (note.value) return note.value.day ? 'daily' : ''
   if (route.value.startsWith('q:')) return 'search'
   return ['private', 'trash', 'stars', 'tasks', 'annual', 'graph', 'calendar'].includes(route.value) || folder.value ? route.value : 'all'
@@ -150,7 +173,7 @@ const expanded = reactive(new Set<string>())
 const folderFiles = computed(() => {
   const files = new Map<string, Note[]>(folders.value.map(f => ['f:' + f.id, []]))
   for (const item of unlocked.value ? book.notes : ordered.value) {
-    if (!item.deleted) files.get('f:' + item.folder)?.push(item)
+    if (!item.deleted && !item.archived) files.get('f:' + item.folder)?.push(item)
   }
   if (unlocked.value) files.set('private', ordered.value.slice())
   for (const [id, items] of files) {
@@ -177,7 +200,7 @@ function cycleSort() {
 const folderRows = computed(() => {
   const items = (id: string) => folderFiles.value.get('f:' + id)!
   const totals = new Map(folders.value.map(f => [f.id, items(f.id).length]))
-  const parents = new Set(book.folders.map(f => f.parent))
+  const parents = new Set(folders.value.map(f => f.parent))
   for (const f of folders.value) {
     for (const a of f.ancestors) totals.set(a.id, totals.get(a.id)! + items(f.id).length)
   }
@@ -191,17 +214,34 @@ const folderRows = computed(() => {
   ]
 })
 const heading = computed(() => section.value === 'private' ? '加密文件夹'
+  : section.value === 'archive' ? folder.value?.name ?? (unlocked.value ? '加密文件夹 · 归档' : '归档')
   : section.value === 'trash' ? trashLabel.value : section.value === 'search' ? '搜索结果'
   : destinations.find(d => d.id === section.value)?.name ?? folderLabel(folder.value?.name ?? '全部文档'))
 const query = ref('')
 const listSearch = ref<HTMLInputElement>()
 const keyword = computed(() => (section.value === 'search' ? query.value : current.value.filter).trim().toLowerCase())
-const tagNames = computed(() => [...new Set(notes.value.flatMap(n => n.deleted ? [] : n.tags ?? []))]
+const tagNames = computed(() => [...new Set(activeNotes.value.flatMap(n => n.tags ?? []))]
   .sort((a, b) => a.localeCompare(b, 'zh-CN')))
 const activeTag = computed(() => current.value.tag && tagNames.value.includes(current.value.tag) ? current.value.tag : '')
+const archiveFolders = computed(() => {
+  if (unlocked.value || !inArchive.value) return []
+  const parent = folder.value
+  return allFolders.value.filter(f => {
+    const root = archiveRoots.value.get(f.id)
+    if (!root) return false
+    if (!keyword.value) return parent ? f.parent === parent.id : root === f
+    return (!parent || (f !== parent && folderScope.value?.has(f.id))) && f.name.toLowerCase().includes(keyword.value)
+  })
+})
 const matches = computed(() => {
   if (section.value === 'trash') return notes.value.filter(n => n.deleted)
   let rows = ordered.value
+  if (inArchive.value) {
+    rows = live.value.filter(isArchived)
+    if (!keyword.value) rows = rows.filter(n => folder.value ? n.folder === folder.value.id :
+      unlocked.value || !archiveRoots.value.has(n.folder))
+    if (book.oldestFirst) rows.reverse()
+  }
   const ids = folderScope.value
   if (ids) rows = rows.filter(n => ids.has(n.folder))
   if (sortMode.value === 'manual') {
@@ -219,7 +259,7 @@ const matches = computed(() => {
   }
   return rows
 })
-const taskGroups = computed(() => live.value.map(n => ({ note: n, rows: tasks(n.body) })).filter(g => g.rows.length))
+const taskGroups = computed(() => activeNotes.value.map(n => ({ note: n, rows: tasks(n.body) })).filter(g => g.rows.length))
 const search = ref<HTMLInputElement>()
 const scroll = ref<HTMLElement>()
 const pages = ref<InstanceType<typeof NotePage>[]>([])
@@ -315,7 +355,7 @@ const splitQuery = ref('')
 const splitOpen = ref(false)
 const candidates = computed(() => {
   const key = splitQuery.value.trim().toLowerCase()
-  return live.value.filter(n => !panes.value.includes(n) && label(n).toLowerCase().includes(key))
+  return activeNotes.value.filter(n => !panes.value.includes(n) && label(n).toLowerCase().includes(key))
 })
 function activate(item: Note) {
   if (item !== peer.value) return
@@ -377,8 +417,8 @@ const scope = computed(() => {
   if (unlocked.value) return []
   if (note.value) return [note.value]
   const ids = folderScope.value
-  if (ids) return live.value.filter(n => ids.has(n.folder))
-  return route.value === 'all' ? live.value : []
+  if (ids) return (inArchive.value ? live.value : activeNotes.value).filter(n => ids.has(n.folder))
+  return route.value === 'all' ? activeNotes.value : []
 })
 const reading = computed<ReadingPreview | null>(() => {
   if (!scope.value.length) return null
@@ -561,7 +601,7 @@ async function connectNotes(source: Note, target: Note) {
   return true
 }
 function show(id: string, push = true) {
-  if (unlocked.value && !['private', 'trash', 'graph', 'calendar'].includes(id) && !id.startsWith('q:') &&
+  if (unlocked.value && !['private', 'trash', 'archive', 'graph', 'calendar'].includes(id) && !id.startsWith('q:') &&
       !unlocked.value.notes.some(n => n.id === id)) lock()
   closePopup()
   if (!push) peerId.value = ''
@@ -601,7 +641,7 @@ function create() {
   else createFrom()
 }
 function createFrom(template?: NoteTemplate) {
-  const destination = note.value?.folder ?? folder.value?.id ?? ''
+  const destination = archiveRoot.value ? '' : note.value?.folder ?? folder.value?.id ?? ''
   if (template && !templates.value.includes(template)) return
   const item = template ? fromTemplate(template, destination) : newNote(destination, undefined, defaultCover.value)
   if (template && !fits(JSON.stringify(item))) {
@@ -691,8 +731,29 @@ async function exportDocument(format: 'md' | 'pdf', confirmed = false) {
 function duplicate(n: Note) {
   const now = new Date()
   const item = { ...JSON.parse(JSON.stringify(n)), id: crypto.randomUUID(), day: undefined, folderOrder: undefined,
+    archived: undefined, folder: archiveRoot.value ? '' : n.folder,
     title: label(n) + ' 副本', star: false, readOnly: false, changed: now.getTime(), createdDay: dayKey(now), editDays: undefined }
   add(item, false)
+}
+function setArchived(entry: Note | FolderPath, archived: boolean) {
+  const item = 'body' in entry ? entry : book.folders.find(f => f.id === entry.id)
+  if (!item) return
+  if (archived) {
+    const wasArchived = inArchive.value
+    item.archived = true
+    if (!unlocked.value && book.notes.some(n => n.id === book.current && isArchived(n))) book.current = ''
+    if (peer.value && isArchived(peer.value)) peerId.value = ''
+    if (!wasArchived && inArchive.value) {
+      if (note.value && peer.value) closePane(note.value)
+      else show('archive')
+    }
+  } else {
+    delete item.archived
+    if (!unlocked.value) revealFolder('body' in item ? item.folder : item.id)
+  }
+  save().then(ok => {
+    if (ok) notify(archived ? '已移到「归档」' : '已恢复到原位置')
+  })
 }
 function trash(n: Note) {
   const scope = unlocked.value ?? book
@@ -705,7 +766,7 @@ function trash(n: Note) {
   }
   n.deleted = true
   if (!unlocked.value) book.current = ''
-  show(unlocked.value ? 'private' : 'f:' + n.folder)
+  show(isArchived(n) ? 'archive' : unlocked.value ? 'private' : 'f:' + n.folder)
   save()
 }
 function restore(n: Note) {
@@ -898,6 +959,20 @@ function folderDrop(event: DragEvent, id: string | null) {
   }
 }
 const folderDrag = ref<{ from: string; over?: string; edge?: FolderDrop }>()
+const archiveDrag = computed(() => {
+  const drag = noteDrag.value
+  if (drag) return !drag.splitOnly && live.value.includes(drag.item) && !isArchived(drag.item) ? drag.item : undefined
+  if (folderDrag.value && !unlocked.value) return byId.value.get(folderDrag.value.from)
+})
+function dropArchive(event: DragEvent) {
+  const entry = archiveDrag.value
+  if (!entry) return
+  event.preventDefault()
+  if (event.type !== 'drop') return
+  endNoteDrag()
+  folderDrag.value = undefined
+  setArchived(entry, true)
+}
 function startFolderDrag(event: DragEvent, id: string) {
   event.dataTransfer!.effectAllowed = 'move'
   folderDrag.value = { from: id }
@@ -1011,6 +1086,7 @@ onMounted(() => {
   window.addEventListener('keydown', activity)
   window.addEventListener('pointerdown', activity)
   window.addEventListener('resize', resize)
+  if (localEdition) window.addEventListener('blur', lock)
 })
 onUnmounted(() => {
   stopDragAssist()
@@ -1020,6 +1096,7 @@ onUnmounted(() => {
   window.removeEventListener('keydown', activity)
   window.removeEventListener('pointerdown', activity)
   window.removeEventListener('resize', resize)
+  if (localEdition) window.removeEventListener('blur', lock)
 })
 onWidget(({ action, id }) => {
   if (busy.value) return
@@ -1055,8 +1132,10 @@ onWidget(({ action, id }) => {
       <div class="library-body" @dragenter.capture="trackNoteDrag" @dragover.capture="trackNoteDrag" @dragleave="leaveDragArea">
         <GlassTrack class="links" aria-label="笔记导航">
           <button v-for="d in destinations" :key="d.id" :aria-pressed="section === d.id"
+            :class="{ 'archive-target': d.id === 'archive' && archiveDrag }"
+            @dragover="d.id === 'archive' && dropArchive($event)" @drop="d.id === 'archive' && dropArchive($event)"
             @click="d.id === 'daily' ? daily() : d.id === 'graph' ? openGraph() : show(d.id)">
-            <I :name="d.icon" :style="{ color: d.color }" />{{ d.name }}
+            <I :name="d.icon" :style="{ color: d.color }" />{{ unlocked && d.id === 'archive' ? '加密文件夹 · 归档' : d.name }}
           </button>
         </GlassTrack>
         <div class="r subhead">
@@ -1075,7 +1154,7 @@ onWidget(({ action, id }) => {
                 <I :name="expanded.has(row.id) ? 'down' : 'right'" :size="15" />
               </button>
               <button class="r sp" :aria-label="row.label" :aria-pressed="section === row.id" @click="toggleFolder(row.id, true)"
-                :draggable="!!row.key && book.folders.length > 1"
+                :draggable="!!row.key"
                 @dragstart="row.key && startFolderDrag($event, row.key)">
                 <I v-if="row.key !== null" name="folder" class="blue" />
                 <LockKeyholeOpen v-else-if="unlocked" :size="17" class="blue" />
@@ -1128,6 +1207,10 @@ onWidget(({ action, id }) => {
           <button title="前进" :disabled="cursor === trail.length - 1" @click="travel(1)"><I name="right" :size="16" /></button>
         </GlassTrack>
         <div class="r sp crumbs">
+          <template v-if="inArchive && (note || folder)">
+            <button class="cut" @click="show('archive')">归档</button>
+            <I name="right" :size="13" />
+          </template>
           <template v-for="part in crumbs" :key="part.id">
             <button class="cut" @click="show('f:' + part.id)">{{ folderLabel(part.name) }}</button>
             <I name="right" :size="13" />
@@ -1183,12 +1266,14 @@ onWidget(({ action, id }) => {
           <button class="square" title="更多操作" popovertarget="options"><I name="more" :size="20" /></button>
           <div id="options" class="menu-panel options" popover @keydown="menuKey" @click="closePopup">
             <button @click="writer?.find?.open(!note.readOnly)"><I name="search" />{{ note.readOnly ? '查找' : '查找与替换' }}</button>
-            <button @click="ask('移动到', note)"><I name="folder" />移动到</button>
+            <button v-if="!inArchive" @click="ask('移动到', note)"><I name="folder" />移动到</button>
+            <button v-if="archiveRoot" @click="show('f:' + archiveRoot.id)"><I name="archive" />查看归档文件夹</button>
+            <button v-else @click="setArchived(note, !note.archived)"><I name="archive" />{{ note.archived ? '取消归档' : '归档文档' }}</button>
             <button @click="duplicate(note)"><I name="copy" />创建副本</button>
             <button @click="openGraph(true)"><I name="graph" />局部关系图</button>
             <button @click="ask('保存为模板', note)"><BookTemplate :size="18" />保存为模板</button>
             <button :disabled="exporting" @click="exportDocument('md')"><FileText :size="18" />导出为 Markdown</button>
-            <button :disabled="exporting" @click="exportDocument('pdf')"><FileDown :size="18" />导出为 PDF</button>
+            <button v-if="!localEdition" :disabled="exporting" @click="exportDocument('pdf')"><FileDown :size="18" />导出为 PDF</button>
             <button class="danger" @click="trash(note)"><I name="trash" />移到最近删除</button>
           </div>
           <div v-if="!note.readOnly" id="appearance" popover class="menu-panel appearance" @keydown="menuKey">
@@ -1217,7 +1302,7 @@ onWidget(({ action, id }) => {
                 <button v-for="font in fontStyles" :key="font" :data-font="font"
                   :aria-pressed="(note.font || '默认') === font" @click="update(note, { font })">{{ font }}</button>
               </GlassTrack>
-              <SystemFontPicker label="文档系统字体" placeholder="系统字体"
+              <SystemFontPicker v-if="!localEdition" label="文档系统字体" placeholder="系统字体"
                 :value="customFont" :fonts="fonts" @load="loadFonts"
                 @choose="update(note, { font: $event })" />
             </div>
@@ -1244,8 +1329,8 @@ onWidget(({ action, id }) => {
         <NotePage v-for="(item, i) in panes" :key="(unlocked ? 'private:' : '') + item.id" ref="pages"
           v-show="!focusMode || item === note" :focus-mode="focusMode" :note="item" :notes="live" :selected="item === note"
           :encrypted="!!unlocked" :side="peer && !focusMode ? (stacked ? ['上', '下'] : ['左', '右'])[i] : undefined"
-          :font-family="fontFamily(item)" :font-size="noteFontSize(item.fontSize, defaultSize)"
-          :room-for="roomFor" :callouts="callouts" :default-cover="defaultCover" :auto-complete="autoComplete && !unlocked"
+          :font-family="fontFamily(item)" :font-size="noteFontSize(item.fontSize, defaultSize)" :spellcheck="spellcheck"
+          :outline-ruler="outlineRuler" :room-for="roomFor" :callouts="callouts" :default-cover="defaultCover" :auto-complete="autoComplete && !unlocked"
           @activate="activate(item)" @close="closePane(item)" @drag-pane="startNoteDrag($event, item, true)" @change="update(item, $event)"
           @open="show" @daily="daily" @tag="showTag" @notify="notify" @child="add" />
         <div v-if="peer && !focusMode" role="separator" :aria-label="stacked ? '调整分栏高度' : '调整并排宽度'"
@@ -1259,16 +1344,20 @@ onWidget(({ action, id }) => {
         <section class="collection">
           <div class="r collection-head">
             <h1 class="sp cut">{{ heading }}</h1>
-            <template v-if="folder?.id">
+            <button v-if="archiveRoot" class="btn" :title="'恢复「' + archiveRoot.name + '」及其内容'" @click="setArchived(archiveRoot, false)">
+              <I name="undo" :size="16" />{{ folder === archiveRoot ? '恢复文件夹' : '恢复上级文件夹' }}
+            </button>
+            <template v-else-if="folder?.id">
               <button class="square" title="新建子文件夹" @click="ask('新建子文件夹', undefined, folder.id)"><FolderPlus :size="18" /></button>
               <button class="square" title="重命名文件夹" @click="ask('重命名文件夹')"><I name="edit" /></button>
+              <button class="square" title="归档文件夹" @click="setArchived(folder, true)"><I name="archive" /></button>
               <button class="square" title="删除文件夹" @click="ask('删除文件夹')"><I name="trash" /></button>
             </template>
             <template v-if="section !== 'tasks' && section !== 'trash'">
               <label v-if="section !== 'search'" class="r finder">
                 <I name="search" :size="16" />
                 <input :key="current.position" ref="listSearch" v-model="current.filter" aria-label="搜索当前列表"
-                  :placeholder="folder || unlocked ? '搜索此文件夹' : '搜索标题、正文或标签'"
+                  :placeholder="inArchive ? '搜索归档' : folder || unlocked ? '搜索此文件夹' : '搜索标题、正文或标签'"
                   @keydown.enter="!$event.isComposing && matches[0] && show(matches[0].id)" />
                 <button v-if="current.filter" title="清除筛选" @mousedown.prevent @click="current.filter = ''; listSearch?.focus()">
                   <I name="close" :size="14" />
@@ -1280,11 +1369,11 @@ onWidget(({ action, id }) => {
                 <ArrowDownWideNarrow v-else :size="16" />
                 {{ sortMode === 'manual' ? '手动排序' : sortMode === 'oldest' ? '最早在前' : '最新在前' }}
               </button>
-              <GlassTrack class="viewtoggle" aria-label="文档布局">
+              <GlassTrack v-if="!inArchive" class="viewtoggle" aria-label="文档布局">
                 <button title="卡片" :aria-pressed="grid" @click="grid = true"><I name="grid" :size="16" /></button>
                 <button title="列表" :aria-pressed="!grid" @click="grid = false"><I name="list" :size="16" /></button>
               </GlassTrack>
-              <button class="btn primary" @click="create"><I name="plus" :size="16" />新建</button>
+              <button v-if="!inArchive" class="btn primary" @click="create"><I name="plus" :size="16" />新建</button>
             </template>
           </div>
           <div v-if="(section === 'all' || section === 'private') && tagNames.length" class="note-tags tag-filters" role="group" aria-label="按标签筛选">
@@ -1306,6 +1395,29 @@ onWidget(({ action, id }) => {
             <FolderLock :size="42" :stroke-width="1.4" />
             <p>这里还没有加密文档</p>
             <button class="blue" @click="create">新建加密文档</button>
+          </div>
+          <div v-else-if="inArchive" class="archive-list">
+            <div v-for="f in archiveFolders" :key="f.id" class="r removed">
+              <button class="r sp archive-entry" :title="folderPath(f)" @click="show('f:' + f.id)">
+                <I name="folder" class="blue" :size="21" />
+                <span class="cut">{{ folderLabel(f.name) }}</span>
+                <small v-if="f.parent && (!folder || keyword)" class="cut">{{ f.ancestors.map(a => folderLabel(a.name)).join(' / ') }}</small>
+                <I name="right" :size="14" />
+              </button>
+              <button v-if="archiveRoots.get(f.id) === f" class="blue" @click="setArchived(f, false)">恢复</button>
+            </div>
+            <div v-for="row in matches" :key="row.id" class="r removed">
+              <button class="r sp archive-entry" :title="label(row)" @click="show(row.id)">
+                <I :name="row.day ? 'calendar' : 'file'" :size="21" />
+                <span class="cut">{{ label(row) }}</span>
+                <small v-if="!unlocked" class="cut">{{ folderPath(byId.get(row.folder) ?? otherFolder) }}</small>
+              </button>
+              <small>{{ formatDate.format(row.changed) }}</small>
+              <button v-if="unlocked || !archiveRoots.has(row.folder)" class="blue" @click="setArchived(row, false)">恢复</button>
+            </div>
+            <p v-if="!archiveFolders.length && !matches.length" class="vacant">
+              {{ keyword ? '没有匹配的归档' : folder ? '此文件夹为空' : unlocked ? '暂无归档的加密文档' : '暂无归档。可将文档或文件夹拖到左侧「归档」。' }}
+            </p>
           </div>
           <p v-else-if="!matches.length" class="vacant">{{ keyword || activeTag ? '没有匹配的文档' : '暂无文档' }}</p>
           <div v-else-if="section === 'trash'">
