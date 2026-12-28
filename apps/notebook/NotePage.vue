@@ -9,12 +9,13 @@ import { cover, covers, extendCover } from './art'
 import type { CalloutStyle } from './callouts'
 import I from './NoteIcon.vue'
 import Writer from './Writer.vue'
+import OutlineRuler from './OutlineRuler.vue'
 import { trackPosition } from './readingPosition'
 
 const props = defineProps<{
   note: Note; notes: Note[]; selected: boolean; encrypted: boolean; focusMode: boolean; side?: string
   fontFamily?: string; fontSize: number; roomFor: (src: string) => boolean
-  callouts: CalloutStyle[]; defaultCover: string; autoComplete: boolean
+  callouts: CalloutStyle[]; defaultCover: string; autoComplete: boolean; spellcheck: boolean; outlineRuler: boolean
 }>()
 const emit = defineEmits<{
   activate: []; close: []; dragPane: [event: DragEvent]; change: [patch: Partial<Note>]; daily: [day?: string]
@@ -26,6 +27,7 @@ const backlinks = computed(() => props.notes.filter(n => n !== props.note && ref
 const title = ref<HTMLTextAreaElement>()
 const writer = ref<InstanceType<typeof Writer>>()
 const scroll = ref<HTMLElement>()
+const scrollId = 'note-scroll-' + props.note.id
 let tracking: ReturnType<typeof trackPosition> | undefined
 onMounted(() => {
   tracking = trackPosition(props, scroll.value!, title.value!, writer.value!.getEditor())
@@ -33,7 +35,8 @@ onMounted(() => {
 onBeforeUnmount(() => tracking?.stop())
 const coverFrame = ref<HTMLButtonElement>()
 const paperWash = ref<HTMLCanvasElement>()
-watch([coverFrame, paperWash], ([frame, canvas], _, onCleanup) => {
+// The toolbar can move the cover without changing its dimensions.
+watch([coverFrame, paperWash, () => props.focusMode, () => props.side], ([frame, canvas], _, onCleanup) => {
   if (frame && canvas && scroll.value) onCleanup(extendCover(frame, canvas, scroll.value))
 }, { flush: 'post' })
 defineExpose({ id: props.note.id, title, writer, preserveLine: () => tracking?.preserveLine(), navigate: () => tracking?.navigate() })
@@ -43,7 +46,7 @@ defineExpose({ id: props.note.id, title, writer, preserveLine: () => tracking?.p
   <div class="note-pane" :class="{ selected, 'read-only': note.readOnly }" :data-paper="paper">
     <template v-if="paper === '随封面' && noteCover">
       <img class="paper-tint" :src="noteCover" alt="" draggable="false" />
-      <canvas v-if="!focusMode" ref="paperWash" class="paper-wash" aria-hidden="true"></canvas>
+      <canvas ref="paperWash" class="paper-wash" aria-hidden="true"></canvas>
     </template>
     <div v-if="side" class="pane-bar r">
       <button class="r sp" :title="'切换' + side + '侧文档'" popovertarget="split-picker" draggable="true"
@@ -54,7 +57,7 @@ defineExpose({ id: props.note.id, title, writer, preserveLine: () => tracking?.p
       </button>
       <button class="square" :title="'关闭' + side + '侧文档'" @click="emit('close')"><X :size="15" /></button>
     </div>
-    <div ref="scroll" class="page-scroll" @pointerdown.capture="emit('activate')" @focusin.capture="emit('activate')">
+    <div :id="scrollId" ref="scroll" class="page-scroll" @pointerdown.capture="emit('activate')" @focusin.capture="emit('activate')">
       <article :class="{ wide: note.wide ?? true }">
         <div v-if="note.day && !focusMode" class="r journal">
           <DatePicker :model-value="note.day" @update:model-value="emit('daily', $event)" />
@@ -64,21 +67,21 @@ defineExpose({ id: props.note.id, title, writer, preserveLine: () => tracking?.p
             <button title="后一天" @click="emit('daily', offset(note.day, 1))"><I name="right" :size="15" /></button>
           </GlassTrack>
         </div>
-        <button v-if="noteCover && !focusMode" ref="coverFrame" class="hero-cover" :disabled="note.readOnly"
-          :title="note.readOnly ? undefined : '更换封面'" popovertarget="appearance">
+        <button v-if="noteCover" ref="coverFrame" class="hero-cover" :disabled="note.readOnly || focusMode"
+          :title="note.readOnly || focusMode ? undefined : '更换封面'" popovertarget="appearance">
           <span class="cover-window">
             <img :src="noteCover" :data-cover="note.cover && note.cover in covers ? note.cover : undefined" alt="" />
           </span>
         </button>
         <div :data-font="note.font" :style="{ fontFamily, '--note-scale': fontSize / fontSizes.base }">
-          <textarea ref="title" class="document-title" :value="note.title" :readonly="note.readOnly" rows="1" aria-label="文档标题" placeholder="无标题文档"
+          <textarea ref="title" class="document-title" :value="note.title" :readonly="note.readOnly" :spellcheck="spellcheck" rows="1" aria-label="文档标题" placeholder="无标题文档"
             @input="emit('change', { title: ($event.target as HTMLTextAreaElement).value })"
             @keydown.enter="!note.readOnly && !$event.isComposing && ($event.preventDefault(), writer?.focus())" />
           <div v-if="note.tags?.length && !focusMode" class="note-tags" role="group" aria-label="文档标签">
             <button v-for="tag in note.tags" :key="tag" class="tag-chip cut" @click="emit('tag', tag)">#{{ tag }}</button>
           </div>
           <Writer ref="writer" :note="note" :notes="notes" :selected="selected" :room-for="roomFor" :callouts="callouts" :default-cover="defaultCover"
-            :encrypted="encrypted" :auto-complete="autoComplete" @change="emit('change', { body: $event })"
+            :encrypted="encrypted" :spellcheck="spellcheck" :auto-complete="autoComplete" @change="emit('change', { body: $event })"
             @open="emit('open', $event)" @notify="emit('notify', $event)" @child="emit('child', $event)" />
         </div>
         <div v-if="!focusMode && backlinks.length" class="references">
@@ -87,5 +90,7 @@ defineExpose({ id: props.note.id, title, writer, preserveLine: () => tracking?.p
         </div>
       </article>
     </div>
+    <OutlineRuler v-if="outlineRuler && scroll" :scroll="scroll" :title="label(note)"
+      @activate="emit('activate'); tracking?.navigate()" />
   </div>
 </template>

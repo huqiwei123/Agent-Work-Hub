@@ -16,6 +16,8 @@ type Settings = {
   notebookFont?: string
   notebookFontSize?: number
   notebookAutoComplete?: boolean
+  notebookSpellcheck?: boolean
+  notebookOutlineRuler?: boolean
   notebookCover?: string
   notebookCallouts?: { name: string; color: string; image?: string }[]
 }
@@ -38,6 +40,8 @@ function preferences(info: AppInfo, settings: Settings): Settings {
     if (typeof settings.notebookFont === 'string') result.notebookFont = settings.notebookFont
     if (typeof settings.notebookFontSize === 'number') result.notebookFontSize = noteFontSize(settings.notebookFontSize)
     if (typeof settings.notebookAutoComplete === 'boolean') result.notebookAutoComplete = settings.notebookAutoComplete
+    if (typeof settings.notebookSpellcheck === 'boolean') result.notebookSpellcheck = settings.notebookSpellcheck
+    if (typeof settings.notebookOutlineRuler === 'boolean') result.notebookOutlineRuler = settings.notebookOutlineRuler
     if (typeof settings.notebookCover === 'string') result.notebookCover = settings.notebookCover
     if (Array.isArray(settings.notebookCallouts)) result.notebookCallouts = settings.notebookCallouts.map(item => {
       if (typeof item?.name !== 'string' || typeof item.color !== 'string' || !/^#[a-f\d]{6}$/i.test(item.color) ||

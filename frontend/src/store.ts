@@ -169,6 +169,8 @@ export const useHub = defineStore('hub', () => {
   const date = ref(today.value),
     timelineFolded = ref({ home: false, plan: false }),
     notebookAutoComplete = ref(false),
+    notebookSpellcheck = ref(false),
+    notebookOutlineRuler = ref(false),
     notebookCover = ref<keyof typeof covers | ''>('ink'),
     notebookFont = ref(''),
     notebookFontSize = ref(fontSizes.base),
@@ -298,6 +300,8 @@ export const useHub = defineStore('hub', () => {
   window.addEventListener('online', () => void call('syncWake').catch(fail))
   function loadNotebookSettings(settings: Record<string, any>) {
     notebookAutoComplete.value = settings.notebookAutoComplete === true
+    notebookSpellcheck.value = settings.notebookSpellcheck === true
+    notebookOutlineRuler.value = settings.notebookOutlineRuler === true
     notebookCover.value = settings.notebookCover === '' || Object.hasOwn(covers, settings.notebookCover) ? settings.notebookCover : 'ink'
     notebookFont.value = typeof settings.notebookFont === 'string' ? settings.notebookFont : ''
     notebookFontSize.value = noteFontSize(settings.notebookFontSize)
@@ -685,6 +689,8 @@ export const useHub = defineStore('hub', () => {
     date,
     timelineFolded,
     notebookAutoComplete,
+    notebookSpellcheck,
+    notebookOutlineRuler,
     notebookCover,
     noteFileId,
     notebookFont,

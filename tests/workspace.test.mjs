@@ -199,8 +199,8 @@ test('notebook backups show names in 2.0 and restore original folder IDs, hierar
     id: String(i), folder: id, title: '笔记 📓 ' + i, body: { type: 'doc' }, deleted: i === 2, changed: i,
   }))
   const book = [{ notes, folders, current: '0', folderSort: { 'f:b': 'oldest' }, encrypted: { ciphertext: 'unchanged' } }]
-  const prefs = { notebookFont: '苹方', notebookFontSize: 18, notebookCover: '', notebookAutoComplete: false,
-    notebookCallouts: [{ name: '提示', color: '#123456' }] }
+  const prefs = { notebookFont: '苹方', notebookFontSize: 18, notebookCover: '', notebookAutoComplete: false, notebookSpellcheck: true,
+    notebookOutlineRuler: false, notebookCallouts: [{ name: '提示', color: '#123456' }] }
   source.w.settings({ ...prefs, name: 'private-user-name' })
   source.w.storage('notebook', true, book)
   const file = join(source.root, 'book.awhbackup')

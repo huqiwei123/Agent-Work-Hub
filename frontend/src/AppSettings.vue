@@ -38,7 +38,8 @@ async function setFontSize(size: number) {
     s.fail(e)
   }
 }
-async function setNotebook(patch: { notebookAutoComplete?: boolean; notebookFont?: string; notebookCover?: typeof s.notebookCover }) {
+async function setNotebook(patch: Partial<Pick<typeof s,
+  'notebookAutoComplete' | 'notebookSpellcheck' | 'notebookOutlineRuler' | 'notebookFont' | 'notebookCover'>>) {
   busy.value = true
   try {
     await s.saveSettings(patch)
@@ -116,6 +117,16 @@ onUnmounted(() => { s.configAppId = '' })
         <FontSize v-model="fontSize" label="笔记默认字号" reset="还原" :can-reset="fontSize !== fontSizes.base"
           @commit="setFontSize(fontSize)" @reset="setFontSize(fontSizes.base)" />
       </div>
+      <label v-if="app.builtin && app.id === 'notebook'" class="setting">
+        <span>拼写检查<small>在笔记标题和正文中标出可能的拼写错误。</small></span>
+        <input type="checkbox" role="switch" aria-label="拼写检查" :checked="s.notebookSpellcheck"
+          @change="setNotebook({ notebookSpellcheck: ($event.target as HTMLInputElement).checked })" />
+      </label>
+      <label v-if="app.builtin && app.id === 'notebook'" class="setting">
+        <span>滚动大纲尺<small>悬停在正文右侧的刻度上查看章节。关闭后使用普通滚动条，不影响侧栏大纲。</small></span>
+        <input type="checkbox" role="switch" aria-label="滚动大纲尺" :checked="s.notebookOutlineRuler"
+          @change="setNotebook({ notebookOutlineRuler: ($event.target as HTMLInputElement).checked })" />
+      </label>
       <div v-if="app.builtin && app.id === 'notebook'" class="setting">
         <span>AI 行内补全<small>自动模式会在停笔后将光标附近的文字发送给默认模型。</small></span>
         <GlassTrack class="segments" aria-label="AI 行内补全">

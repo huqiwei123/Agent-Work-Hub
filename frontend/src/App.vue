@@ -89,11 +89,13 @@ function go(id: string) {
 }
 function sendNotebookSettings() {
   return call('tell', 'notebook', 'notebook-settings', {
-    autoComplete: s.notebookAutoComplete, font: s.notebookFont, fontSize: s.notebookFontSize,
+    autoComplete: s.notebookAutoComplete, spellcheck: s.notebookSpellcheck, outlineRuler: s.notebookOutlineRuler,
+    font: s.notebookFont, fontSize: s.notebookFontSize,
     callouts: s.notebookCallouts, cover: s.notebookCover, sidebarWidth: Number(localStorage.getItem('awh:notebookSidebarWidth')),
   })
 }
-watch([() => s.notebookFont, () => s.notebookFontSize, () => s.notebookAutoComplete, () => s.notebookCallouts, () => s.notebookCover], () => {
+watch([() => s.notebookFont, () => s.notebookFontSize, () => s.notebookAutoComplete, () => s.notebookSpellcheck,
+  () => s.notebookOutlineRuler, () => s.notebookCallouts, () => s.notebookCover], () => {
   if (s.tabs.includes('notebook') && s.find('notebook')?.builtin) void sendNotebookSettings().catch(s.fail)
 })
 async function openApp(id: string) {

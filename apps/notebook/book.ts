@@ -22,10 +22,11 @@ export type Note = {
   createdDay?: string
   editDays?: string[]
   deleted?: boolean
+  archived?: boolean
   changed: number
 }
 export type NoteTemplate = Pick<Note, 'id' | 'title' | 'body' | 'cover' | 'paper' | 'font' | 'fontSize' | 'wide' | 'tags' | 'calloutStyles'> & { name: string }
-export type Folder = { id: string; name: string; parent?: string }
+export type Folder = { id: string; name: string; parent?: string; archived?: boolean }
 export type FolderPath = Folder & { ancestors: Folder[] }
 export type FolderDrop = 'before' | 'inside' | 'after'
 export type Book = {
