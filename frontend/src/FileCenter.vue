@@ -134,9 +134,15 @@ async function load(focus?: Source) {
   notice.value = ''
   try {
     files.value = await call('files')
-    const id = focus?.id ?? current.value?.id
+    const attachment = !props.picker && s.noteFileId
+    const id = attachment || focus?.id || current.value?.id
     const file = files.value.find(f => f.id === id)
     await show(file)
+    if (attachment) {
+      s.noteFileId = ''
+      if (!file) notice.value = '附件已从文件中心删除。'
+      return
+    }
     if (!focus) return
     if (file) await reference(file)
     if (!focus.id) notice.value = '旧版引用已失效，请上传文件并重新选择。'

@@ -2,7 +2,48 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { firstBook, folderTree, label, moveFolder, newNote, plain, readBook, references, removeFolder, reorderNotes, tasks } from '../apps/notebook/book.ts'
 import { notebookStorage, unlockFolder } from '../apps/notebook/privateFolder.ts'
-import { annualReview } from '../apps/notebook/annual.ts'
+import { annualReview, wallGrid } from '../apps/notebook/annual.ts'
+import { splitEdge } from '../packages/ui/splitEdge.ts'
+import { countCharacters } from '../apps/notebook/statistics.ts'
+
+test('正文字数忽略空白，标点、英文和非 BMP 字符各计一字', () => {
+  assert.equal(countCharacters(' 甲\t乙　A 1。\n🌊𠮷'), 7)
+  assert.equal(countCharacters(' \t\n'), 0)
+})
+
+test('笔记与工作台标签页按相对距离分栏，中间、越界和无尺寸区域不分栏', () => {
+  const box = { x: 180, y: 60, width: 800, height: 400 }
+  const at = (clientX, clientY) => splitEdge({ clientX, clientY }, box)
+  assert.equal(at(380, 260), 'left')
+  assert.equal(at(780, 260), 'right')
+  assert.equal(at(580, 160), 'top')
+  assert.equal(at(580, 360), 'bottom')
+  assert.equal(at(240, 110), 'left')
+  assert.equal(at(580, 260), undefined)
+  assert.equal(at(179, 260), undefined)
+  assert.equal(splitEdge({ clientX: 180, clientY: 60 }, { ...box, width: 0 }), undefined)
+})
+
+test('年度卡片墙按视口取行，快速跳转和缩放都能看到最后一张卡', () => {
+  const count = 10_003
+  for (const width of [320, 960, 1920]) {
+    const height = 720
+    const grid = wallGrid(count, width, height)
+    const { cols, step, top, fullHeight } = grid
+    assert.equal(grid.range(grid.rowAt(0)).start, 0)
+    for (const offset of [0, 60, fullHeight / 2, fullHeight - height, fullHeight * 2]) {
+      const { start, end } = grid.range(grid.rowAt(offset))
+      const y = Math.min(offset, fullHeight - height)
+      assert.ok(start === 0 || top + start / cols * step <= y)
+      assert.ok(end === count || top + end / cols * step >= y + height)
+      assert.ok(end > start && end - start <= (Math.ceil(height / step) + 5) * cols)
+    }
+    assert.equal(grid.range(grid.rowAt(fullHeight - height)).end, count)
+  }
+  const small = wallGrid(3, 960, 720)
+  assert.equal(small.fullHeight, 720)
+  assert.deepEqual(small.range(0), { start: 0, end: 3 })
+})
 
 test('年度笔记按日记日期或本地编辑日期归档，汇总封面和分栏图片，排除最近删除', () => {
   const journal = newNote('', '2025-12-31')
@@ -105,7 +146,9 @@ test('加密文件夹只持久化密文，保留图文、子页面和回收站�
   note.cover = 'data:image/webp;base64,personalCover'
   child.deleted = true
   note.body.content.push({ type: 'card', attrs: { id: child.id } }, { type: 'photo', attrs: { src: 'personalPhoto' } })
+  note.readOnly = true
   folder.notes.push(note, child)
+  folder.recentIds = [note.id]
   await store.save(folder)
   const first = book.encrypted
   note.title = '新的私人计划'
@@ -114,7 +157,9 @@ test('加密文件夹只持久化密文，保留图文、子页面和回收站�
   for (const field of [pass, note.title, note.cover, note.id, child.id, 'personalPhoto']) assert.ok(!saved.includes(field))
   assert.notEqual(first.iv, book.encrypted.iv)
   const encrypted = JSON.parse(saved).encrypted
-  assert.deepEqual((await unlockFolder(pass, encrypted)).notes, JSON.parse(JSON.stringify(folder.notes)))
+  const reopened = await unlockFolder(pass, encrypted)
+  assert.deepEqual(reopened.notes, JSON.parse(JSON.stringify(folder.notes)))
+  assert.deepEqual(reopened.recentIds, [note.id])
   await assert.rejects(unlockFolder('wrong', encrypted), /不正确/)
   await assert.rejects(unlockFolder(pass, { ...encrypted, iv: first.iv }), /损坏/)
   await assert.rejects(unlockFolder(pass, { ...encrypted, version: 2 }), /损坏/)
@@ -126,6 +171,7 @@ test('移动文档在一次写入中完成，保存失败时保留来源，普�
   const folder = await unlockFolder(pass)
   const note = book.notes[0]
   note.folderOrder = 2
+  book.recentIds = book.notes.map(n => n.id)
   let saved
   let fail = true
   const store = notebookStorage(book, async rows => {
@@ -134,6 +180,7 @@ test('移动文档在一次写入中完成，保存失败时保留来源，普�
     return true
   })
   await assert.rejects(store.transfer(folder, note), /保留/)
+  assert.equal(book.recentIds[0], note.id)
   assert.equal(book.notes[0], note)
   assert.equal(folder.notes.length, 0)
   fail = false

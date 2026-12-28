@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, watch, ref, nextTick } from 'vue'
 import I from '../../packages/ui/Icon.vue'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
+import { splitEdge, type SplitEdge } from '../../packages/ui/splitEdge'
 import WindowControls from './WindowControls.vue'
 import Home from './Home.vue'
 import WidgetBoard from './WidgetBoard.vue'
@@ -16,7 +17,7 @@ import Preferences from './Preferences.vue'
 import UserAvatar from './UserAvatar.vue'
 import Wallpaper from './Wallpaper.vue'
 import { backgrounds } from './backgrounds'
-import { useHub, call, icon, type SplitEdge } from './store'
+import { useHub, call, icon } from './store'
 import { dayKey } from '../../packages/shared/model'
 import { feedId } from '../../packages/shared/feed'
 import { clock, complete, scheduled } from '../../packages/shared/routine'
@@ -119,13 +120,12 @@ type TabPoint = Pick<PointerEvent, 'clientX' | 'clientY'>
 function previewTabDrop(e: TabPoint, id: string): SplitEdge | 'detach' | undefined {
   const area = host.value ?? work.value
   if (!area) return
-  const { x, y, width, height } = area.getBoundingClientRect()
-  const u = (e.clientX - x) / width, v = (e.clientY - y) / height
-  const distance = Math.min(u, 1 - u, v, 1 - v)
-  if (distance < 0 || distance > 0.25) return 'detach'
+  const box = area.getBoundingClientRect()
+  const side = splitEdge(e, box)
+  if (!side) return 'detach'
   if (!s.canSplitTab(id)) return
-  const side = distance === u ? 'left' : distance === 1 - u ? 'right' : distance === v ? 'top' : 'bottom'
   if (edge !== side) {
+    const { x, y, width, height } = box
     const horizontal = side === 'left' || side === 'right'
     const ratio = s.pair?.axis === (horizontal ? 'x' : 'y') ? s.pair.ratio : 0.5
     const dx = side === 'right' ? width * ratio : 0

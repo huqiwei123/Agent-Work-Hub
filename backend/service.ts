@@ -231,6 +231,8 @@ function handle(action: string, args: any[]) {
       return sync.preview(id)
     case 'syncRun':
       return sync.run(id, data)
+    case 'syncPull':
+      return sync.pull()
     case 'syncRestoreApps':
       return sync.restoreApps(id)
     case 'syncRestore':
@@ -239,6 +241,8 @@ function handle(action: string, args: any[]) {
       return sync.importPackage(id)
     case 'files':
       return library.list()
+    case 'noteMedia':
+      return library.mediaChunk(id, data)
     case 'fileInfo':
       return library.info(id)
     case 'readChatFile':

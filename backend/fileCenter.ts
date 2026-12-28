@@ -5,6 +5,10 @@ import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'nod
 import { DatabaseSync } from 'node:sqlite'
 import { attachmentImageLimit, contextLimit, type ChatAttachment, type LibraryFile, type Source } from '../packages/shared/agent.ts'
 import { fileContent, fileLayout } from './fileContent.ts'
+import { videoChunkSize, videoTypes } from './appVideo.ts'
+
+const playable = new Map([...videoTypes, ['mp3', 'audio/mpeg'], ['wav', 'audio/wav'], ['flac', 'audio/flac'],
+  ['ogg', 'audio/ogg'], ['m4a', 'audio/mp4'], ['aac', 'audio/aac'], ['opus', 'audio/ogg']] as [string, string][])
 
 function regular(path: string) {
   const stat = lstatSync(path, { throwIfNoEntry: false })
@@ -86,6 +90,22 @@ export class FileCenter {
     if (!file) throw Error('文件已删除，请重新选择或移除引用')
     validName(file.name)
     return file
+  }
+
+  mediaChunk(id: string, part: number) {
+    if (!Number.isSafeInteger(part) || part < 0) return
+    try {
+      const { name, size } = this.info(id)
+      const mime = playable.get(extname(name).slice(1).toLowerCase())
+      const path = join(this.dir, id)
+      const offset = part * videoChunkSize
+      if (!mime || offset >= size || regular(path).size !== size) return
+      const bytes = Buffer.alloc(Math.min(videoChunkSize, size - offset))
+      const fd = openSync(path, 'r')
+      try {
+        if (readSync(fd, bytes, 0, bytes.length, offset) === bytes.length) return { mime, size, bytes }
+      } finally { closeSync(fd) }
+    } catch { return undefined } // Deleted or unavailable library file.
   }
 
   syncFile(id: string) {

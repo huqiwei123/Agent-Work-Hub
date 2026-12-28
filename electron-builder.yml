@@ -20,9 +20,12 @@ mac:
   artifactName: Agent-Work-Hub-${version}-mac-${arch}.${ext}
   icon: resources/icon.png
 win:
-  icon: resources/icon.png
+  # Use the multi-size ICO directly so Windows can extract the shortcut icon.
+  icon: resources/icon.ico
   signExecutable: false
 nsis:
+  installerIcon: resources/icon.ico
+  uninstallerIcon: resources/icon.ico
   artifactName: Agent-Work-Hub-${version}-win-${arch}.${ext}
   oneClick: false
   allowToChangeInstallationDirectory: true

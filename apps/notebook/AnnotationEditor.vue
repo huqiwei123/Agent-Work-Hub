@@ -34,7 +34,7 @@ function thumbnail(src: string) {
 
 function send() {
   const data: NotebookAnnotations = {
-    noteId: note.id, title: label(note),
+    noteId: note.id, title: label(note), readOnly: note.readOnly,
     entries: Array.from(entries.values(), ({ id, text, photo, comment }) =>
       ({ id, text, comment, image: photo ? thumbnail(photo) : undefined })),
   }
@@ -51,9 +51,10 @@ function sync() {
 }
 send()
 editor.on('update', sync)
-watch(() => note.title, send)
+watch(() => [note.title, note.readOnly], send)
 
 function open(id: string = crypto.randomUUID()) {
+  if (note.readOnly) return
   const current = entries.get(id)
   const entry = current ?? readAnnotations(addAnnotation(editor.state, { id, comment: '' }).doc).get(id)
   if (!entry) return
@@ -63,6 +64,7 @@ function open(id: string = crypto.randomUUID()) {
 defineExpose({ open })
 
 function save() {
+  if (note.readOnly) return
   const { id, editing, comment } = draft.value!
   const text = comment.trim()
   editor.view.dispatch(editing ? updateAnnotation(editor.state, id, text) : addAnnotation(editor.state, { id, comment: text }))
@@ -73,6 +75,7 @@ function save() {
 
 const off = window.awh.listen(({ type, payload }) => {
   if (type !== 'notebook-annotation' || payload.noteId !== note.id || document.querySelector('dialog:modal')) return
+  if (note.readOnly && payload.action !== 'jump') return
   const entry = entries.get(payload.id)
   if (!entry) return
   const { id, from, to } = entry

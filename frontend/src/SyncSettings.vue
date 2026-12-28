@@ -11,6 +11,10 @@ const state = ref<SyncStatus>()
 const options = ref({ ...syncDefaults })
 const changed = computed(() => JSON.stringify(state.value?.options) !== JSON.stringify(options.value))
 const create = ref(true), repo = ref(''), token = ref(''), secret = ref(''), repeat = ref('')
+const overwrite = ref(false)
+function restoreNotice(repository: string) {
+  return '将用 ' + repository + ' 的远端数据覆盖所选范围，删除仅本机存在的同步项。会保留本机恢复点、视频和未选内容，不上传数据或安装应用包。请先保存并关闭相关应用，选中内置应用时将重载 X 订阅。恢复后自动同步保持暂停'
+}
 const confirm = ref<InstanceType<typeof ConfirmDialog>>()
 const recovery = ref(''), keyDialog = ref<HTMLDialogElement>()
 const error = ref('')
@@ -44,14 +48,16 @@ async function act(action: string, data?: unknown) {
       const { totals, skipped, oversized } = await request('preview', options.value)
       const summary = Object.entries(totals as Record<string, {count: number; size: number}>)
         .map(([name, item]) => name + ' ' + item.count + ' 项，约 ' + describe(item.size)).join('。')
-      const note = create.value ? '将加密上传到 ' + repo.value : '将与当前工作空间双向合并，同一内容冲突时由你选择版本'
-      if (!await confirm.value?.ask(create.value ? '确认首次上传' : '确认连接并合并',
+      const pull = !create.value && overwrite.value
+      const note = pull ? restoreNotice(repo.value) : create.value ? '将加密上传到 ' + repo.value : '将与当前工作空间双向合并，同一内容冲突时由你选择版本'
+      if (!await confirm.value?.ask(pull ? '确认连接并覆盖本机' : create.value ? '确认首次上传' : '确认连接并合并',
         note + '。' + (summary || '本机暂无可同步内容') + '。视频仅保留在本机。' + (skipped ? '已排除 ' + skipped + ' 项含视频的数据。' : '') + (oversized ? oversized + ' 个文件超过 256 MiB，将留在本机。' : ''))) return
-      const result = await request(action, { create: create.value, repo: repo.value.trim(), token: token.value.trim(), secret: secret.value, options: options.value })
+      const result = await request(action, { create: create.value, pull, repo: repo.value.trim(), token: token.value.trim(), secret: secret.value, options: options.value })
       token.value = secret.value = repeat.value = ''
       recovery.value = result.recovery
       if (recovery.value) keyDialog.value?.showModal()
     } else {
+      if (action === 'pull' && !await confirm.value?.ask('从远端覆盖本机', restoreNotice(state.value!.repo) + '。')) return
       if (action === 'disconnect' && !await confirm.value?.ask('断开连接', '移除此设备保存的同步凭据。本机数据和 GitHub 仓库内容都会保留。')) return
       if (action === 'restore' && !await confirm.value?.ask('恢复此版本', '请先保存并关闭相关应用。将替换同步范围内的本机内容，随后作为一次新修改推送。')) return
       if (action === 'apply' && !await confirm.value?.ask('重新载入', '请先保存编辑。将关闭并重新打开待更新的应用，未保存的编辑会丢失。')) return
@@ -85,6 +91,7 @@ onUnmounted(window.desktop.listen(({ type, payload }) => {
         <p v-if="state.busy">待上传 {{ state.uploads }} 项 · 待下载 {{ state.downloads }} 项</p>
         <div class="flex actions">
           <button class="btn primary" @click="act('run', choices)">立即同步</button>
+          <button class="btn" :disabled="changed" :title="changed ? '请先保存同步设置' : ''" @click="act('pull')">从远端覆盖本机</button>
           <button class="btn" @click="act('configure', { options: state.options, paused: !state.paused })">{{ state.paused ? '继续同步' : '暂停自动同步' }}</button>
           <button v-if="state.delayed" class="btn" @click="act('download')">下载剩余 {{ state.delayed }} 个文件</button>
         </div>
@@ -115,7 +122,11 @@ onUnmounted(window.desktop.listen(({ type, payload }) => {
           <button class="btn" :class="{ primary: create }" @click="create = true">首次上传</button>
           <button class="btn" :class="{ primary: !create }" @click="create = false">连接已有工作空间</button>
         </div>
-        <p>{{ create ? '先在 GitHub 创建空的私有仓库，不要添加 README 或其他文件。' : '将合并到当前工作空间。若要单独恢复，请先在「工作空间」切换到空目录。' }}</p>
+        <p v-if="create">先在 GitHub 创建空的私有仓库，不要添加 README 或其他文件。</p>
+        <label v-else class="setting">
+          <span>从远端覆盖本机<small>开启后只下载，删除所选范围内仅本机存在的同步项。关闭时双向合并。</small></span>
+          <input v-model="overwrite" type="checkbox" role="switch">
+        </label>
         <div class="formgrid">
           <label>仓库<input v-model.trim="repo" placeholder="所有者/仓库名" spellcheck="false"></label>
           <label>访问令牌<input v-model="token" type="password" autocomplete="off" placeholder="仅授权该仓库的内容读写"></label>

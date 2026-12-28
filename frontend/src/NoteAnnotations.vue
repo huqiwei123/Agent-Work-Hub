@@ -22,13 +22,13 @@ function send(action: 'edit' | 'delete' | 'jump', id: string) {
   <section v-else>
     <h3 class="r">{{ annotations.title }}<span>{{ annotations.entries.length }}</span></h3>
     <p v-if="!annotations.entries.length" class="hint">
-      <MessageSquareText :size="24" />选中文字或图片后，点击工具栏或右键菜单中的「添加批注」
+      <MessageSquareText :size="24" />{{ annotations.readOnly ? '暂无批注' : '选中文字或图片后，点击工具栏或右键菜单中的「添加批注」' }}
     </p>
     <div v-for="(entry, i) in annotations.entries" :id="'annotation-' + entry.id" :key="entry.id" class="entry">
       <div class="r">
         <small>批注 {{ i + 1 }}</small>
-        <button title="编辑批注" @click="send('edit', entry.id)"><Pencil :size="14" /></button>
-        <button class="remove" title="删除批注" @blur="removing = ''" @keydown.esc="removing = ''" @click="send('delete', entry.id)">
+        <button v-if="!annotations.readOnly" title="编辑批注" @click="send('edit', entry.id)"><Pencil :size="14" /></button>
+        <button v-if="!annotations.readOnly" class="remove" title="删除批注" @blur="removing = ''" @keydown.esc="removing = ''" @click="send('delete', entry.id)">
           <template v-if="removing === entry.id">确认删除</template>
           <Trash2 v-else :size="14" />
         </button>

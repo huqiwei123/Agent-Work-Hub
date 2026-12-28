@@ -1,24 +1,34 @@
 <script setup lang="ts">
 import { useNavigation } from '../../packages/sdk/navigation'
 import { onWidget } from '../../packages/sdk/widget'
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { ArrowDownWideNarrow, ArrowUpNarrowWide, Columns2, FolderLock, FolderPlus, GripVertical, LockKeyhole, LockKeyholeOpen, Upload } from 'lucide-vue-next'
+import { computed, nextTick, onMounted, onUnmounted, provide, reactive, ref, watch } from 'vue'
+import { navigation, pinBlock } from './wiki'
+import { revealSection } from './folding'
+import { ArrowDownWideNarrow, ArrowUpNarrowWide, BookTemplate, Columns2, FileDown, FileLock2, FileText, FolderLock, FolderPlus, GripVertical, LockKeyhole, LockKeyholeOpen, Maximize, Minimize, Upload } from 'lucide-vue-next'
 import { notebookStorage, unlockFolder, type PrivateFolder } from './privateFolder'
 import { dayKey } from '../../packages/shared/model'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
+import { splitEdge, type SplitEdge } from '../../packages/ui/splitEdge'
 import SystemFontPicker from '../../packages/ui/SystemFontPicker.vue'
 import { folderTaken, folderTree, fontSizes, label, moveFolder, newNote, noteFontSize, otherFolder, plain, readBook,
-  removeFolder, reorderNotes, tasks, type Book, type FolderDrop, type FolderPath, type Note, type SavedBook } from './book'
+  removeFolder, reorderNotes, tasks, type Book, type FolderDrop, type FolderPath, type Note, type NoteTemplate, type SavedBook } from './book'
 import FontSize from './FontSize.vue'
 import NoteTags from './NoteTags.vue'
-import type { CalloutStyle } from './callouts'
+import { calloutList, type CalloutStyle } from './callouts'
+import TemplatePicker from './TemplatePicker.vue'
+import { makeTemplate, fromTemplate } from './templates'
 import { cover, covers, names, noteImage, readPhoto } from './art'
 import { notebookContent, pictureCount } from './context'
 import { assistantNote } from './assistantNote'
+import { forgetPosition } from './readingPosition'
 import { titlePageSize, type NotebookQuery, type ReadingPreview } from '../../packages/shared/agent'
 import I from './NoteIcon.vue'
 import NotePage from './NotePage.vue'
 import AnnualReview from './AnnualReview.vue'
+import NoteCalendar from './NoteCalendar.vue'
+import { recordEdit, type CalendarMode } from './calendar'
+import KnowledgeGraph from './KnowledgeGraph.vue'
+import { withLink } from './graphSuggestions'
 import './notebook.css'
 
 const props = defineProps<{ items: SavedBook[]; save: (rows: Book[]) => Promise<boolean> }>()
@@ -26,18 +36,43 @@ const book = reactive(readBook(props.items[0]))
 const storage = notebookStorage(book, props.save)
 const unlocked = ref<PrivateFolder>()
 const notes = computed(() => unlocked.value?.notes ?? book.notes)
+const templates = computed(() => (unlocked.value ?? book).templates ?? [])
 const live = computed(() => notes.value.filter(n => !n.deleted).sort((a, b) => b.changed - a.changed))
 const ordered = computed(() => book.oldestFirst ? live.value.toReversed() : live.value)
-const recent = computed(() => live.value.slice(0, 8))
+const recentLimit = 8
+function initRecent(scope: Book | PrivateFolder, current?: string) {
+  // Keep existing shortcuts on upgrade, then change the order only on visits.
+  const ids = Array.isArray(scope.recentIds) ? scope.recentIds : live.value.slice(0, recentLimit).map(n => n.id)
+  const available = new Set(live.value.map(n => n.id))
+  scope.recentIds = [...new Set(current ? [current, ...ids] : ids)].filter(id => available.has(id)).slice(0, recentLimit)
+}
+initRecent(book, book.current)
+const recent = computed(() => {
+  const ids = (unlocked.value ?? book).recentIds ?? []
+  const byId = new Map(live.value.map(item => [item.id, item]))
+  return ids.flatMap(id => byId.get(id) ?? [])
+})
+function rememberVisit(item: Note) {
+  const scope = unlocked.value ?? book
+  if (scope.recentIds?.[0] === item.id && (unlocked.value || book.current === item.id)) return
+  scope.recentIds = [item.id, ...recent.value.filter(n => n.id !== item.id).map(n => n.id)].slice(0, recentLimit)
+  if (!unlocked.value) book.current = item.id
+  save()
+}
 const destinations = [
   { id: 'all', name: '全部文档', icon: 'cards', color: '#4985ef' },
   { id: 'daily', name: '每日笔记', icon: 'calendar', color: '#e16068' },
+  { id: 'graph', name: '知识图谱', icon: 'graph', color: '#438ec6' },
+  { id: 'calendar', name: '日历视图', icon: 'calendarGrid', color: '#18a38d' },
   { id: 'annual', name: '年度笔记', icon: 'spark', color: '#9b70de' },
   { id: 'tasks', name: '任务', icon: 'tasks', color: '#23a58d' },
   { id: 'stars', name: '星标文档', icon: 'star', color: '#eaaa2b' },
 ]
 let position = 0
-const visit = (id: string) => ({ id, position: position++, filter: '', tag: '' })
+const visit = (id: string) => ({
+  id, position: position++, filter: '', tag: '', center: '', local: false,
+  date: id === 'calendar' ? dayKey() : '', mode: 'month' as CalendarMode,
+})
 const trail = ref([visit('all')])
 if (book.notes.some(n => n.id === book.current && !n.deleted)) trail.value.push(visit(book.current))
 const cursor = ref(trail.value.length - 1)
@@ -57,6 +92,7 @@ function loadFonts() {
 }
 onUnmounted(window.awh.listen(({ type, payload }) => {
   if (type === 'lock') lock()
+  if (type === 'exit-fullscreen') focusMode.value = false
   if (type === 'notebook-find') openSearch(payload === true)
   if (type === 'notebook-fonts') fonts.value = payload
   if (type === 'notebook-settings') {
@@ -69,6 +105,13 @@ onUnmounted(window.awh.listen(({ type, payload }) => {
   }
 }))
 const note = computed(() => live.value.find(n => n.id === route.value))
+const focusMode = ref(false)
+function setFocusMode(value: boolean) {
+  if (value === focusMode.value || (value && !note.value)) return
+  closePopup()
+  focusMode.value = value
+  window.awh.request('notebook-fullscreen', value)
+}
 const fontSize = computed(() => noteFontSize(note.value?.fontSize, defaultSize.value))
 const customFont = computed(() => {
   const font = note.value?.font
@@ -98,7 +141,7 @@ const crumbs = computed(() => {
 const section = computed(() => {
   if (note.value) return note.value.day ? 'daily' : ''
   if (route.value.startsWith('q:')) return 'search'
-  return ['private', 'trash', 'stars', 'tasks', 'annual'].includes(route.value) || folder.value ? route.value : 'all'
+  return ['private', 'trash', 'stars', 'tasks', 'annual', 'graph', 'calendar'].includes(route.value) || folder.value ? route.value : 'all'
 })
 const trashLabel = computed(() => unlocked.value ? '加密文件夹 · 最近删除' : '最近删除')
 const folderLabel = (name: string) => name === '加密文件夹' ? '加密文件夹（普通）' : name
@@ -181,9 +224,39 @@ const search = ref<HTMLInputElement>()
 const scroll = ref<HTMLElement>()
 const pages = ref<InstanceType<typeof NotePage>[]>([])
 const activePage = computed(() => pages.value.find(p => p.id === route.value))
+watch(focusMode, () => activePage.value?.preserveLine(), { flush: 'sync' })
 const writer = computed(() => activePage.value?.writer)
+provide(navigation, {
+  pin(source, block) {
+    if (!live.value.includes(source)) return
+    return pinBlock(source, block, pages.value.find(page => page.id === source.id)?.writer?.getEditor())
+  },
+  async follow({ id, blockId }) {
+    if (!live.value.some(n => n.id === id)) return notify('文档已删除或受保护')
+    show(id)
+    if (!blockId) return
+    await nextTick()
+    const page = pages.value.find(page => page.id === id)
+    const view = page?.writer?.getEditor().view
+    if (!view) return
+    let pos = -1
+    view.state.doc.descendants((node, at) => {
+      if (node.attrs.anchor === blockId) pos = at
+      return pos < 0 && !node.isTextblock
+    })
+    if (pos < 0) return notify('引用的内容块已删除')
+    page?.navigate()
+    revealSection(view, pos)
+    const el = view.nodeDOM(pos)
+    if (el instanceof HTMLElement) {
+      el.scrollIntoView({ block: 'center' })
+      el.animate([{ backgroundColor: 'color-mix(in srgb, var(--blue) 20%, transparent)' }, { backgroundColor: 'transparent' }], 1400)
+    }
+  },
+})
 const dialog = ref<HTMLDialogElement>()
-const modal = ref<'新建文件夹' | '新建子文件夹' | '重命名文件夹' | '删除文件夹' | '永久删除' | '移动到' | '设置文件夹密码' | '解锁加密文件夹' | '移出加密文件夹'>()
+const modal = ref<'新建文件夹' | '新建子文件夹' | '重命名文件夹' | '删除文件夹' | '永久删除' | '移动到' | '设置文件夹密码' | '解锁加密文件夹' | '移出加密文件夹' | '导出为 Markdown' | '导出为 PDF' | '保存为模板' | '新建文档'>()
+const exporting = ref(false)
 const folderParent = ref<string>()
 const password = ref('')
 const repeat = ref('')
@@ -226,9 +299,10 @@ function resizeLibrary(event: PointerEvent) {
 }
 const peerId = ref('')
 const peer = computed(() => note.value && live.value.find(n => n.id === peerId.value && n !== note.value))
-const rightActive = ref(false)
+const stacked = ref(false)
+const secondActive = ref(false)
 const panes = computed(() => !note.value ? [] : !peer.value ? [note.value]
-  : rightActive.value ? [peer.value, note.value] : [note.value, peer.value])
+  : secondActive.value ? [peer.value, note.value] : [note.value, peer.value])
 const sidebar = computed({
   get: () => peer.value ? splitLibrary.value : libraryOpen.value,
   set: value => {
@@ -247,18 +321,29 @@ function activate(item: Note) {
   if (item !== peer.value) return
   // Changing focus keeps both editors mounted and doesn't add a history entry.
   peerId.value = route.value
-  rightActive.value = !rightActive.value
+  secondActive.value = !secondActive.value
   current.value.id = item.id
-  if (!unlocked.value) book.current = item.id
+  rememberVisit(item)
 }
 function choosePane(item: Note) {
-  if (!peer.value) {
-    ratio.value = 50
-    splitLibrary.value = false
-    rightActive.value = true
-    peerId.value = route.value
+  if (peer.value) show(item.id)
+  else if (note.value) splitNote(item, note.value, 'right')
+}
+function isStacked(edge: SplitEdge) {
+  return edge === 'top' || edge === 'bottom'
+}
+function splitNote(item: Note, other: Note, edge: SplitEdge) {
+  if (item === other || !live.value.includes(item) || !live.value.includes(other)) return
+  for (const page of pages.value) page.preserveLine()
+  if (!peer.value || stacked.value !== isStacked(edge)) ratio.value = 50
+  if (!peer.value) splitLibrary.value = false
+  stacked.value = isStacked(edge)
+  if (item === peer.value) activate(item)
+  else {
+    peerId.value = other.id
+    if (item !== note.value) show(item.id)
   }
-  show(item.id)
+  secondActive.value = edge === 'right' || edge === 'bottom'
 }
 function closePane(item: Note) {
   if (item === note.value && peer.value) activate(peer.value)
@@ -269,11 +354,19 @@ function resizePanes(event: PointerEvent) {
   const divider = event.currentTarget as HTMLElement
   if (!divider.hasPointerCapture(event.pointerId)) return
   const box = divider.parentElement!.getBoundingClientRect()
-  ratio.value = Math.min(70, Math.max(30, Math.round((event.clientX - box.left) * 100 / box.width)))
+  const offset = stacked.value ? (event.clientY - box.top) / box.height : (event.clientX - box.left) / box.width
+  ratio.value = Math.min(70, Math.max(30, Math.round(offset * 100)))
+}
+function dividerKey(event: KeyboardEvent) {
+  const keys = stacked.value ? ['ArrowUp', 'ArrowDown'] : ['ArrowLeft', 'ArrowRight']
+  if (!keys.includes(event.key)) return
+  event.preventDefault()
+  ratio.value = Math.max(30, Math.min(70, ratio.value + (event.key === keys[0] ? -5 : 5)))
 }
 watch([note, unlocked], ([item, folder], [, previous]) => {
   if (!item || folder !== previous) peerId.value = ''
   if (!item) {
+    setFocusMode(false)
     window.awh.request('notebook-outline', null)
     window.awh.request('notebook-annotations', null)
   }
@@ -327,13 +420,14 @@ const formatDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeS
 
 let pending = Promise.resolve(true)
 function save(changed?: Note) {
-  if (changed) changed.changed = Date.now()
+  if (changed) recordEdit(changed)
   status.value = '正在保存'
   const result = storage.save(unlocked.value).catch(() => false)
   pending = result
   result.then(ok => {
     if (result === pending) status.value = ok ? '' : '未保存，点击重试'
   })
+  return result
 }
 
 onUnmounted(window.awh.listen(async ({ type, payload }) => {
@@ -377,8 +471,9 @@ function lock() {
   dialog.value?.close()
   resetDialog()
   if (!unlocked.value) return
+  document.getElementById('notebook-print')?.remove()
   closePopup()
-  noteDrag.value = undefined
+  endNoteDrag()
   expanded.delete('private')
   unlocked.value = undefined
   trail.value = [visit('all')]
@@ -407,6 +502,7 @@ async function enterPrivate() {
     const folder = unlocked.value ?? await unlockFolder(password.value, book.encrypted)
     if (version !== epoch) return
     if (item || book.encrypted === undefined) await storage.transfer(folder, item, leaving ? draft.value : undefined)
+    if (item && !leaving) forgetPosition(item)
     if (version !== epoch) return
     dialog.value?.close()
     if (leaving) {
@@ -414,6 +510,7 @@ async function enterPrivate() {
       show(item!.id)
     } else {
       unlocked.value = folder
+      initRecent(unlocked.value)
       expanded.clear()
       expanded.add('private')
       trail.value = [visit('all'), visit('private')]
@@ -443,8 +540,28 @@ function relocate(item: Note, name: string) {
 function closePopup() {
   document.querySelector<HTMLElement>(':popover-open')?.hidePopover()
 }
+function openGraph(local = false) {
+  const id = note.value?.id ?? current.value.center
+  show('graph')
+  current.value.center = id || (unlocked.value ? '' : book.current)
+  current.value.local = local
+}
+async function connectNotes(source: Note, target: Note) {
+  if (unlocked.value || section.value !== 'graph' || !live.value.includes(source) || !live.value.includes(target)) return false
+  const body = withLink(source, target)
+  if (!body || !fits(JSON.stringify(body.content!.at(-1)))) return false
+  const previous = { body: source.body, changed: source.changed, editDays: source.editDays }
+  update(source, { body })
+  if (!await pending) {
+    Object.assign(source, previous)
+    save()
+    return false
+  }
+  if (route.value === 'graph' && current.value.local) current.value.center = source.id
+  return true
+}
 function show(id: string, push = true) {
-  if (unlocked.value && id !== 'private' && id !== 'trash' && !id.startsWith('q:') &&
+  if (unlocked.value && !['private', 'trash', 'graph', 'calendar'].includes(id) && !id.startsWith('q:') &&
       !unlocked.value.notes.some(n => n.id === id)) lock()
   closePopup()
   if (!push) peerId.value = ''
@@ -454,13 +571,12 @@ function show(id: string, push = true) {
   if (push && note.value && id === 'all' && trail.value[cursor.value - 1]?.id === id) {
     cursor.value--
   } else if (push && route.value !== id) {
-    trail.value.splice(cursor.value + 1, Infinity, visit(id))
+    const next = visit(id)
+    if (id === 'calendar' && note.value?.day) next.date = note.value.day
+    trail.value.splice(cursor.value + 1, Infinity, next)
     cursor.value++
   }
-  if (!unlocked.value && note.value && book.current !== id) {
-    book.current = id
-    save()
-  }
+  if (note.value) rememberVisit(note.value)
   if (scroll.value) scroll.value.scrollTop = 0
 }
 useNavigation(() => cursor.value > 0, () => cursor.value < trail.value.length - 1, travel,
@@ -476,12 +592,58 @@ function showTag(tag: string) {
 }
 function add(item: Note, focus = true) {
   notes.value.push(item)
-  if (unlocked.value) save()
   show(item.id)
   if (focus) nextTick(() => activePage.value?.title?.focus())
 }
 function create() {
-  add(newNote(note.value?.folder ?? folder.value?.id, undefined, defaultCover.value))
+  if (dialog.value?.open) return
+  if (templates.value.length) ask('新建文档')
+  else createFrom()
+}
+function createFrom(template?: NoteTemplate) {
+  const destination = note.value?.folder ?? folder.value?.id ?? ''
+  if (template && !templates.value.includes(template)) return
+  const item = template ? fromTemplate(template, destination) : newNote(destination, undefined, defaultCover.value)
+  if (template && !fits(JSON.stringify(item))) {
+    error.value = '笔记本剩余空间不足，无法用此模板创建文档。'
+    return
+  }
+  dialog.value?.close()
+  add(item)
+}
+function saveTemplate(name: string) {
+  const source = target.value
+  if (!source || !live.value.includes(source)) return
+  const styles = calloutList([...callouts.value, ...(source.calloutStyles ?? [])])
+  const template = makeTemplate(source, name, defaultFont.value, defaultSize.value, styles)
+  if (!fits(JSON.stringify(template))) {
+    error.value = '笔记本剩余空间不足，无法保存模板。'
+    return
+  }
+  void changeTemplates([template, ...templates.value])
+}
+async function changeTemplates(next: NoteTemplate[]) {
+  if (busy.value) return
+  const scope = unlocked.value ?? book
+  const previous = scope.templates
+  busy.value = true
+  scope.templates = next
+  const ok = await save()
+  busy.value = false
+  if (!ok) {
+    scope.templates = previous
+    if (scope === (unlocked.value ?? book)) {
+      error.value = '保存模板变更失败，请重试。'
+      save()
+    }
+    return
+  }
+  if (scope !== (unlocked.value ?? book)) return
+  error.value = ''
+  if (modal.value === '保存为模板') {
+    dialog.value?.close()
+    notify('模板已保存')
+  } else if (!next.length) dialog.value?.close()
 }
 function daily(day = dayKey()) {
   if (unlocked.value) lock()
@@ -497,29 +659,57 @@ function daily(day = dayKey()) {
   if (!existing) nextTick(() => writer.value?.focus())
 }
 function update(n: Note, patch: Partial<Note>) {
+  if (n.readOnly) return
   Object.assign(n, patch)
   save(n)
 }
+function toggleReadOnly(n: Note) {
+  closePopup()
+  n.readOnly = !n.readOnly
+  save()
+}
+function toggleStar(n: Note) {
+  n.star = !n.star
+  save()
+}
+async function exportDocument(format: 'md' | 'pdf', confirmed = false) {
+  const current = writer.value
+  if (!current || !note.value || exporting.value) return
+  if (unlocked.value && !confirmed) return ask(format === 'md' ? '导出为 Markdown' : '导出为 PDF', note.value)
+  if (confirmed && target.value !== note.value) return
+  dialog.value?.close()
+  closePopup()
+  exporting.value = true
+  try {
+    if (await current.exportDocument(format)) notify('文档已导出')
+  } catch (e) {
+    notify('导出失败，' + (e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))
+  } finally {
+    exporting.value = false
+  }
+}
 function duplicate(n: Note) {
+  const now = new Date()
   const item = { ...JSON.parse(JSON.stringify(n)), id: crypto.randomUUID(), day: undefined, folderOrder: undefined,
-    title: label(n) + ' 副本', star: false, changed: Date.now() }
+    title: label(n) + ' 副本', star: false, readOnly: false, changed: now.getTime(), createdDay: dayKey(now), editDays: undefined }
   add(item, false)
 }
 function trash(n: Note) {
+  const scope = unlocked.value ?? book
+  scope.recentIds = scope.recentIds?.filter(id => id !== n.id)
   if (peer.value) {
     activate(peer.value)
     peerId.value = ''
     n.deleted = true
-    return save(n)
+    return save()
   }
   n.deleted = true
   if (!unlocked.value) book.current = ''
   show(unlocked.value ? 'private' : 'f:' + n.folder)
-  save(n)
+  save()
 }
 function restore(n: Note) {
   n.deleted = false
-  if (unlocked.value) save()
   show(n.id)
 }
 function ask(action: typeof modal.value, n?: Note, parent?: string) {
@@ -535,8 +725,10 @@ function ask(action: typeof modal.value, n?: Note, parent?: string) {
 }
 function confirm() {
   const name = draft.value.trim()
-  if (modal.value === '永久删除') notes.value.splice(notes.value.indexOf(target.value!), 1)
-  else if (modal.value === '删除文件夹') {
+  if (modal.value === '永久删除') {
+    if (!unlocked.value) forgetPosition(target.value!)
+    notes.value.splice(notes.value.indexOf(target.value!), 1)
+  } else if (modal.value === '删除文件夹') {
     const { id, parent } = folder.value!
     expanded.delete('f:' + id)
     removeFolder(book, id)
@@ -564,10 +756,101 @@ function toggleFolder(id: string, navigate = false) {
 }
 const duplicateName = computed(() => folderTaken(book.folders, draft.value.trim(), folderParent.value,
   modal.value === '重命名文件夹' ? folder.value?.id : undefined))
-const noteDrag = ref<{ item: Note; over?: string | null; anchor?: Note; tree?: boolean; after?: boolean }>()
-function startNoteDrag(event: DragEvent, item: Note) {
+const noteDrag = ref<{
+  item: Note; splitOnly: boolean; edge?: SplitEdge; splitTarget?: Note
+  over?: string | null; anchor?: Note; tree?: boolean; after?: boolean
+}>()
+const previewRatio = computed(() => {
+  const edge = noteDrag.value?.edge
+  return peer.value && edge && stacked.value === isStacked(edge) ? ratio.value : 50
+})
+let dragPoint: { area: HTMLElement; x: number; y: number } | undefined
+let dragFrame = 0
+let lastFrame = 0
+let hoverFolder: string | undefined
+let hoverStart = 0
+function stopDragAssist() {
+  cancelAnimationFrame(dragFrame)
+  dragFrame = 0
+  dragPoint = undefined
+  hoverFolder = undefined
+}
+function endNoteDrag() {
+  stopDragAssist()
+  noteDrag.value = undefined
+}
+function leaveDragArea(event: DragEvent) {
+  const area = dragPoint?.area
+  if (!area || area !== event.currentTarget) return
+  if (event.relatedTarget instanceof Node && area.contains(event.relatedTarget)) return
+  stopDragAssist()
+}
+function trackNoteDrag(event: DragEvent) {
+  if (!noteDrag.value || noteDrag.value.splitOnly) return
+  dragPoint = { area: event.currentTarget as HTMLElement, x: event.clientX, y: event.clientY }
+  if (dragFrame) return
+  lastFrame = 0
+  dragFrame = requestAnimationFrame(advanceNoteDrag)
+}
+function advanceNoteDrag(now: number) {
+  dragFrame = 0
+  if (!dragPoint || !noteDrag.value) return
+  const { area, x, y } = dragPoint
+  const hit = document.elementFromPoint(x, y)
+  if (!hit || !area.contains(hit)) return stopDragAssist()
+  const { top, bottom, height } = area.getBoundingClientRect()
+  const edge = Math.min(48, height / 4)
+  const distance = Math.min(y - top, bottom - y)
+  if (distance < edge) {
+    const direction = y - top < edge ? -1 : 1
+    const speed = 100 + 560 * (1 - distance / edge) ** 2
+    const before = area.scrollTop
+    const elapsed = lastFrame ? Math.min(32, now - lastFrame) : 16
+    area.scrollTop += direction * speed * elapsed / 1000
+    lastFrame = now
+    if (area.scrollTop !== before) {
+      hoverFolder = undefined
+      dragFrame = requestAnimationFrame(advanceNoteDrag)
+      return
+    }
+  }
+  // Only expand once the same row has stayed under the pointer without scrolling.
+  const id = hit.closest<HTMLElement>('[data-drag-folder]')?.dataset.dragFolder
+  if (id !== hoverFolder) {
+    hoverFolder = id
+    hoverStart = now
+  }
+  if (!id || expanded.has(id) || (id === 'private' && !unlocked.value)) return
+  if (now - hoverStart >= 500) expanded.add(id)
+  else dragFrame = requestAnimationFrame(advanceNoteDrag)
+}
+function startNoteDrag(event: DragEvent, item: Note, splitOnly = false) {
+  stopDragAssist()
   event.dataTransfer!.effectAllowed = 'move'
-  noteDrag.value = { item }
+  noteDrag.value = { item, splitOnly }
+}
+function splitDrop(event: DragEvent, target?: Note) {
+  const drag = noteDrag.value
+  if (!drag) return
+  const other = target ?? (drag.item === note.value ? peer.value : note.value)
+  const edge = other && other !== drag.item ? splitEdge(event, (event.currentTarget as HTMLElement).getBoundingClientRect()) : undefined
+  drag.edge = edge
+  drag.splitTarget = target
+  drag.anchor = drag.over = undefined
+  if (edge) event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = edge ? 'move' : 'none'
+  if (event.type !== 'drop') return
+  endNoteDrag()
+  if (edge && other) {
+    closePopup()
+    splitNote(drag.item, other, edge)
+  }
+}
+function leaveNoteTarget(event: DragEvent) {
+  const drag = noteDrag.value
+  if (!drag || (event.relatedTarget instanceof Node && (event.currentTarget as HTMLElement).contains(event.relatedTarget))) return
+  drag.edge = undefined
+  drag.anchor = undefined
 }
 function noteEdge(item: Note, tree: boolean) {
   const drag = noteDrag.value
@@ -575,9 +858,13 @@ function noteEdge(item: Note, tree: boolean) {
 }
 function sortNote(event: DragEvent, target: Note, treeId?: string) {
   const drag = noteDrag.value
-  if (!drag || target === drag.item) return
+  if (!drag || drag.splitOnly || target === drag.item) return
   const id = treeId ?? section.value
-  if (id !== (unlocked.value ? 'private' : 'f:' + drag.item.folder) || target.folder !== drag.item.folder) return
+  if (id !== (unlocked.value ? 'private' : 'f:' + drag.item.folder) || target.folder !== drag.item.folder) {
+    // Folder sorting keeps its existing drop targets. Other collections can open a pair directly.
+    if (!treeId) splitDrop(event, target)
+    return
+  }
   const items = folderFiles.value.get(id)!
   event.preventDefault()
   event.stopPropagation()
@@ -588,7 +875,7 @@ function sortNote(event: DragEvent, target: Note, treeId?: string) {
   drag.tree = !!treeId
   drag.after = Math.abs(offset - .5) < .05 ? items.indexOf(target) > items.indexOf(drag.item) : offset > .5
   if (event.type !== 'drop') return
-  noteDrag.value = undefined
+  endNoteDrag()
   reorderNotes(items, drag.item, target, drag.after)
   delete book.folderSort?.[id]
   save()
@@ -599,11 +886,11 @@ function folderDrop(event: DragEvent, id: string | null) {
     if (id) sortFolder(event, byId.value.get(id)!)
     return
   }
-  if (id === (unlocked.value ? null : drag.item.folder)) return
+  if (drag.splitOnly || id === (unlocked.value ? null : drag.item.folder)) return
   event.preventDefault()
   drag.over = id
   if (event.type !== 'drop') return
-  noteDrag.value = undefined
+  endNoteDrag()
   if (id === null) openPrivate(drag.item)
   else {
     relocate(drag.item, id)
@@ -647,6 +934,7 @@ function openSearch(library: boolean) {
   if (busy.value || document.querySelector('dialog[open]')) return
   closePopup()
   if (note.value && !library) return nextTick(() => writer.value?.find?.open())
+  setFocusMode(false)
   if (listSearch.value) return listSearch.value.select()
   sidebar.value = true
   nextTick(() => search.value?.select())
@@ -662,8 +950,10 @@ function shortcut(e: KeyboardEvent) {
     e.preventDefault()
     create()
   }
-  if (e.key === 'Escape' && !e.defaultPrevented) {
+  // ProseMirror cancels the browser default even when no editor popup handled Escape.
+  if (e.key === 'Escape' && (!e.defaultPrevented || (focusMode.value && e.target === writer.value?.getEditor().view.dom))) {
     if (writer.value?.find?.close()) return
+    if (focusMode.value) return setFocusMode(false)
     if (query.value) {
       query.value = ''
       runSearch()
@@ -688,9 +978,12 @@ function notify(text: string) {
   clearTimeout(timeout)
   timeout = window.setTimeout(() => message.value = '', 3600)
 }
+function fits(src: string) {
+  const extra = unlocked.value ? Math.ceil(new TextEncoder().encode(src).length / 3) * 4 : src.length
+  return JSON.stringify(book).length + extra < 1999000
+}
 function roomFor(src: string) {
-  const extra = unlocked.value ? Math.ceil(src.length / 3) * 4 : src.length
-  if (JSON.stringify(book).length + extra < 1999000) return true
+  if (fits(src)) return true
   notify('笔记本剩余空间不足，请换一张较小的图片。')
   return false
 }
@@ -705,9 +998,10 @@ async function changeCover(event: Event) {
   } catch { notify('无法读取这张图片') }
 }
 function resize() {
-  viewWidth.value = window.innerWidth
+  if (!focusMode.value) viewWidth.value = window.innerWidth
 }
 watch(compact, small => {
+  if (focusMode.value) return
   libraryOpen.value = !small
   splitLibrary.value = false
 })
@@ -719,6 +1013,7 @@ onMounted(() => {
   window.addEventListener('resize', resize)
 })
 onUnmounted(() => {
+  stopDragAssist()
   clearTimeout(timeout)
   clearTimeout(idle)
   window.removeEventListener('keydown', shortcut)
@@ -735,9 +1030,9 @@ onWidget(({ action, id }) => {
 </script>
 
 <template>
-  <div class="notebook" @dragend="noteDrag = undefined">
-    <div v-if="sidebar" class="shade" @click="sidebar = false"></div>
-    <aside v-if="sidebar" class="library" :inert="busy" :style="{ width: libraryWidth + 'px' }">
+  <div class="notebook" :class="{ 'dragging-note': noteDrag, 'focus-mode': focusMode }" @dragend.capture="endNoteDrag" @drop.capture="stopDragAssist">
+    <div v-if="sidebar && !focusMode" class="shade" @click="sidebar = false"></div>
+    <aside v-if="sidebar" v-show="!focusMode" class="library" :inert="busy" :style="{ width: libraryWidth + 'px' }">
       <div v-if="libraryMax > libraryMin" class="library-resize" role="separator" tabindex="0"
         aria-label="调整左侧栏宽度" aria-orientation="vertical" title="拖动调整宽度，双击恢复默认宽度"
         :aria-valuemin="libraryMin" :aria-valuemax="libraryMax" :aria-valuenow="libraryWidth"
@@ -757,10 +1052,10 @@ onWidget(({ action, id }) => {
           <I name="close" :size="14" />
         </button>
       </label>
-      <div class="library-body">
+      <div class="library-body" @dragenter.capture="trackNoteDrag" @dragover.capture="trackNoteDrag" @dragleave="leaveDragArea">
         <GlassTrack class="links" aria-label="笔记导航">
           <button v-for="d in destinations" :key="d.id" :aria-pressed="section === d.id"
-            @click="d.id === 'daily' ? daily() : show(d.id)">
+            @click="d.id === 'daily' ? daily() : d.id === 'graph' ? openGraph() : show(d.id)">
             <I :name="d.icon" :style="{ color: d.color }" />{{ d.name }}
           </button>
         </GlassTrack>
@@ -771,7 +1066,7 @@ onWidget(({ action, id }) => {
         <GlassTrack class="links" aria-label="文件夹" @dragend="folderDrag = undefined"
           @dragleave="noteDrag && (noteDrag.over = undefined); folderDrag && (folderDrag.over = undefined)">
           <template v-for="row in folderRows" :key="row.id">
-            <div class="r folder-head" :style="{ marginLeft: Math.min(row.depth, 5) * 15 + 'px' }"
+            <div class="r folder-head" :data-drag-folder="row.id" :style="{ marginLeft: Math.min(row.depth, 5) * 15 + 'px' }"
               :class="[{ 'folder-row': row.key !== null, 'drop-target': noteDrag?.over === row.key,
                 dragging: folderDrag?.from === row.key }, folderDrag?.over === row.key && folderDrag.edge]"
               @dragover="folderDrop($event, row.key)" @drop="folderDrop($event, row.key)">
@@ -808,8 +1103,8 @@ onWidget(({ action, id }) => {
             </div>
           </template>
         </GlassTrack>
-        <div class="r subhead">{{ unlocked ? '加密文件夹 · 最近编辑' : '最近编辑' }}</div>
-        <GlassTrack class="links recent" aria-label="最近编辑">
+        <div class="r subhead">{{ unlocked ? '加密文件夹 · 最近访问' : '最近访问' }}</div>
+        <GlassTrack class="links recent" aria-label="最近访问">
           <button v-for="item in recent" :key="item.id" :aria-pressed="note === item" @click="show(item.id)"
             draggable="true" @dragstart="startNoteDrag($event, item)">
             <img v-if="cover(item.cover)" :src="cover(item.cover)" alt="" draggable="false" />
@@ -820,8 +1115,13 @@ onWidget(({ action, id }) => {
       </div>
       <button class="r bin" :aria-pressed="section === 'trash'" @click="show('trash')"><I name="trash" :size="16" />{{ trashLabel }}</button>
     </aside>
-    <main :inert="busy" :data-paper="peer ? undefined : activePaper" :class="{ 'annual-page': section === 'annual' }">
-      <div class="r ribbon">
+    <main :inert="busy" :data-paper="peer && !focusMode ? undefined : activePaper" :class="{ 'annual-page': section === 'annual', 'graph-page': section === 'graph' }">
+      <div v-if="noteDrag && note && !focusMode" class="note-split-zone" aria-hidden="true"
+        :data-split-edge="noteDrag.edge" :style="{ '--split': previewRatio + '%' }"
+        @dragenter="splitDrop($event)" @dragover="splitDrop($event)" @dragleave="leaveNoteTarget" @drop="splitDrop($event)" />
+      <button v-if="focusMode" class="square exit-focus" title="退出专注模式 (Esc)" aria-label="退出专注模式"
+        @mousedown.prevent @click="setFocusMode(false)"><Minimize :size="18" /></button>
+      <div v-show="!focusMode" class="r ribbon">
         <button class="square" :title="sidebar ? '收起侧栏' : '展开侧栏'" @click="sidebar = !sidebar"><I name="panel" /></button>
         <GlassTrack actions aria-label="浏览历史">
           <button title="后退" :disabled="!cursor" @click="travel(-1)"><I name="left" :size="16" /></button>
@@ -847,6 +1147,9 @@ onWidget(({ action, id }) => {
           <LockKeyhole :size="15" />锁定
         </button>
         <template v-if="note">
+          <button class="square" title="专注模式" aria-label="专注模式" @mousedown.prevent @click="setFocusMode(true)">
+            <Maximize :size="18" />
+          </button>
           <button v-if="peer" class="square blue" title="退出并排阅读" @click="closePane(peer)"><Columns2 :size="18" /></button>
           <button v-else class="square" title="并排阅读" popovertarget="split-picker"><Columns2 :size="18" /></button>
           <div id="split-picker" class="menu-panel" popover @keydown="menuKey"
@@ -857,7 +1160,8 @@ onWidget(({ action, id }) => {
                 @keydown.enter="!$event.isComposing && candidates[0] && choosePane(candidates[0])" />
             </label>
             <div v-if="splitOpen" class="pane-choices">
-              <button v-for="item in candidates" :key="item.id" class="r" @click="choosePane(item)">
+              <button v-for="item in candidates" :key="item.id" class="r" draggable="true"
+                @dragstart="startNoteDrag($event, item, true)" @click="choosePane(item)">
                 <img v-if="cover(item.cover)" :src="cover(item.cover)" alt="" draggable="false" />
                 <I v-else name="file" />
                 <span class="cut">{{ label(item) }}
@@ -867,18 +1171,27 @@ onWidget(({ action, id }) => {
               <small v-if="!candidates.length">{{ splitQuery ? '未找到匹配的文档' : '没有其他文档' }}</small>
             </div>
           </div>
-          <NoteTags :key="note.id" :selected="note.tags ?? []" :names="tagNames" @change="update(note, { tags: $event })" />
+          <button class="r note-lock" :class="note.readOnly ? 'locked' : 'square'" :aria-pressed="!!note.readOnly"
+            :title="note.readOnly ? '解除只读' : '锁定为只读'" :aria-label="note.readOnly ? '解除只读' : '锁定为只读'"
+            @click="toggleReadOnly(note)">
+            <FileLock2 :size="18" /><span v-if="note.readOnly">只读</span>
+          </button>
+          <NoteTags v-if="!note.readOnly" :key="note.id" :selected="note.tags ?? []" :names="tagNames" @change="update(note, { tags: $event })" />
           <button class="square" :title="note.star ? '取消星标' : '添加星标'" :class="{ starred: note.star }"
-            @click="update(note, { star: !note.star })"><I name="star" /></button>
-          <button class="square" title="文档样式" popovertarget="appearance"><I name="brush" :size="19" /></button>
+            @click="toggleStar(note)"><I name="star" /></button>
+          <button v-if="!note.readOnly" class="square" title="文档样式" popovertarget="appearance"><I name="brush" :size="19" /></button>
           <button class="square" title="更多操作" popovertarget="options"><I name="more" :size="20" /></button>
           <div id="options" class="menu-panel options" popover @keydown="menuKey" @click="closePopup">
-            <button @click="writer?.find?.open(true)"><I name="search" />查找与替换</button>
+            <button @click="writer?.find?.open(!note.readOnly)"><I name="search" />{{ note.readOnly ? '查找' : '查找与替换' }}</button>
             <button @click="ask('移动到', note)"><I name="folder" />移动到</button>
             <button @click="duplicate(note)"><I name="copy" />创建副本</button>
+            <button @click="openGraph(true)"><I name="graph" />局部关系图</button>
+            <button @click="ask('保存为模板', note)"><BookTemplate :size="18" />保存为模板</button>
+            <button :disabled="exporting" @click="exportDocument('md')"><FileText :size="18" />导出为 Markdown</button>
+            <button :disabled="exporting" @click="exportDocument('pdf')"><FileDown :size="18" />导出为 PDF</button>
             <button class="danger" @click="trash(note)"><I name="trash" />移到最近删除</button>
           </div>
-          <div id="appearance" popover class="menu-panel appearance" @keydown="menuKey">
+          <div v-if="!note.readOnly" id="appearance" popover class="menu-panel appearance" @keydown="menuKey">
             <strong>文档样式</strong>
             <div class="r subhead cover-tools">
               <span class="sp">封面</span>
@@ -921,20 +1234,28 @@ onWidget(({ action, id }) => {
         <button v-if="!sidebar" class="square blue" title="新建文档" @click="create"><I name="edit" /></button>
       </div>
       <AnnualReview v-if="section === 'annual'" v-model:year="year" :notes="book.notes" :folders="byId" @open="show" @create="create" />
-      <div v-else-if="note" class="note-pages" :class="{ 'side-by-side': peer }" :style="{ '--split': ratio + '%' }">
+      <NoteCalendar v-else-if="section === 'calendar'" v-model:date="current.date" v-model:mode="current.mode"
+        :notes="live" :folders="byId" :encrypted="!!unlocked" @open="show" @daily="daily"
+        @annual="year = $event; show('annual')" />
+      <KnowledgeGraph v-else-if="section === 'graph'" v-model:local="current.local" v-model:center="current.center"
+        :notes="live" :folders="byId" :encrypted="!!unlocked" :connect="connectNotes" @open="show" @create="create" />
+      <div v-else-if="note" class="note-pages" :class="{ 'side-by-side': peer && !focusMode, stacked: peer && stacked && !focusMode }"
+        :style="{ '--split': ratio + '%' }">
         <NotePage v-for="(item, i) in panes" :key="(unlocked ? 'private:' : '') + item.id" ref="pages"
-          :note="item" :notes="live" :selected="item === note" :side="peer ? (i ? '右' : '左') : undefined"
+          v-show="!focusMode || item === note" :focus-mode="focusMode" :note="item" :notes="live" :selected="item === note"
+          :encrypted="!!unlocked" :side="peer && !focusMode ? (stacked ? ['上', '下'] : ['左', '右'])[i] : undefined"
           :font-family="fontFamily(item)" :font-size="noteFontSize(item.fontSize, defaultSize)"
           :room-for="roomFor" :callouts="callouts" :default-cover="defaultCover" :auto-complete="autoComplete && !unlocked"
-          @activate="activate(item)" @close="closePane(item)" @change="update(item, $event)"
+          @activate="activate(item)" @close="closePane(item)" @drag-pane="startNoteDrag($event, item, true)" @change="update(item, $event)"
           @open="show" @daily="daily" @tag="showTag" @notify="notify" @child="add" />
-        <div v-if="peer" role="separator" aria-label="调整并排宽度" aria-orientation="vertical" tabindex="0"
+        <div v-if="peer && !focusMode" role="separator" :aria-label="stacked ? '调整分栏高度' : '调整并排宽度'"
+          :aria-orientation="stacked ? 'horizontal' : 'vertical'" tabindex="0"
           class="pane-divider" aria-valuemin="30" aria-valuemax="70" :aria-valuenow="ratio"
           @pointerdown.prevent="($event.currentTarget as HTMLElement).setPointerCapture($event.pointerId)"
-          @pointermove="resizePanes" @dblclick="ratio = 50" @keydown.left.prevent="ratio = Math.max(30, ratio - 5)"
-          @keydown.right.prevent="ratio = Math.min(70, ratio + 5)" />
+          @pointermove="resizePanes" @dblclick="ratio = 50" @keydown="dividerKey" />
       </div>
-      <div v-else ref="scroll" class="page-scroll">
+      <div v-else ref="scroll" class="page-scroll" @dragenter.capture="trackNoteDrag" @dragover.capture="trackNoteDrag"
+        @dragleave="leaveDragArea">
         <section class="collection">
           <div class="r collection-head">
             <h1 class="sp cut">{{ heading }}</h1>
@@ -976,7 +1297,7 @@ onWidget(({ action, id }) => {
             <div v-for="g in taskGroups" :key="g.note.id" class="group-tasks">
               <button class="r" @click="show(g.note.id)">{{ label(g.note) }} <I name="right" :size="14" /></button>
               <label v-for="(row, index) in g.rows" :key="index" class="r">
-                <input v-model="row.attrs!.checked" type="checkbox" @change="save(g.note)" />
+                <input v-model="row.attrs!.checked" type="checkbox" :disabled="g.note.readOnly" @change="save(g.note)" />
                 <span>{{ plain(row.content![0]) || '未命名任务' }}</span>
               </label>
             </div>
@@ -996,7 +1317,8 @@ onWidget(({ action, id }) => {
           </div>
           <div v-else :class="grid ? 'gallery' : 'rows'">
             <button v-for="row in matches" :key="row.id" class="preview" :class="noteEdge(row, false)" :data-paper="row.paper" @click="show(row.id)"
-              @dragover="sortNote($event, row)" @drop="sortNote($event, row)" @dragleave="noteDrag && (noteDrag.anchor = undefined)"
+              :data-split-edge="noteDrag?.splitTarget === row ? noteDrag.edge : undefined"
+              @dragover="sortNote($event, row)" @drop="sortNote($event, row)" @dragleave="leaveNoteTarget"
               draggable="true" @dragstart="startNoteDrag($event, row)">
               <img v-if="cover(row.cover)" :src="cover(row.cover)" alt="" draggable="false" />
               <div class="sp">
@@ -1009,10 +1331,18 @@ onWidget(({ action, id }) => {
           </div>
         </section>
       </div>
+      <footer v-if="note && !focusMode" class="note-stats" aria-label="文档统计">
+        <span>共 {{ writer?.characters ?? 0 }} 字</span>
+        <span>选中 {{ writer?.selectedCharacters ?? 0 }} 字</span>
+        <time :datetime="new Date(note.changed).toISOString()">最后编辑 {{ formatDate.format(note.changed) }}</time>
+      </footer>
     </main>
-    <dialog ref="dialog" @close="resetDialog" @cancel="busy && $event.preventDefault()">
+    <dialog ref="dialog" :class="{ 'template-dialog': modal === '新建文档' || modal === '保存为模板' }" @close="resetDialog" @cancel="busy && $event.preventDefault()">
       <h3 class="r"><FolderLock v-if="passwordPrompt" class="blue" :size="20" />{{ modal }}</h3>
-      <div v-if="modal === '移动到' && target" class="places">
+      <TemplatePicker v-if="modal === '保存为模板' || modal === '新建文档'" :source="target" :templates="templates"
+        :encrypted="!!unlocked" :error="error" :busy="busy" @close="dialog?.close()" @save="saveTemplate"
+        @pick="createFrom" @remove="item => changeTemplates(templates.filter(t => t.id !== item.id))" />
+      <div v-else-if="modal === '移动到' && target" class="places">
         <button v-if="!unlocked" class="r" @click="openPrivate(target)">
           <FolderLock class="blue" :size="18" />加密文件夹
         </button>
@@ -1020,6 +1350,13 @@ onWidget(({ action, id }) => {
           <I name="folder" /><span class="sp cut">{{ folderPath(f) }}</span><I v-if="!unlocked && f.id === target.folder" name="check" />
         </button>
       </div>
+      <form v-else-if="modal === '导出为 Markdown' || modal === '导出为 PDF'" @submit.prevent="exportDocument(modal === '导出为 PDF' ? 'pdf' : 'md', true)">
+        <p>导出的文件不受加密文件夹密码保护，请妥善保管。</p>
+        <div class="r">
+          <button type="button" class="btn" autofocus @click="dialog?.close()">取消</button>
+          <button class="btn primary">确认导出</button>
+        </div>
+      </form>
       <form v-else-if="passwordPrompt || modal === '移出加密文件夹'" class="folder-password" @submit.prevent="enterPrivate">
         <template v-if="passwordPrompt">
           <p v-if="target?.day">移入后将不再作为每日笔记。</p>

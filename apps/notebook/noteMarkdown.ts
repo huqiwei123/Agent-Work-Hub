@@ -1,8 +1,8 @@
 import MarkdownIt from 'markdown-it'
-import { webLink } from './markdownTable.ts'
+import { notebookLinks } from './markdownLink.ts'
 
 const md = new MarkdownIt({ html: false, breaks: true }).disable('image')
-md.validateLink = webLink
+md.use(notebookLinks)
 
 export function noteMarkdown(title: string, body: string) {
   const lines = body.trim().split(/\r?\n/)

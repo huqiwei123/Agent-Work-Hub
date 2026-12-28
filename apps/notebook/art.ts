@@ -91,7 +91,7 @@ export async function readPhoto(file: File) {
   return canvas.toDataURL('image/webp', 0.78)
 }
 
-export async function noteImage(key: string) {
+export async function noteImage(key: string, format: 'jpeg' | 'png' = 'jpeg') {
   const src = cover(key)
   if (!src) throw Error('笔记图片不可用')
   const image = new Image()
@@ -102,8 +102,10 @@ export async function noteImage(key: string) {
   canvas.width = Math.max(1, Math.round(image.width * scale))
   canvas.height = Math.max(1, Math.round(image.height * scale))
   const ctx = canvas.getContext('2d')!
-  ctx.fillStyle = 'white'
-  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  if (format === 'jpeg') {
+    ctx.fillStyle = 'white'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+  }
   ctx.drawImage(image, 0, 0, canvas.width, canvas.height)
-  return canvas.toDataURL('image/jpeg', 0.86)
+  return canvas.toDataURL('image/' + format, 0.86)
 }

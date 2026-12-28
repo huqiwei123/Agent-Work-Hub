@@ -4,6 +4,7 @@ import { TextSelection } from '@tiptap/pm/state'
 import { h, render, watchEffect } from 'vue'
 import { calloutStyle, customCallout, validName, type Callout } from './callouts'
 import './callout.css'
+import { finishMarkdownLink } from './markdownLink'
 
 export function calloutNode(items: () => Callout[]) {
   return Node.create({
@@ -11,7 +12,7 @@ export function calloutNode(items: () => Callout[]) {
     addAttributes: () => ({ name: { default: 'Note', rendered: false } }),
     parseHTML: () => [{ tag: 'aside[data-callout]', getAttrs: el =>
       validName(el.dataset.callout!) ? { name: el.dataset.callout } : false }],
-    renderHTML: ({ node }) => ['aside', { 'data-callout': node.attrs.name }, 0],
+    renderHTML: ({ node, HTMLAttributes }) => ['aside', { ...HTMLAttributes, 'data-callout': node.attrs.name }, 0],
     addNodeView: () => ({ node }) => {
       const dom = document.createElement('aside')
       dom.className = 'note-callout'
@@ -55,6 +56,7 @@ export function typeText(editor: Editor, text: string, items: Callout[]) {
   const { from, to, $from, $to, empty } = view.state.selection
   if (!($from.sameParent($to) && $from.parent.isTextblock)) return false
   if (empty && /[)）]$/.test(text) && !editor.isActive('codeBlock') && !editor.isActive('code')) {
+    if (text.endsWith(')') && finishMarkdownLink(view, text)) return true
     const before = $from.parent.textBetween(0, $from.parentOffset, '', '\n')
     const match = (before + text).match(/(?:^|\s)(\/quote[(（][)）]?([^/()（）\n]+)[)）])$/i)
     const name = match?.[2].trim()

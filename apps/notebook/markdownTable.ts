@@ -1,9 +1,10 @@
 import MarkdownIt from 'markdown-it'
 import type { Mark, Node, Schema } from '@tiptap/pm/model'
+import { notebookLinks } from './markdownLink.ts'
+export { webLink } from './markdownLink.ts'
 
 const inline = new MarkdownIt('zero').enable(['escape', 'entity', 'emphasis', 'strikethrough', 'link', 'backticks'])
-export const webLink = (url: string) => /^https?:\/\//i.test(url) && URL.canParse(url)
-inline.validateLink = webLink
+inline.use(notebookLinks)
 
 // Build editor nodes directly. Never interpret a cell as HTML or load embedded media.
 function paragraph(schema: Schema, text: string) {

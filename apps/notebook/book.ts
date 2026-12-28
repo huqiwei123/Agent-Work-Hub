@@ -1,5 +1,7 @@
 import type { Sealed } from '../../packages/shared/sealed'
 import type { JSONContent } from '@tiptap/core'
+import type { CalloutStyle } from './callouts'
+import { dayKey } from '../../packages/shared/model.ts'
 
 export type Note = {
   id: string
@@ -7,22 +9,29 @@ export type Note = {
   folder: string
   folderOrder?: number
   body: JSONContent
+  readOnly?: boolean
   tags?: string[]
   cover?: string
   paper?: string
   font?: string
   fontSize?: number
+  calloutStyles?: CalloutStyle[]
   wide?: boolean
   star?: boolean
   day?: string
+  createdDay?: string
+  editDays?: string[]
   deleted?: boolean
   changed: number
 }
+export type NoteTemplate = Pick<Note, 'id' | 'title' | 'body' | 'cover' | 'paper' | 'font' | 'fontSize' | 'wide' | 'tags' | 'calloutStyles'> & { name: string }
 export type Folder = { id: string; name: string; parent?: string }
 export type FolderPath = Folder & { ancestors: Folder[] }
 export type FolderDrop = 'before' | 'inside' | 'after'
 export type Book = {
   notes: Note[]
+  recentIds?: string[]
+  templates?: NoteTemplate[]
   folders: Folder[]
   current: string
   encrypted?: Sealed
@@ -113,9 +122,10 @@ export function noteFontSize(size: unknown, fallback = fontSizes.base) {
 }
 
 export function newNote(folder = '', day?: string, cover = 'ink'): Note {
+  const now = new Date()
   return {
     id: crypto.randomUUID(), folder, day, title: day ? dateTitle(day) : '', cover, paper: '随封面',
-    body: { type: 'doc', content: [{ type: 'paragraph' }] }, changed: Date.now(),
+    body: { type: 'doc', content: [{ type: 'paragraph' }] }, createdDay: dayKey(now), changed: now.getTime(),
   }
 }
 export function dateTitle(day: string) {
@@ -125,14 +135,20 @@ export function label(note: Note) {
   return note.title.trim() || '无标题文档'
 }
 export function plain(node: JSONContent): string {
+  if (node.type === 'attachment') return node.attrs?.name ?? ''
+  if (node.type === 'photo') return node.attrs?.caption ?? ''
+  if (['inlineMath', 'blockMath', 'mermaid'].includes(node.type!)) return node.attrs?.source ?? ''
   return node.text ?? node.content?.map(plain).join(node.type === 'paragraph' ? '' : ' ') ?? ''
 }
 export function tasks(node: JSONContent): JSONContent[] {
   const children = node.content?.flatMap(tasks) ?? []
   return node.type === 'taskItem' ? [node, ...children] : children
 }
+export function referenceId(node: JSONContent): string | undefined {
+  if (node.type === 'card' || node.type === 'wikiLink' || node.type === 'syncBlock') return node.attrs?.id
+}
 export function references(node: JSONContent, id: string): boolean {
-  return (node.type === 'card' && node.attrs?.id === id) || !!node.content?.some(child => references(child, id))
+  return referenceId(node) === id || !!node.content?.some(child => references(child, id))
 }
 function text(value: string, mark?: string): JSONContent {
   return { type: 'text', text: value, marks: mark ? [{ type: mark }] : undefined }

@@ -85,6 +85,25 @@ small { font-size: 12px; color: var(--muted) }
   outline: 0;
 }
 .library-body { flex: 1; overflow: hidden auto; margin: 0 -8px; padding: 3px 8px 15px }
+/* Keep Chromium's native drag autoscroll from competing with the edge scroll. */
+.dragging-note .library-body, .dragging-note > main > .page-scroll { overflow-y: hidden }
+.dragging-note .shade { pointer-events: none }
+.note-split-zone { position: absolute; inset: 0; z-index: 11 }
+.preview[data-split-edge] { position: relative }
+[data-split-edge]::before {
+  content: '';
+  position: absolute;
+  inset: 6px;
+  z-index: 1;
+  pointer-events: none;
+  border-radius: 10px;
+  background: #4580ff30;
+  box-shadow: inset 0 0 0 2px #598fff, inset 0 0 0 3px #ffffff45, inset 0 0 24px #4486ff24;
+}
+[data-split-edge=left]::before { right: calc(100% - var(--split, 50%) + 6px) }
+[data-split-edge=right]::before { left: calc(var(--split, 50%) + 6px) }
+[data-split-edge=top]::before { bottom: calc(100% - var(--split, 50%) + 6px) }
+[data-split-edge=bottom]::before { top: calc(var(--split, 50%) + 6px) }
 .links {
   --glass-radius: 9px;
   flex-direction: column;
@@ -163,6 +182,33 @@ small { font-size: 12px; color: var(--muted) }
 }
 .lock-folder { gap: 5px; padding: 6px 9px; border-radius: 8px; color: var(--blue); background: var(--hover) }
 .lock-folder:hover { background: color-mix(in srgb, var(--blue) 14%, transparent) }
+.note-lock.locked {
+  flex: none;
+  gap: 5px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 8px;
+  color: var(--blue);
+  background: color-mix(in srgb, var(--blue) 10%, transparent);
+}
+.note-lock.locked:hover { background: color-mix(in srgb, var(--blue) 17%, transparent) }
+.read-only .hero-cover:disabled { opacity: 1; cursor: default }
+.read-only :is(.photo-resize, .block-grip, .code-tools button:first-child, .column-resize-handle) { display: none }
+.read-only .tiptap { cursor: text; user-select: text }
+.notebook.focus-mode main { --ribbon-height: 0px }
+.focus-mode .paper-tint { mask-image: none }
+.focus-mode .format-bar, .focus-mode .block-grip { display: none }
+.focus-mode .exit-focus {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 10;
+  width: 54px;
+  height: 54px;
+  color: var(--muted);
+  opacity: 0;
+}
+.exit-focus:is(:hover, :focus-visible) { opacity: 1 }
 .private-empty svg { color: var(--blue) }
 .crumbs { min-width: 0; padding-left: 8px; gap: 8px; color: var(--muted) }
 .crumbs span { color: var(--ink); font-weight: 510 }
@@ -247,6 +293,10 @@ small { font-size: 12px; color: var(--muted) }
   grid-template-rows: minmax(0, 1fr);
   border-top: 1px solid var(--border);
 }
+.note-pages.stacked {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: clamp(min(160px, 40%), var(--split), max(100% - 160px, 60%)) 1px minmax(0, 1fr);
+}
 .side-by-side .note-pane {
   --ribbon-height: 40px;
   --cover-height: clamp(104px, 13vw, 164px);
@@ -272,7 +322,7 @@ small { font-size: 12px; color: var(--muted) }
   box-shadow: inset 0 -1px var(--border);
 }
 .selected .pane-bar { color: var(--blue); box-shadow: inset 0 -2px currentColor }
-.pane-bar .sp { gap: 7px; min-width: 0; height: 100%; font-weight: 540 }
+.pane-bar .sp { gap: 7px; min-width: 0; height: 100%; font-weight: 540; cursor: grab }
 .pane-bar img { width: 20px; height: 20px; border-radius: 5px; object-fit: cover }
 .pane-divider {
   grid-area: 1 / 2;
@@ -284,8 +334,19 @@ small { font-size: 12px; color: var(--muted) }
 }
 .pane-divider::before { content: ''; display: block; margin: auto; height: 100%; width: 1px; background: var(--border) }
 .pane-divider:is(:hover, :active, :focus-visible)::before { width: 3px; background: var(--blue) }
+.stacked .pane-divider {
+  grid-area: 2 / 1;
+  width: auto;
+  height: 9px;
+  margin: -4px 0;
+  cursor: row-resize;
+  display: grid;
+  place-items: center;
+}
+.stacked .pane-divider::before { width: 100%; height: 1px }
+.stacked .pane-divider:is(:hover, :active, :focus-visible)::before { width: 100%; height: 3px }
 .side-by-side .hero-cover { margin-bottom: 19px }
-.notebook .side-by-side article textarea { font-size: calc(clamp(24px, 6cqw, 34px) * var(--note-scale)) }
+.notebook .side-by-side .document-title { font-size: calc(clamp(24px, 6cqw, 34px) * var(--note-scale)) }
 @container (max-width: 540px) {
   .side-by-side .note-pane article { width: calc(100% - 54px) }
   .side-by-side .tiptap, .side-by-side .tiptap [data-columns] { grid-template-columns: minmax(0, 1fr); column-gap: 0 }
@@ -344,6 +405,18 @@ small { font-size: 12px; color: var(--muted) }
 [data-font='衬线'] { font-family: Georgia, 'Songti SC', SimSun, serif }
 [data-font='等宽'] { font-family: Menlo, Consolas, monospace }
 .page-scroll { flex: 1; overflow: auto; overscroll-behavior: contain; scroll-padding: 30px 0 110px }
+.note-stats {
+  flex: none;
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  padding: 4px 18px 6px;
+  color: color-mix(in srgb, var(--muted) 76%, var(--ink));
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.note-stats > * { white-space: nowrap }
 article, .collection {
   width: min(760px, 100% - clamp(72px, 10vw, 164px));
   margin: 0 auto;
@@ -361,7 +434,7 @@ article.wide, .collection { width: min(1120px, 100% - 76px) }
 }
 .hero-cover img { width: 100%; height: 100%; object-fit: cover; object-position: center var(--focus, 50%); overflow: visible }
 article:not(:has(.hero-cover, .journal)) { padding-top: 7vh }
-.notebook article textarea {
+.notebook .document-title {
   width: 100%;
   display: block;
   field-sizing: content;
@@ -378,7 +451,7 @@ article:not(:has(.hero-cover, .journal)) { padding-top: 7vh }
   letter-spacing: -.9px;
   overflow: hidden;
 }
-article textarea::placeholder, .blank .tiptap > p:first-child::before { color: var(--muted); opacity: .64 }
+.document-title::placeholder, .blank .tiptap > p:first-child::before { color: var(--muted); opacity: .64 }
 .writing { position: relative; user-select: text }
 .note-find {
   position: absolute;
@@ -420,6 +493,10 @@ article textarea::placeholder, .blank .tiptap > p:first-child::before { color: v
   padding-bottom: 30px;
 }
 .tiptap > * { grid-column: 1 / -1; margin: 4px 0; min-width: 0 }
+.tiptap [data-block-indent]:not(.tableWrapper > table), #notebook-print [data-block-indent] {
+  margin-inline-start: min(var(--block-inset), 60%) !important;
+  max-width: calc(100% - min(var(--block-inset), 60%));
+}
 .tiptap [data-columns] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 30px }
 .tiptap [data-column] { min-width: 0; display: flex; flex-direction: column; gap: 8px }
 .tiptap [data-column] > :is(ul, ol) { margin-block: 0 }
@@ -446,8 +523,25 @@ article textarea::placeholder, .blank .tiptap > p:first-child::before { color: v
 .tiptap h2 { font-size: calc(22px * var(--note-scale)) }
 .tiptap h3 { font-size: calc(18px * var(--note-scale)) }
 .tiptap :is(h1,h2,h3):first-child { margin-top: 5px }
+.tiptap .section-hidden { display: none !important }
+.tiptap .section-heading { position: relative }
+.section-toggle {
+  position: absolute; right: 100%; top: .7em; translate: 0 -50%;
+  display: grid; place-items: center; width: 20px; height: 24px;
+  font-size: inherit; border-radius: 6px; color: var(--muted); cursor: pointer; opacity: 0;
+}
+.section-toggle::before {
+  content: ''; width: 6px; height: 6px; border: solid currentColor;
+  border-width: 0 2px 2px 0; rotate: 45deg; translate: 0 -2px;
+}
+.section-toggle[aria-expanded=false]::before { rotate: -45deg; translate: -1px 0 }
+.section-heading:hover > .section-toggle, .section-toggle:is(:focus-visible, [aria-expanded=false]) { opacity: 1 }
+.section-toggle:is(:hover, :focus-visible) { background: var(--hover); color: var(--blue) }
+.tiptap :is([data-column], blockquote, li, td, th) .section-heading { padding-left: 20px }
+.tiptap :is([data-column], blockquote, li, td, th) .section-toggle { right: auto; left: 0 }
 .blank .tiptap > p:first-child::before { content: '开始书写，或输入 / 插入内容'; float: left; height: 0; pointer-events: none }
-.tiptap mark { color: inherit; border-radius: 4px; padding: 1px 2px; background: light-dark(#ffedab, #856822) }
+.tiptap mark { color: inherit; border-radius: 4px; padding: 1px 2px }
+.tiptap mark, .tiptap :is(th, td)[data-cell-highlight] { background: light-dark(#ffedab, #856822) }
 .tiptap blockquote { border-left: 3px solid var(--blue); padding: 4px 16px; color: color-mix(in srgb, var(--ink) 78%, var(--muted)) }
 .callout-title span { display: contents }
 .callout-title svg { width: 1em; height: 1em }
@@ -471,7 +565,10 @@ article textarea::placeholder, .blank .tiptap > p:first-child::before { color: v
 :is(.tiptap, .ai-table) tr:not(:last-child) > * { border-bottom: 1px solid var(--border) }
 :is(.tiptap, .ai-table) th { background: var(--hover); font-weight: 630 }
 :is(.tiptap, .ai-table) a { color: var(--blue); text-underline-offset: 3px; cursor: pointer }
-.tiptap .selectedCell { background: color-mix(in srgb, var(--blue) 14%, transparent) }
+.tiptap .selectedCell::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: color-mix(in srgb, var(--blue) 14%, transparent);
+}
 .tiptap :is(td, th):has(.column-resize-handle) { box-shadow: inset -2px 0 var(--blue) }
 .tiptap.resize-cursor { cursor: col-resize }
 #table-actions {
@@ -599,6 +696,12 @@ article textarea::placeholder, .blank .tiptap > p:first-child::before { color: v
 .tiptap li.ProseMirror-selectednode { outline: none; border-radius: 5px; background: color-mix(in srgb, var(--blue) 12%, transparent) }
 .block-grip { width: 26px; height: 28px; display: grid; place-items: center; border-radius: 7px }
 .block-grip[data-item=listItem] { translate: -24px 0 }
+.block-grip[data-item=heading] { width: 18px; translate: -20px 0 }
+@container (max-width: 540px) {
+  .side-by-side .section-heading { padding-left: 20px }
+  .side-by-side .section-toggle { right: auto; left: 0 }
+  .side-by-side .block-grip[data-item=heading] { translate: 0 }
+}
 .block-grip::before { content: ''; width: 10px; height: 15px; background: radial-gradient(circle, var(--muted) 1.2px, transparent 1.5px) 0 0/5px 5px }
 .block-grip:hover { background: var(--hover) }
 .format-bar {
@@ -724,6 +827,7 @@ article .note-tags { margin: -5px 0 14px }
 .group-tasks button { font-size: 17px; font-weight: 600; gap: 5px; margin-bottom: 10px }
 .group-tasks label { gap: 10px; padding: 8px 0; font-size: 15px; cursor: pointer; overflow-wrap: anywhere }
 .notebook dialog { width: min(360px, 94vw); padding: 24px; color: var(--ink); overflow-wrap: anywhere }
+.notebook dialog.template-dialog { width: min(440px, 94vw); max-height: 92vh }
 .notebook dialog h3 { margin: 0 0 18px; font-size: 17px }
 .notebook dialog h3.r { gap: 9px }
 .folder-password input + input { margin-top: 10px }

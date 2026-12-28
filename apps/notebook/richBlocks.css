@@ -1,0 +1,70 @@
+.tiptap a[href] { color: var(--blue); text-underline-offset: .2em; cursor: pointer; overflow-wrap: anywhere }
+.tiptap [data-formula] { cursor: pointer; border-radius: 6px }
+.tiptap [data-formula]:hover { box-shadow: 0 0 0 2px var(--hover) }
+.tiptap [data-formula=inlineMath] { padding: 0 .14em }
+.tiptap div[data-formula] { overflow: auto; padding: 8px 16px }
+.tiptap .source-error, .rich-dialog [role=alert] { color: light-dark(#b93e31, #ff9382); font-size: .86em; white-space: pre-wrap }
+[data-formula=mermaid], .source-preview.diagram { background: #fafbfc; border-radius: 12px }
+[data-formula=mermaid] img, .source-preview img { display: block; max-width: 100%; max-height: 64vh; margin: 0 auto }
+.tiptap [data-formula=mermaid], #notebook-print [data-formula=mermaid] { position: relative; box-sizing: border-box }
+.tiptap [data-formula=mermaid] img, #notebook-print [data-formula=mermaid] img { width: 100%; object-fit: contain }
+.diagram-grip {
+  position: absolute; top: 50%; right: 0; transform: translateY(-50%); display: grid; place-items: center;
+  width: 16px; height: 52px; cursor: ew-resize; touch-action: none; opacity: 0;
+}
+.diagram-grip::after { content: ''; width: 5px; height: 34px; border-radius: 4px; background: #568be1; box-shadow: 0 0 0 2px white }
+[data-formula=mermaid]:hover .diagram-grip, .diagram-grip:active { opacity: 1 }
+[data-media-align=right] > .diagram-grip { left: 0; right: auto }
+.read-only :is(.diagram-grip, .media-align) { display: none }
+.tiptap [data-type=details] { display: flex; align-items: start; gap: 5px; padding: 4px 0 }
+.tiptap [data-type=details] > div { flex: 1; min-width: 0 }
+.tiptap [data-type=details] > button { width: 1.5em; height: 1.7em; border-radius: 6px; display: grid; place-items: center; color: var(--muted) }
+.tiptap [data-type=details] > button:hover { color: var(--blue); background: var(--hover) }
+.tiptap [data-type=details] > button::before {
+  content: ''; width: 0; height: 0; border: .33em solid transparent; border-right: 0; border-left: .48em solid currentColor;
+}
+.tiptap [data-type=details].is-open > button::before { rotate: 90deg }
+.tiptap summary { display: block; font-weight: 600; min-height: 1.7em }
+.tiptap summary:has(> br:only-child)::before { content: '折叠标题'; float: left; pointer-events: none; color: var(--muted); opacity: .65 }
+.tiptap [data-type=detailsContent] { margin-top: 4px; border-left: 2px solid var(--border); padding-left: 14px }
+.tiptap [data-node=photo] { position: relative; flex-direction: column; align-items: flex-start }
+.tiptap figcaption, #notebook-print figcaption { color: var(--muted); font-size: .84em; text-align: center; padding: 6px 0; width: 100%; overflow-wrap: anywhere }
+figcaption:empty { display: none }
+figcaption[data-align=left], #notebook-print [data-align=left] figcaption { text-align: left }
+figcaption[data-align=right], #notebook-print [data-align=right] figcaption { text-align: right }
+#notebook-print figure { width: fit-content; max-width: 100%; margin: 0 }
+.tiptap [data-media-align=left], #notebook-print [data-media-align=left] { margin-inline: 0 auto }
+.tiptap [data-media-align=center], #notebook-print [data-media-align=center] { margin-inline: auto }
+.tiptap [data-media-align=right], #notebook-print [data-media-align=right] { margin-inline: auto 0 }
+.media-align {
+  position: absolute; top: 8px; right: 8px; z-index: 2; display: flex; gap: 2px; padding: 3px;
+  border-radius: 10px; border: 1px solid var(--border); color: var(--ink); background: var(--paper);
+  box-shadow: 0 2px 10px rgb(0 0 0 / .14); opacity: 0; pointer-events: none; cursor: default;
+}
+[data-media-align]:hover > .media-align, .media-align:focus-within { opacity: 1; pointer-events: auto }
+.media-align button { width: 26px; height: 26px; padding: 0; display: grid; place-items: center; border-radius: 6px }
+.media-align button:hover { background: var(--hover) }
+.media-align button[aria-pressed=true] { color: var(--blue); background: color-mix(in srgb, var(--blue) 15%, transparent) }
+.tiptap .note-attachment { padding: 10px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--bar) }
+.note-attachment button { text-align: left; width: 100%; font-weight: 520; overflow-wrap: anywhere; color: var(--blue) }
+.note-attachment button::after { content: ' ↗' }
+.note-attachment :is(video, audio) { display: block; max-height: 65vh; width: 100%; border-radius: 9px; margin-top: 8px }
+.notebook dialog.rich-dialog { width: min(520px, 94vw); max-height: 90vh; overflow: auto }
+.rich-dialog .r { gap: 8px }
+.rich-dialog .controls { margin-top: 20px }
+.rich-dialog :is(input, textarea) { margin-bottom: 10px }
+.rich-dialog textarea {
+  display: block; width: 100%; box-sizing: border-box; margin-top: 12px; padding: 10px 12px; resize: vertical;
+  background: var(--paper); color: var(--ink); border: 1px solid var(--border); border-radius: 10px;
+  font: 400 13px/1.6 Consolas, Menlo, monospace; tab-size: 2;
+}
+.rich-dialog textarea:focus { border-color: var(--blue); outline: none }
+.rich-dialog .diagram-width { margin: 12px 0; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums }
+.notebook .diagram-width input { flex: 1; min-width: 0; margin: 0; padding: 0; accent-color: var(--blue) }
+.diagram-width output { min-width: 4ch; text-align: right }
+.source-preview { max-height: 32vh; overflow: auto; text-align: center; padding: 8px }
+.source-preview img { max-height: 30vh }
+@container (min-width: 603px) and (max-width: 760px) {
+  .format-bar button { width: 27px }
+  .format-bar i { display: none }
+}
