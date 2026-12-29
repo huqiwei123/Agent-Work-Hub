@@ -3,8 +3,10 @@ import { computed, ref, watch } from 'vue'
 import type { ChatStep } from '../../packages/shared/chatActivity'
 import ChatTool from './ChatTool.vue'
 import ChatText from './ChatText.vue'
+import ChatPicture from './ChatPicture.vue'
 
-const props = defineProps<{ steps?: ChatStep[]; text: string; plain?: boolean }>()
+const props = defineProps<{ steps?: ChatStep[]; text: string; plain?: boolean; images?: string[] }>()
+defineEmits<{ imageLoad: [] }>()
 const now = ref(Date.now())
 watch(() => {
   const last = props.steps?.at(-1)
@@ -41,6 +43,7 @@ const output = computed(() => {
     </template>
     <slot />
     <ChatText v-if="output.rest" :text="output.rest" :plain="plain" />
+    <ChatPicture v-for="(src, index) in images" :key="src" :src :index @load="$emit('imageLoad')" />
   </div>
 </template>
 

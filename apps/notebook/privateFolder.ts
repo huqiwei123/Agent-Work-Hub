@@ -1,7 +1,9 @@
 import { openJSON, passwordKey, sealJSON, type PasswordKey, type Sealed } from '../../packages/shared/sealed.ts'
+import { isNoteImage } from '../../packages/shared/creative.ts'
+import { inlineImage } from '../../packages/sdk/images.ts'
 import type { Book, Note, NoteTemplate } from './book'
 
-type FolderContents = { notes: Note[]; templates?: NoteTemplate[]; recentIds?: string[] }
+type FolderContents = { notes: Note[]; templates?: NoteTemplate[]; recentIds?: string[]; pinnedIds?: string[] }
 export type PrivateFolder = PasswordKey & FolderContents
 
 export async function unlockFolder(password: string, saved?: Sealed): Promise<PrivateFolder> {
@@ -12,10 +14,24 @@ export async function unlockFolder(password: string, saved?: Sealed): Promise<Pr
     if (!saved) return { ...keys, notes: [] }
     const data = await openJSON(keys.key, saved) as FolderContents
     if (!Array.isArray(data.notes)) throw Error()
-    return { ...keys, notes: data.notes, templates: data.templates, recentIds: data.recentIds }
+    return { ...keys, notes: data.notes, templates: data.templates, recentIds: data.recentIds, pinnedIds: data.pinnedIds }
   } catch {
     throw Error(saved === undefined ? '无法创建加密文件夹' : '密码不正确或加密文件夹已损坏')
   }
+}
+
+// A moved note or a pasted block may still refer to public media. Embed each
+// referenced image before sealing so the private snapshot can stand alone.
+async function privateContents(data: FolderContents) {
+  const images = new Map<string, string>()
+  const raw = JSON.stringify(data, (key, value) => {
+    if ((key === 'cover' || key === 'src') && isNoteImage(value)) images.set(value, '')
+    return value
+  })
+  if (!images.size) return data
+  for (const src of images.keys()) images.set(src, await inlineImage(src))
+  return JSON.parse(raw, (key, value) =>
+    key === 'cover' || key === 'src' ? images.get(value) ?? value : value) as FolderContents
 }
 
 // The SDK only ever receives public notes and a sealed snapshot, including during a move.
@@ -24,34 +40,41 @@ export function notebookStorage(book: Book, write: (rows: Book[]) => Promise<boo
   let version = 0
   async function save(folder?: PrivateFolder) {
     const current = ++version
-    if (folder) encrypted = sealJSON(folder, { notes: folder.notes, templates: folder.templates, recentIds: folder.recentIds })
+    if (folder) {
+      const { notes, templates, recentIds, pinnedIds } = folder
+      encrypted = privateContents({ notes, templates, recentIds, pinnedIds }).then(data => sealJSON(folder, data))
+    }
     const snapshot = await encrypted
     if (current !== version) return true
     book.encrypted = snapshot
     return write([book])
   }
 
-  async function transfer(folder: PrivateFolder, item?: Note, destination?: string) {
-    const notes = book.notes.slice()
-    const hidden = folder.notes.slice()
-    if (item) {
-      const incoming = destination === undefined
-      const source = incoming ? notes : hidden
-      const index = source.indexOf(item)
-      if (index < 0) throw Error('文档已变化，请重新打开')
-      source.splice(index, 1)
-      const target = incoming ? hidden : notes
-      target.push({ ...item, folder: destination ?? '', folderOrder: undefined, day: undefined })
-    }
-    const recentIds = folder.recentIds?.filter(id => id !== item?.id)
-    const sealed = await sealJSON(folder, { notes: hidden, templates: folder.templates, recentIds })
-    const current = destination !== undefined ? item!.id : item?.id === book.current ? '' : book.current
-    const next = { ...book, notes, current, encrypted: sealed, recentIds: book.recentIds?.filter(id => id !== item?.id) }
+  async function transfer(folder: PrivateFolder, selection: Note | Note[] = [], destination?: string) {
+    const items = Array.isArray(selection) ? selection : [selection]
+    const moving = new Set(items)
+    const incoming = destination === undefined
+    const source = incoming ? book.notes : folder.notes
+    const remaining = source.filter(item => !moving.has(item))
+    if (source.length - remaining.length !== items.length) throw Error('文档已变化，请重新打开')
+    const target = (incoming ? folder.notes : book.notes).slice()
+    for (const item of items) target.push({ ...item, folder: destination ?? '', folderOrder: undefined, day: undefined })
+    const notes = incoming ? remaining : target
+    const hidden = incoming ? target : remaining
+    const ids = new Set(items.map(n => n.id))
+    const recentIds = folder.recentIds?.filter(id => !ids.has(id))
+    const pinnedIds = folder.pinnedIds?.filter(id => !ids.has(id))
+    const contents = await privateContents({ notes: hidden, templates: folder.templates, recentIds, pinnedIds })
+    const sealed = await sealJSON(folder, contents)
+    const current = !incoming && items.length ? items[0].id : book.current && ids.has(book.current) ? '' : book.current
+    const next = { ...book, notes, current, encrypted: sealed,
+      recentIds: book.recentIds?.filter(id => !ids.has(id)), pinnedIds: book.pinnedIds?.filter(id => !ids.has(id)) }
     if (!await write([next])) throw Error('未能保存加密文件夹，原文档已保留')
     encrypted = Promise.resolve(sealed)
     Object.assign(book, next)
-    folder.notes = hidden
+    folder.notes = contents.notes
     folder.recentIds = recentIds
+    folder.pinnedIds = pinnedIds
   }
   return { save, transfer }
 }

@@ -7,10 +7,15 @@ export function isCreativeApp(info: AppInfo) {
   return info.builtin && info.enabled && creativeApps.includes(info.id)
 }
 export function usesImages(info: AppInfo) {
-  return isCreativeApp(info) && (info.id === 'ideas' || info.id === 'whiteboard')
+  return info.builtin && info.enabled && ['ideas', 'whiteboard', 'notebook'].includes(info.id)
 }
 export const mediaPrefix = 'awh://app/media/'
+// The notebook also renders whiteboard previews, whose /media/ URLs belong to the whiteboard.
+export const noteImagePrefix = 'awh://app/note-image/'
 export const mediaKey = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+export function isNoteImage(value: unknown): value is `${typeof noteImagePrefix}${string}` {
+  return typeof value === 'string' && value.startsWith(noteImagePrefix) && mediaKey.test(value.slice(noteImagePrefix.length))
+}
 export type Source = { url: string; text: string }
 export type ReaderTranslation = { id: string; title: string; texts: string[] }
 export type NotebookOutline = {

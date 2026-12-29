@@ -38,33 +38,38 @@ export function noteGraph(notes: Note[]): Graph {
   return { notes: live, edges, neighbors }
 }
 
-export function localGraph(graph: Graph, center: string): Graph {
-  const adjacent = graph.neighbors.get(center)
-  if (!adjacent) return graph
-  const included = (id: string) => id === center || adjacent.has(id)
-  return {
-    notes: graph.notes.filter(n => included(n.id)),
-    edges: graph.edges.filter(e => included(e.from) && included(e.to)),
-    neighbors: graph.neighbors,
-  }
+type Point = { x: number; y: number }
+type Size = { width: number; height: number }
+
+// The tooltip may cover labels. Only the stage edges can displace it.
+export function placePreview({ x, y }: Point, stage: Size, card: Size) {
+  const gap = 24
+  const maxLeft = stage.width - card.width - 8, maxTop = stage.height - card.height - 4
+  const left = Math.max(8, Math.min(maxLeft, x - card.width / 2))
+  const above = y - gap - card.height
+  if (above >= 4) return { left, top: above }
+  if (y + gap <= maxTop) return { left, top: y + gap }
+
+  const top = Math.max(4, Math.min(maxTop, y - card.height / 2))
+  if (x + gap <= maxLeft) return { left: x + gap, top }
+  if (x - gap - card.width >= 8) return { left: x - gap - card.width, top }
+  return { left, top: y < stage.height / 2 ? maxTop : 4 }
 }
 
-type Point = { x: number; y: number }
-export function arrange(graph: Graph, center = '') {
+export function arrange(graph: Graph) {
   const degree = (id: string) => graph.neighbors.get(id)!.size
   const ids = graph.notes.map(n => n.id).sort((a, b) =>
-    Number(b === center) - Number(a === center) || degree(b) - degree(a) || a.localeCompare(b))
+    degree(b) - degree(a) || a.localeCompare(b))
   const points = new Map<string, Point>()
-  const ring = !!center && ids.length <= 13
   ids.forEach((id, i) => {
-    const angle = ring ? (i - 1) * Math.PI * 2 / (ids.length - 1 || 1) - .32 : i * 2.39996 + .5
-    const radius = ring && i ? Math.max(1.8, ids.length / 4) : Math.sqrt(i) * 1.1
+    const angle = i * 2.39996 + .5
+    const radius = Math.sqrt(i) * 1.1
     points.set(id, i ? { x: radius * Math.cos(angle), y: radius * Math.sin(angle) } : { x: 0, y: 0 })
   })
   const nodes = [...points.values()]
   // Relax once per topology change. Only nearby pairs repel each other.
   const links = graph.edges.map(e => [points.get(e.from)!, points.get(e.to)!])
-  const iterations = ring ? 0 : Math.min(65, Math.ceil(26000 / (ids.length + links.length || 1)))
+  const iterations = Math.min(65, Math.ceil(26000 / (ids.length + links.length || 1)))
   for (let step = 0; step < iterations; step++) {
     const bins = new Map<string, Point[]>()
     const cooling = 1 - step / iterations
@@ -91,11 +96,10 @@ export function arrange(graph: Graph, center = '') {
       if (!bins.has(key)) bins.set(key, [])
       bins.get(key)!.push(a)
     }
-    if (center) Object.assign(nodes[0], { x: 0, y: 0 })
   }
   const xs = nodes.map(p => p.x), ys = nodes.map(p => p.y)
-  const cx = center || !nodes.length ? 0 : (Math.max(...xs) + Math.min(...xs)) / 2
-  const cy = center || !nodes.length ? 0 : (Math.max(...ys) + Math.min(...ys)) / 2
+  const cx = !nodes.length ? 0 : (Math.max(...xs) + Math.min(...xs)) / 2
+  const cy = !nodes.length ? 0 : (Math.max(...ys) + Math.min(...ys)) / 2
   let width = 3.5, height = 3.5
   for (const p of nodes) {
     p.x -= cx; p.y -= cy

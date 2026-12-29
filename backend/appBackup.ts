@@ -171,7 +171,7 @@ function readState(ws: Workspace, info: AppInfo, image: StatementSync, video: St
     if (info.permissions.includes('video.import') && videoIds(content).size)
       copyVideos(content, db.prepare('SELECT * FROM videos WHERE id=? ORDER BY part'), video, info.id, false)
     if (!usesImages(info)) return content
-    const used = mediaIds(content)
+    const used = mediaIds(content, info.id)
     if (!used.size) return content
     const read = db.prepare('SELECT bytes FROM images WHERE id = ?')
     for (const key of used) {
@@ -217,7 +217,6 @@ export function exportAppData(ws: Workspace, file: string, ids: string[]) {
           config.options = ws.localOptions(id, info.hash)
         if (info.builtin && id === 'notebook' && content) {
           content = notebookContent(content, config, false)
-          if (content.length > storageLimit(info)) throw Error('笔记本文件夹路径过长，无法完整导出')
         }
         if (content === null && !Object.keys(config).length) empty.push(info.name)
         add.run(id, Number(info.builtin), info.name, content, JSON.stringify(config))
@@ -312,7 +311,7 @@ function stageDatabase(archive: DatabaseSync, file: string, info: AppInfo, conte
     if (usesImages(info)) {
       db.exec('CREATE TABLE images (id TEXT PRIMARY KEY, bytes BLOB NOT NULL)')
       const add = db.prepare('INSERT INTO images VALUES (?, ?)')
-      const used = mediaIds(content)
+      const used = mediaIds(content, info.id)
       for (const { id, bytes } of archive.prepare('SELECT id, bytes FROM media WHERE app = ?').iterate(info.id)) {
         if (typeof id !== 'string' || !mediaKey.test(id) || !used.delete(id))
           throw Error('备份图片标识无效')

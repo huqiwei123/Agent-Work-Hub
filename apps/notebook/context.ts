@@ -1,6 +1,11 @@
 import type { JSONContent } from '@tiptap/core'
 import { attachmentImageLimit, type NotebookQuery, type ReadingContent } from '../../packages/shared/agent.ts'
 import { label, plain, type Note } from './book.ts'
+import { isNoteImage } from '../../packages/shared/creative.ts'
+
+export function customCover(src?: string): src is string {
+  return !!src?.startsWith('data:') || isNoteImage(src)
+}
 
 export function pictureCount(node: JSONContent): number {
   return node.type === 'photo' ? 1 : node.content?.reduce((n, child) => n + pictureCount(child), 0) ?? 0
@@ -96,7 +101,7 @@ export async function notebookContent(
     const pictures: string[] = []
     let text = noteText(note.body, pictures, links)
     if (search) text = excerpt(text, limit, terms)
-    else if (note.cover?.startsWith('data:')) text += '\n封面【图' + pictures.push(note.cover) + '】'
+    else if (customCover(note.cover)) text += '\n封面【图' + pictures.push(note.cover) + '】'
     const numbers = new Map<number, number>()
     for (const [index, key] of pictures.entries()) {
       if (!current()) throw Error('笔记范围已变化')

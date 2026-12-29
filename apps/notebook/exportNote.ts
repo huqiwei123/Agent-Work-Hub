@@ -9,7 +9,7 @@ import { renderSource, type SourceType } from './richBlocks'
 
 function inlinePhoto(id: string, editor: Editor) {
   const src = cover(id)
-  if (src?.startsWith('data:image/webp;base64,')) return src
+  if (src?.startsWith('data:image/')) return src
   const image = Array.from(editor.view.dom.querySelectorAll<HTMLImageElement>('img.photo'))
     .find(img => img.getAttribute('src') === src)
   if (!image?.naturalWidth) throw Error('图片尚未加载')

@@ -1,4 +1,4 @@
-import { mediaPrefix, mediaKey } from '../shared/creative'
+import { isNoteImage, mediaPrefix, mediaKey } from '../shared/creative.ts'
 
 export const imageTypes = 'image/png,image/jpeg,image/webp,image/gif,image/avif'
 export async function importImage(file: File) {
@@ -51,7 +51,7 @@ export function dataUrl(blob: Blob) {
   })
 }
 export async function inlineImage(src: string) {
-  if (!src.startsWith(mediaPrefix) || !mediaKey.test(src.slice(mediaPrefix.length))) throw Error('图片地址无效')
+  if (!isNoteImage(src) && (!src.startsWith(mediaPrefix) || !mediaKey.test(src.slice(mediaPrefix.length)))) throw Error('图片地址无效')
   const result = await fetch(src)
   if (!result.ok) throw Error('未找到原图片')
   return dataUrl(await result.blob())

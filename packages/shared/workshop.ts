@@ -25,7 +25,7 @@ export type Target = { id: string; hash: string }
 export type Project = { manifest: Manifest; js: string; css: string }
 export type Artwork = { icon: string; light: string; dark: string }
 export type Draft = Project & { color: string; symbol: string; summary: string; compatible: boolean }
-export type WorkshopMessage = { ask: string; answer: string; model: string; effort?: Effort; steps?: ChatStep[] }
+export type WorkshopMessage = { ask: string; answer: string; model: string; effort?: Effort; fast?: boolean; steps?: ChatStep[] }
 export type WorkshopHistory = {
   id: string; app?: string; updated: number; connection: string; messages: WorkshopMessage[]
 }
@@ -33,6 +33,7 @@ export type WorkshopTurn = {
   id: string
   model: string
   effort?: Effort
+  fast?: boolean
   target?: Target
   phase: 'plan' | 'build'
   input: string

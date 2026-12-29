@@ -2,12 +2,24 @@ import { dialog, Menu, session, WebContentsView, type BaseWindow, type BrowserWi
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import scrollbars from '../packages/ui/scrollbars.css?raw'
 import {
   browserPreferences, toolbarHeight, webAddress, type BrowserCommand, type BrowserPreferences, type BrowserState, type Login,
 } from '../packages/shared/browser'
 import type { Bounds } from '../packages/shared/model'
 import type { BrowserPages, BrowserQuestion, BrowserQuote } from '../packages/shared/browser'
 import { browserImage, browserText } from './browserContext'
+import { BrowserHistory } from './browserHistory'
+
+// The page follows nativeTheme independently of the browser toolbar. Keep site styles authoritative.
+const darkScrollbars = `@media (prefers-color-scheme: dark) and (forced-colors: none) {
+  ${scrollbars}
+  :root {
+    --awh-scroll-ink: #a8b5c8;
+    --awh-thumb: color-mix(in srgb, var(--awh-scroll-ink) 22%, transparent);
+  }
+  ::-webkit-scrollbar { background: transparent; }
+}`
 
 export function browserSession(root: string) {
   const partition = 'persist:browser-' + createHash('sha256').update(root).digest('hex')
@@ -30,7 +42,7 @@ function loginEndpoint(url: URL) {
   return url.origin === 'https://appleid.apple.com' && url.pathname === '/auth/authorize'
 }
 
-type Tab = { id: number; url: string; error: string; page?: WebContentsView; auth?: AbortController; document?: string }
+type Tab = { id: number; url: string; error: string; page?: WebContentsView; auth?: AbortController; document?: string; history?: boolean }
 
 export class Browser {
   private tabs: Tab[] = []
@@ -39,6 +51,7 @@ export class Browser {
   private bounds?: Bounds
   private prefs = browserPreferences()
   private sessionFile: string
+  private history: BrowserHistory
   private window: BaseWindow
   private session: Electron.Session
   private update: (state: BrowserState) => void
@@ -46,11 +59,12 @@ export class Browser {
 
   constructor(win: BrowserWindow, bucket: Electron.Session, update: (state: BrowserState) => void,
     offer: (login: Login) => void, private activate: () => void,
-    private pages: (pages: BrowserPages) => void, private quote: (quote: BrowserQuote) => void,
+    private pages: (pages: BrowserPages) => void, private quote: (quote: BrowserQuote, open: boolean) => void,
     private warn: (message: string) => void) {
     this.window = win
     this.session = bucket
     this.sessionFile = join(bucket.storagePath!, 'awh-tabs.json')
+    this.history = new BrowserHistory(join(bucket.storagePath!, 'awh-history.json'), warn)
     this.update = update
     this.offer = offer
   }
@@ -70,7 +84,7 @@ export class Browser {
           this.active = this.tabs.find((_, index) => index === selected) ?? this.tabs[0]
         }
       } catch { /* A damaged session must not prevent opening the homepage. */ }
-      for (const tab of this.tabs) if (tab.url) this.load(tab, tab.url)
+      for (const tab of this.tabs) if (tab.url) this.load(tab, tab.url, true)
     }
     if (url || !this.active) return this.add(url, auth)
     this.refresh()
@@ -100,6 +114,17 @@ export class Browser {
     this.destroy(tab)
     if (!this.tabs.length) return this.add()
     if (this.active === tab) this.active = this.tabs[index] ?? this.tabs[index - 1]
+    this.refresh()
+  }
+
+  private showHistory() {
+    let tab = this.tabs.find(item => item.history)
+    if (!tab) {
+      tab = this.tab('')
+      tab.history = true
+      this.tabs.push(tab)
+    }
+    this.active = tab
     this.refresh()
   }
 
@@ -151,11 +176,11 @@ export class Browser {
     return { title, body, selection, images: [] }
   }
 
-  private async ask(id: string, image?: Electron.ContextMenuParams) {
+  private async ask(id: string, image?: Electron.ContextMenuParams, open = true) {
     const wc = this.currentDocument(id)
     const content = image ? { image: await browserImage(wc, image) } : { selection: await browserText(wc, true) }
     this.currentDocument(id)
-    this.quote({ id, ...content })
+    this.quote({ id, ...content }, open)
   }
 
   private refresh() {
@@ -168,8 +193,9 @@ export class Browser {
       current: ready && tab.document ? { id: tab.document, title: ready.title.slice(0, 300) || new URL(ready.url).host } : undefined,
     })
     this.update({
-      tabs: this.tabs.map(({ id, url, page }) => ({
-        id, title: page?.webContents.getTitle() || webAddress(url)?.host || '新标签页',
+      history: tab.history ? this.history.visits : undefined,
+      tabs: this.tabs.map(({ id, url, page, history }) => ({
+        id, title: history ? '历史记录' : page?.webContents.getTitle() || webAddress(url)?.host || '新标签页',
       })),
       active: tab.id, url: tab.url, error: tab.error, loading: !!wc?.isLoadingMainFrame(),
       canBookmark: !!ready,
@@ -179,12 +205,13 @@ export class Browser {
     this.place(this.bounds)
   }
 
-  private load(tab: Tab, url: string) {
-    const wc = tab.page?.webContents ?? this.create(tab)
+  private load(tab: Tab, url: string, restoring = false) {
+    tab.history = false
+    const wc = tab.page?.webContents ?? this.create(tab, restoring)
     void wc.loadURL(url)
   }
 
-  private create(tab: Tab) {
+  private create(tab: Tab, restoring: boolean) {
     const preferences = {
       session: this.session, sandbox: true, nodeIntegration: false, contextIsolation: true, webSecurity: true,
       webviewTag: false, disableDialogs: true, navigateOnDragDrop: false,
@@ -196,8 +223,27 @@ export class Browser {
     page.setVisible(false)
     this.window.contentView.addChildView(page)
     const wc = page.webContents
+    wc.on('before-input-event', (event, input) => {
+      if (input.type !== 'keyDown' || input.key.toLowerCase() !== 'h' || !input.control || input.alt || input.shift ||
+          tab !== this.active || !page.getVisible()) return
+      event.preventDefault()
+      this.showHistory()
+    })
+    if (!tab.auth) wc.on('dom-ready', () => {
+      void wc.insertCSS(darkScrollbars, { cssOrigin: 'user' }).catch(() => {
+        if (!wc.isDestroyed() && !wc.isLoadingMainFrame()) console.warn('无法应用网页滚动条样式')
+      })
+    })
     wc.on('before-mouse-event', (_, mouse) => {
       if (mouse.type === 'mouseDown') this.activate()
+    })
+    wc.ipc.on('browser-selection', event => {
+      const id = tab.document
+      if (!id || tab.auth || tab.page !== page || tab !== this.active || !page.getVisible() ||
+          event.senderFrame !== wc.mainFrame || !this.bookmark) return
+      void this.ask(id, undefined, false).catch(() => {
+        // Navigation or a tab switch can invalidate a passive selection before it arrives.
+      })
     })
     wc.on('context-menu', (_, params) => {
       const id = tab.document
@@ -257,25 +303,31 @@ export class Browser {
       if (!e.isSameDocument) tab.url = wc.getURL() || e.url
       this.refresh()
     })
-    const committed = () => {
+    let visit: ReturnType<BrowserHistory['add']>
+    const committed = (success: boolean, sameDocument = false) => {
       if (tab.page !== page) return
       tab.url = wc.getURL()
       if (!tab.auth) tab.document = randomUUID()
+      visit = !tab.auth && !restoring && success
+        ? this.history.add(tab.url, sameDocument ? wc.getTitle() : '') : undefined
+      restoring = false
       this.refresh()
     }
-    wc.on('did-navigate', committed)
+    wc.on('did-navigate', (_, _url, status) => committed(status >= 200 && status < 400))
     wc.on('did-navigate-in-page', (_, url, main) => {
-      if (main && url !== tab.url) committed()
+      if (main && url !== tab.url) committed(true, true)
     })
     const changed = () => {
       if (tab.page !== page) return
       if (wc.getURL() && !tab.auth && !tab.error && !wc.isLoadingMainFrame()) tab.document ??= randomUUID()
+      if (visit && visit.url === wc.getURL()) this.history.rename(visit, wc.getTitle())
       this.refresh()
     }
     wc.on('did-stop-loading', changed)
     wc.on('page-title-updated', changed)
     wc.on('did-fail-load', (_, code, reason, url, main) => {
       if (!main || tab.page !== page || code === -3) return
+      restoring = false
       tab.error = reason || '无法连接网站'
       tab.document = undefined
       tab.url = url
@@ -323,18 +375,31 @@ export class Browser {
     if (!tab) return
     const wc = tab.page?.webContents
     if (command === 'assistant') return this.ask(tab.document ?? '')
+    if (command === 'history') return this.showHistory()
+    if (command === 'clearHistory') {
+      if (!tab.history) return
+      const { response } = await dialog.showMessageBox(this.window, {
+        type: 'warning', message: '清空此工作空间的历史记录？',
+        detail: '此操作无法撤销。已打开的标签页、收藏和网站登录状态会保留。',
+        buttons: ['取消', '清空'], defaultId: 0, cancelId: 0,
+      })
+      if (response !== 1 || this.active !== tab || !tab.history) return
+      this.history.remove()
+      return this.refresh()
+    }
     if (command === 'new') this.add()
     else if (command === 'home') {
       if (this.prefs.homepage) this.load(tab, this.prefs.homepage)
       else {
         this.destroy(tab)
+        tab.history = false
         tab.url = tab.error = ''
         this.refresh()
       }
     } else if (command === 'clear') {
       const { response } = await dialog.showMessageBox(this.window, {
         type: 'warning', message: '清除此工作空间的浏览数据？',
-        detail: '将关闭所有网页标签，清除本机的网站登录状态、缓存和标签记录。密码箱中的账号将保留。',
+        detail: '将关闭所有网页标签，清除本机的网站登录状态、缓存、历史记录和标签记录。密码箱中的账号将保留。',
         buttons: ['取消', '清除'], defaultId: 0, cancelId: 0,
       })
       if (response !== 1 || !this.tabs.includes(tab)) return
@@ -343,6 +408,7 @@ export class Browser {
       this.tabs = [this.active]
       try {
         rmSync(this.sessionFile, { force: true })
+        this.history.remove()
         await this.session.clearData()
         await this.session.clearAuthCache()
       } finally { this.refresh() }
@@ -351,6 +417,15 @@ export class Browser {
     else if (command === 'stop') wc?.stop()
     else if (command === 'reload') wc?.reload()
     else if (command && typeof command === 'object') {
+      if ('openVisit' in command || 'removeVisit' in command) {
+        if (!tab.history) return
+        const id = 'openVisit' in command ? command.openVisit : command.removeVisit
+        const visit = this.history.visits.find(row => row.id === id)
+        if (!visit) throw Error('这条历史记录已删除')
+        if ('openVisit' in command) return this.add(visit.url)
+        this.history.remove(visit.id)
+        return this.refresh()
+      }
       if ('url' in command) {
         if (!webAddress(command.url)) throw Error('仅支持 HTTP 或 HTTPS 网址')
         this.load(tab, command.url)
@@ -378,8 +453,9 @@ export class Browser {
   }
 
   close() {
+    this.history.flush()
     if (this.active && this.prefs.restore) {
-      const saved = this.tabs.filter(tab => !tab.auth)
+      const saved = this.tabs.filter(tab => !tab.auth && !tab.history)
       const urls = saved.map(tab => tab.url)
       try {
         if (urls.length > 1 || urls[0]) {

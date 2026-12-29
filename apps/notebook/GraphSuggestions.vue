@@ -7,6 +7,7 @@ import { canConnect, parseSuggestions, shortlist, suggestionRequest, type Sugges
 
 const props = defineProps<{
   graph: Graph
+  anchor?: Note
   connect: (source: Note, target: Note) => Promise<boolean>
 }>()
 const panel = ref<HTMLDialogElement>()
@@ -24,13 +25,12 @@ function reset() {
   error.value = ''
 }
 onBeforeUnmount(reset)
-defineExpose({
-  open(id: string) {
-    reset()
-    selected.value = id
-    panel.value?.showModal()
-  },
-})
+function open() {
+  if (!props.anchor) return
+  reset()
+  selected.value = props.anchor.id
+  panel.value?.showModal()
+}
 
 async function suggest() {
   const note = source.value
@@ -60,6 +60,9 @@ async function accept(target: Note) {
 </script>
 
 <template>
+  <button class="graph-ai" :disabled="!anchor" @click="open">
+    <Sparkles :size="16" />AI 关联建议
+  </button>
   <dialog ref="panel" class="graph-suggestions" aria-label="AI 关联建议" @close="reset" @cancel="saving && $event.preventDefault()">
     <h3 class="r"><Sparkles :size="19" />AI 关联建议
       <button class="square" aria-label="关闭" :disabled="saving" @click="panel?.close()"><X :size="17" /></button>

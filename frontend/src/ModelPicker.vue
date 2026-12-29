@@ -1,22 +1,29 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useId, watch } from 'vue'
-import { Gauge } from 'lucide-vue-next'
-import { apiEfforts, apiModels, effortLabels, providerName, type CliModel, type Connection, type Effort } from '../../packages/shared/agent'
+import { Gauge, Zap } from 'lucide-vue-next'
+import { apiEfforts, apiFastModel, apiModels, effortLabels, providerName, type CliModel, type Connection, type Effort } from '../../packages/shared/agent'
 import I from '../../packages/ui/Icon.vue'
 import { useHub } from './store'
 import { errorText, useAgent } from './agent'
 
 const props = defineProps<{
   compact?: boolean
-  session?: { connection: string; model: string; effort?: Effort; running: string | boolean; messages: unknown[] }
+  session?: { connection: string; model: string; effort?: Effort; fast?: boolean; running: string | boolean; messages: unknown[] }
+  config?: { connection: Connection; models: CliModel[]; loading: boolean; error: string }
 }>()
-const emit = defineEmits<{ choose: [id: string, model: string, effort?: Effort] }>()
+const emit = defineEmits<{ choose: [id: string, model: string, effort?: Effort, fast?: boolean]; refresh: [] }>()
 const a = useAgent()
 const s = useHub()
-const chat = computed(() => props.session ?? a.selected)
+const chat = computed(() => {
+  const c = props.config?.connection
+  if (!c) return props.session ?? a.selected
+  return { connection: c.id, model: c.model, fast: c.defaultFast, effort: undefined, running: false, messages: [] }
+})
 const started = computed(() => !!chat.value.messages.length)
-const current = computed(() => s.connections.find(c => c.id === chat.value.connection))
+const current = computed(() => props.config?.connection ?? s.connections.find(c => c.id === chat.value.connection))
+const providers = computed(() => props.config || started.value ? (current.value ? [current.value] : []) : s.connections)
 const label = computed(() => {
+  if (props.config) return selected.value?.label && chat.value.model ? selected.value.label : chat.value.model || '自动选择'
   if (current.value && (props.compact || props.session)) return chat.value.model || '自动选择'
   if (!started.value && !chat.value.connection && !a.canSchedule) return '选择模型'
   return a.modelLabel(chat.value)
@@ -24,15 +31,19 @@ const label = computed(() => {
 const catalog = ref<CliModel[]>([])
 watch(current, async c => {
   catalog.value = []
-  if (!c || c.kind === 'api') return
+  if (props.config || !c || c.kind === 'api') return
   const rows = await a.catalog(c).catch(() => [])
   if (current.value === c) catalog.value = rows
 }, { immediate: true })
-const selected = computed(() => catalog.value.find(m => chat.value.model ? m.id === chat.value.model : m.isDefault))
+const selected = computed(() => (props.config?.models ?? catalog.value).find(m => chat.value.model ? m.id === chat.value.model : m.isDefault))
+const supportsFast = computed(() => current.value?.kind === 'api' ? apiFastModel(chat.value.model)
+  : current.value?.kind === 'codex' && !!selected.value?.fast)
+const speedTitle = computed(() => (props.config ? '新对话默认使用快速模式' : '快速模式') +
+  (current.value?.kind === 'api' ? ' · 需接口支持 service_tier' : '') + ' · 可能消耗更多额度')
 const efforts = computed(() => current.value?.kind === 'api' ? apiEfforts : selected.value?.efforts ?? [])
 const effort = computed({
   get: () => chat.value.effort ?? '',
-  set: (value: Effort | '') => choose(chat.value.connection, chat.value.model, value || undefined),
+  set: (value: Effort | '') => choose(chat.value.connection, chat.value.model, value || undefined, chat.value.fast),
 })
 const id = useId()
 const panel = ref<HTMLElement>()
@@ -40,8 +51,10 @@ const preview = ref<Connection>()
 const models = ref<CliModel[]>([])
 const loading = ref(false)
 const error = ref('')
+let request = 0
 
 async function browse(c?: Connection, refresh = false) {
+  const version = ++request
   preview.value = c
   error.value = ''
   models.value = []
@@ -51,21 +64,26 @@ async function browse(c?: Connection, refresh = false) {
     models.value = apiModels(c).map((id) => ({ id, label: id, isDefault: id === c.model }))
     return
   }
+  if (props.config) {
+    if (refresh) emit('refresh')
+    return
+  }
   loading.value = true
   try {
     const rows = await a.catalog(c, refresh)
+    if (version !== request) return
     if (current.value === c) catalog.value = rows
-    if (preview.value === c) models.value = rows
+    models.value = rows
   } catch (e) {
-    if (preview.value === c) error.value = errorText(e)
+    if (version === request) error.value = errorText(e)
   } finally {
-    if (preview.value === c) loading.value = false
+    if (version === request) loading.value = false
   }
 }
 const options = computed(() => {
   const c = preview.value
   if (!c || c.kind === 'api') return models.value
-  const rows = [{ id: '', label: '自动选择' }, ...models.value]
+  const rows = [{ id: '', label: '自动选择' }, ...(props.config?.models ?? models.value)]
   if (c.model && !rows.some((m) => m.id === c.model)) rows.push({ id: c.model, label: c.model })
   return rows
 })
@@ -74,20 +92,25 @@ function open(event: ToggleEvent) {
   const fallback = !started.value && s.model.id ? s.model : undefined
   void browse(current.value ?? fallback)
   nextTick(() => {
-    const active = panel.value?.querySelector<HTMLElement>('[aria-pressed="true"]')
+    const active = panel.value?.querySelector<HTMLElement>(started.value ? '.models [aria-pressed="true"]' : '.providers [aria-pressed="true"]')
     const target = active ?? panel.value?.querySelector<HTMLElement>('button:enabled') ?? panel.value
     target?.focus()
   })
 }
-function choose(connection: string, model: string, level?: Effort) {
+function choose(connection: string, model: string, level?: Effort, fast?: boolean) {
   panel.value?.hidePopover()
   if (chat.value.running || (started.value && chat.value.connection !== connection)) return
-  if (props.session) return emit('choose', connection, model, level)
-  return a.selectModel(connection, model, level)
+  if (props.session || props.config) return emit('choose', connection, model, level, fast)
+  return a.selectModel(connection, model, level, fast)
+}
+function toggleFast() {
+  const { connection, model, effort, fast } = chat.value
+  if (supportsFast.value) choose(connection, model, effort, !fast)
+  else if (fast) choose(connection, model, effort)
 }
 function pickModel(connection: string, model: string) {
   const same = connection === chat.value.connection && model === chat.value.model
-  choose(connection, model, same ? chat.value.effort : undefined)
+  choose(connection, model, same ? chat.value.effort : undefined, same ? chat.value.fast : undefined)
 }
 function move(event: KeyboardEvent) {
   if (!event.key.startsWith('Arrow')) return
@@ -109,12 +132,13 @@ function move(event: KeyboardEvent) {
   <button
     class="picker r"
     type="button"
-    aria-label="选择提供商和模型"
-    :title="a.modelLabel(chat)"
+    :class="{ configured: config }"
+    :aria-label="config ? '选择模型' : '选择提供商和模型'"
+    :title="config ? label : a.modelLabel(chat)"
     :disabled="!!chat.running"
     :popovertarget="id"
   >
-    <span class="cut">{{ label }}</span
+    <span v-if="config?.connection.kind !== 'api'" class="cut">{{ label }}</span
     ><I name="down" :size="13" />
   </button>
   <div
@@ -123,32 +147,33 @@ function move(event: KeyboardEvent) {
     popover="auto"
     tabindex="-1"
     class="menu-panel model-menu"
-    :class="{ compact }"
+    :class="{ compact, configured: config }"
     @toggle="open"
     @keydown="move"
     @keydown.esc.stop
   >
     <div class="columns">
-      <div v-if="!started" class="column providers scroll">
+      <div class="column providers scroll">
         <div class="heading">提供商</div>
         <p v-if="compact && !s.connections.length && !a.canSchedule">请先在「设置 → 模型连接」中配置模型。</p>
         <button
-          v-for="row in s.connections"
+          v-for="row in providers"
           :key="row.id"
           type="button"
           class="option r"
           :aria-pressed="preview?.id === row.id"
-          :title="row.name"
+          :title="row.name || providerName[row.kind]"
           @click="browse(row)"
         >
           <I :name="row.kind === 'claude' ? 'spark' : row.kind === 'codex' ? 'code' : 'device'" :size="17" />
           <span class="sp cut">
-            <span>{{ row.name }}</span>
-            <small v-if="row.name !== providerName[row.kind]" class="cut">{{ providerName[row.kind] }}</small>
+            <span>{{ row.name || providerName[row.kind] }}</span>
+            <small v-if="row.name && row.name !== providerName[row.kind]" class="cut">{{ providerName[row.kind] }}</small>
           </span>
           <I v-if="preview?.id === row.id" name="right" :size="15" />
         </button>
-        <button v-if="!session && a.canSchedule" type="button" class="option r" @click="choose('', '')">
+        <p v-if="started && current" class="muted">新建对话可更换提供商</p>
+        <button v-if="!config && !session && !started && a.canSchedule" type="button" class="option r" @click="choose('', '')">
           <I name="bot" :size="17" />本地助手<I
             v-if="!chat.connection"
             name="check"
@@ -159,12 +184,12 @@ function move(event: KeyboardEvent) {
       </div>
       <div v-if="preview" class="column models scroll">
         <div class="heading r">
-          <span class="cut sp">{{ started ? preview.name : '模型' }}</span>
+          <span class="cut sp">模型</span>
           <button
             v-if="preview.kind !== 'api'"
             type="button"
             title="刷新模型列表"
-            :disabled="loading"
+            :disabled="loading || config?.loading"
             @click="browse(preview, true)"
           >
             <I name="refresh" :size="15" />
@@ -188,14 +213,18 @@ function move(event: KeyboardEvent) {
             class="blue"
           />
         </button>
-        <p v-if="loading" class="muted">正在获取模型…</p>
-        <p v-if="error" role="alert">{{ error }}</p>
+        <p v-if="loading || config?.loading" class="muted">正在获取模型…</p>
+        <p v-if="error || config?.error" role="alert">{{ error || config?.error }}</p>
       </div>
       <div class="heading" v-else-if="started">{{ a.modelLabel(chat) }}</div>
     </div>
-    <button v-if="!compact" type="button" class="r" @click="s.show('model')"><I name="settings" :size="16" />管理连接</button>
+    <button v-if="!compact && !config" type="button" class="r" @click="s.show('model')"><I name="settings" :size="16" />管理连接</button>
   </div>
-  <label v-if="current && (efforts.length || effort)" class="effort r"
+  <button v-if="current && (supportsFast || chat.fast)" type="button" class="quick r"
+    :title="speedTitle" :aria-pressed="!!chat.fast" :disabled="!!chat.running" @click="toggleFast">
+    <Zap :size="16" aria-hidden="true" />{{ config ? '新对话快速模式' : '快速模式' }}
+  </button>
+  <label v-if="!config && current && (efforts.length || effort)" class="effort r"
     :title="current.kind === 'api' ? '推理强度 · 需接口支持 reasoning_effort' : '推理强度'">
     <Gauge v-if="compact || session" :size="15" aria-hidden="true" />
     <span v-else>强度</span>
@@ -248,6 +277,35 @@ function move(event: KeyboardEvent) {
   background: var(--tint);
   color: var(--blue);
 }
+.picker.configured {
+  width: 100%;
+  max-width: 100%;
+  justify-content: space-between;
+  height: 43px;
+  margin-top: 8px;
+  border: 1px solid var(--border);
+  color: var(--ink);
+}
+.quick {
+  gap: 4px;
+  padding: 0 5px;
+  white-space: nowrap;
+  font-weight: 600;
+  height: 28px;
+  flex: none;
+  border-radius: 8px;
+}
+.configured + .quick {
+  margin-top: 6px;
+  font-size: 13px;
+}
+.quick:is(:hover, [aria-pressed=true]) {
+  background: var(--tint);
+  color: var(--blue);
+}
+.quick[aria-pressed=true] svg {
+  fill: currentColor;
+}
 .model-menu {
   margin: 0;
   inset: auto;
@@ -256,11 +314,12 @@ function move(event: KeyboardEvent) {
   left: anchor(left);
   font-size: 13.5px;
   max-width: calc(100vw - 32px);
+  position-try-fallbacks: flip-block, flip-inline;
 }
 .compact {
   right: 12px;
   width: auto;
-  max-width: max-content;
+  max-width: 430px;
 }
 .columns {
   display: flex;
@@ -271,10 +330,21 @@ function move(event: KeyboardEvent) {
   margin-bottom: 5px;
 }
 .column {
+  min-width: 0;
   max-height: min(37vh, 330px);
 }
 .providers {
   width: 178px;
+}
+.compact .providers { width: 40% }
+.compact .models { width: 60% }
+.compact .providers button.option {
+  padding-inline: 4px;
+  gap: 4px;
+}
+.compact .models button.option {
+  padding-inline: 5px;
+  gap: 5px;
 }
 .providers:has(+ .models) {
   padding-right: 6px;
@@ -292,6 +362,12 @@ p {
   color: var(--muted);
   font-size: 12px;
   overflow-wrap: anywhere;
+}
+.heading {
+  position: sticky;
+  top: 0;
+  background: var(--paper);
+  z-index: 1;
 }
 .model-menu button.r {
   width: 100%;

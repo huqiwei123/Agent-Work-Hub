@@ -2,6 +2,8 @@ import { contextLimit, type Effort, type HistoryPair } from '../packages/shared/
 import { Ajv } from 'ajv'
 import type { Report } from '../packages/shared/chatActivity.ts'
 import { chatEndpoint } from '../packages/shared/chatEndpoint.ts'
+import { ChatImages } from './chatImages.ts'
+import { apiUsage, type Metered } from './tokenUsage.ts'
 import { dayKey, planTools, taskOperations, type AppCall, type AssistantTool, type PlanTool } from '../packages/shared/model.ts'
 import { appInstructions, readCliProposal, validateAppCall } from './appTools.ts'
 import { batchFields, checkTarget, planToolRegistry as registry, toolDefinition, validDate, type AssistantReply, type PlanAction } from '../packages/shared/planActions.ts'
@@ -64,7 +66,7 @@ export function readToolCall(calls: unknown, allowed: AssistantTool[]): PlanActi
   return { name, args } as PlanAction
 }
 
-type Config = { url: string; model: string; effort?: Effort; key: string; fullArticle?: boolean }
+type Config = Metered & { url: string; model: string; effort?: Effort; fast?: boolean; key: string; fullArticle?: boolean }
 type Context = {
   workshop?: boolean
   active: string
@@ -78,14 +80,15 @@ type Context = {
   report?: Report
 }
 
-async function streamed(response: Response, context?: Context) {
+async function streamed(response: Response, images: ChatImages, onUsage: (data: unknown) => void, context?: Context) {
   let content = '', buffer = '', finish_reason = ''
+  let inline = false
   const tool_calls: { type: string; function: { name: string; arguments: string } }[] = []
   const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader()
   while (true) {
     const { value: chunk, done } = await reader.read()
-    if (done) break
-    buffer += chunk
+    if (done && !buffer.trim()) break
+    buffer += done ? '\n' : chunk
     const lines = buffer.split('\n')
     buffer = lines.pop()!
     for (const line of lines) {
@@ -93,14 +96,19 @@ async function streamed(response: Response, context?: Context) {
       const data = line.slice(5).trim()
       if (data === '[DONE]') return { message: { content, tool_calls }, finish_reason }
       if (!data) continue
-      const choice = JSON.parse(data).choices?.[0]
+      const event = JSON.parse(data)
+      if (event.usage) onUsage(event.usage)
+      const choice = event.choices?.[0]
       if (choice?.finish_reason) finish_reason = choice.finish_reason
       const delta = choice?.delta
       if (typeof delta?.reasoning_summary === 'string')
         context?.report?.({ type: 'summary', text: delta.reasoning_summary })
-      if (typeof delta?.content === 'string') {
-        content += delta.content
-        context?.delta?.(delta.content)
+      const chunkText = images.read(delta ?? choice?.message)
+      if (chunkText) {
+        // A Markdown image may span chunks. Hold the payload until it can be parsed.
+        inline ||= /data:image\//i.test(content.slice(-10) + chunkText)
+        content += chunkText
+        if (!inline) context?.delta?.(chunkText)
       }
       for (const part of delta?.tool_calls ?? []) {
         if (part.index !== 0) throw Error('每次只能调用一个工具。')
@@ -151,7 +159,7 @@ export async function chat(config: Config, text: string, instructions?: string, 
   ]
   const timeout = AbortSignal.timeout(config.fullArticle ? 600000 : context?.workshop ? 240000 : 90000)
   const signal = abort ? AbortSignal.any([abort, timeout]) : timeout
-  async function send(withTools: boolean, stream = !!context?.delta) {
+  async function send(withTools: boolean, stream = !!context?.delta, includeUsage = false) {
     return fetch(chatEndpoint(config.url), {
       method: 'POST',
       redirect: 'error',
@@ -162,6 +170,8 @@ export async function chat(config: Config, text: string, instructions?: string, 
       },
       body: JSON.stringify({
         model: config.model, reasoning_effort: config.effort, messages, stream,
+        stream_options: includeUsage ? { include_usage: true } : undefined,
+        service_tier: config.fast ? 'priority' : undefined,
         ...(withTools && {
           tools: tools.map(tool => ({
             type: 'function', function: toolDefinition(tool),
@@ -171,7 +181,13 @@ export async function chat(config: Config, text: string, instructions?: string, 
       }),
     })
   }
-  let response = await send(tools.length > 0)
+  const requestUsage = !!(config.recordUsage && context?.delta)
+  let response = await send(tools.length > 0, !!context?.delta, requestUsage)
+  // A streaming provider may reject just the optional usage flag.
+  if (requestUsage && [400, 422].includes(response.status)) {
+    await response.body?.cancel()
+    response = await send(tools.length > 0)
+  }
   // Retry only explicit capability rejections, before consuming any model output.
   if (context?.delta && [400, 422].includes(response.status)) {
     await response.body?.cancel()
@@ -188,19 +204,32 @@ export async function chat(config: Config, text: string, instructions?: string, 
   if (context?.images?.length && [400, 422].includes(response.status))
     throw Error('模型拒绝了图片请求，请确认模型支持图片输入。')
   if (!response.ok) throw Error('模型请求失败 ' + response.status)
-  const choice = response.headers.get('content-type')?.includes('text/event-stream')
-    ? await streamed(response, context)
-    : ((await response.json()) as any).choices?.[0]
+  const images = new ChatImages()
+  const streaming = response.headers.get('content-type')?.includes('text/event-stream')
+  let usage: ReturnType<typeof apiUsage>
+  let choice, body
+  try {
+    if (streaming) {
+      choice = await streamed(response, images, data => { usage = apiUsage(data) ?? usage }, context)
+    } else {
+      body = await response.json() as any
+      usage = apiUsage(body?.usage)
+      choice = body?.choices?.[0]
+    }
+  } finally {
+    config.recordUsage?.(usage)
+  }
   if (config.fullArticle && choice?.finish_reason === 'length') throw Error('回复超出模型输出上限，请切换支持更长输出的模型。')
   const message = choice?.message
   if (typeof message?.reasoning_summary === 'string')
     context?.report?.({ type: 'summary', text: message.reasoning_summary })
   if (message?.tool_calls != null && !(Array.isArray(message.tool_calls) && !message.tool_calls.length))
     return { action: readToolCall(message.tool_calls, textOnly ? [] : tools) }
-  if (typeof message?.content !== 'string' || !message.content.trim()) throw Error('模型返回的内容格式不正确')
+  const reply = images.reply(images.read(message ?? { images: body?.data }))
+  if ('images' in reply) return reply
   if (textOnly && !plan) {
-    const action = readCliProposal(message.content, tools)
+    const action = readCliProposal(reply.text, tools)
     if (action) return { action }
   }
-  return { text: message.content }
+  return reply
 }

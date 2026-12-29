@@ -171,7 +171,7 @@ export class SyncData {
         if (!info.builtin) checkCustom(value)
         validateState(info, content)
         if (content !== '[]' && content !== 'null') data[key] = content
-        if (usesImages(info)) for (const media of mediaIds(content)) {
+        if (usesImages(info)) for (const media of mediaIds(content, id)) {
           const bytes = db.prepare('SELECT bytes FROM images WHERE id=?').get(media)?.bytes as Uint8Array
           checkImage(bytes)
           data['image:' + id + ':' + media] = Buffer.from(bytes).toString('base64')
@@ -206,7 +206,7 @@ export class SyncData {
       if (usesImages(info)) {
         db.exec('CREATE TABLE IF NOT EXISTS images (id TEXT PRIMARY KEY, bytes BLOB NOT NULL)')
         const add = db.prepare('INSERT OR REPLACE INTO images VALUES (?,?)')
-        for (const media of mediaIds(raw)) {
+        for (const media of mediaIds(raw, id)) {
           const bytes = Buffer.from(data['image:' + id + ':' + media] || '', 'base64')
           if (!mediaKey.test(media)) throw Error('图片标识无效')
           checkImage(bytes)

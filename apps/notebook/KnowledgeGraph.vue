@@ -1,30 +1,29 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Focus, Minus, Orbit, Pause, Play, Plus, Sparkles } from 'lucide-vue-next'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { Focus, Minus, Orbit, Pause, Play, Plus } from 'lucide-vue-next'
 import { cover } from './art'
 import { label, type FolderPath, type Note } from './book'
 import { excerpt } from './wiki'
-import { arrange, groupColor, localGraph, noteGraph } from './graph'
-import GraphSuggestions from './GraphSuggestions.vue'
-import { localEdition } from './edition'
+import { arrange, groupColor, noteGraph, placePreview, type Edge } from './graph'
 import vertices from './brain.obj?raw'
 import { axon, camera, cortex, drawCortex, spatialLayout, traceAxon } from './neuralSpace'
 import './graph.css'
 
+// Keep the offline pinyin dictionary out of the notebook entry bundle.
+const GraphPicker = defineAsyncComponent(() => import('./GraphPicker.vue'))
 const props = defineProps<{
-  notes: Note[]; folders: Map<string, FolderPath>; encrypted: boolean
-  connect: (source: Note, target: Note) => Promise<boolean>
+  notes: Note[]; folders: Map<string, FolderPath>; encrypted: boolean; center: string
 }>()
 const emit = defineEmits<{ open: [id: string]; create: [] }>()
-const local = defineModel<boolean>('local', { required: true })
-const center = defineModel<string>('center', { required: true })
+const previews = defineModel<boolean>('previews', { required: true })
 const graph = computed(() => noteGraph(props.notes))
-const anchor = computed(() => graph.value.notes.find(n => n.id === center.value) ?? graph.value.notes[0])
-const visible = computed(() => local.value && anchor.value ? localGraph(graph.value, anchor.value.id) : graph.value)
-// A local view filters the full layout without changing the camera or any note's depth.
+const kinds = ['文件夹', '标签', '文件'] as const
+const kind = ref<typeof kinds[number]>('文件夹')
+const highlight = ref('')
+const selectedFile = computed(() => kind.value === '文件' && highlight.value
+  ? graph.value.notes.find(n => n.id === highlight.value) : undefined)
+const anchor = computed(() => selectedFile.value ?? graph.value.notes.find(n => n.id === props.center) ?? graph.value.notes[0])
 const layout = computed(() => spatialLayout(arrange(graph.value).points))
-const suggestions = ref<InstanceType<typeof GraphSuggestions>>()
-const byTag = ref(false)
 const paused = ref(false)
 const stage = ref<HTMLElement>()
 const canvas = ref<HTMLCanvasElement>()
@@ -34,39 +33,53 @@ const mesh = cortex(vertices)
 const zoom = ref(1), panX = ref(0), panY = ref(0)
 const project = computed(() => camera(width.value, height.value, zoom.value, yaw.value, pitch.value))
 const hovered = ref('')
-const highlight = ref('')
-const drag = ref<{ x: number; y: number; id: number; pan: boolean }>()
+const drag = ref<{ x: number; y: number; id: number; pan: boolean; moving: boolean }>()
 
 function folder(note: Note) {
   const f = props.folders.get(note.folder)
   return props.encrypted ? '加密文件夹' : f ? [...f.ancestors, f].map(part => part.name).join(' / ') : '其他'
 }
-function group(note: Note) {
-  return byTag.value ? (note.tags?.length ? '#' + note.tags[0] : '无标签') : folder(note)
+function groups(note: Note) {
+  if (kind.value !== '标签') return [folder(note)]
+  return note.tags?.length ? note.tags.map(tag => '#' + tag) : ['无标签']
 }
+function group(note: Note) {
+  const names = groups(note)
+  return names.includes(highlight.value) ? highlight.value : names[0]
+}
+const collator = new Intl.Collator('zh-CN-u-co-pinyin', { numeric: true })
 const colors = computed(() => {
-  const names = [...new Set(graph.value.notes.map(group))].sort()
+  const names = [...new Set(graph.value.notes.flatMap(groups))].sort(collator.compare)
   return new Map(names.map((name, i) => [name, groupColor(i)]))
 })
-const legend = computed(() => [...new Set(visible.value.notes.map(group))].sort())
+const choices = computed(() => {
+  if (kind.value !== '文件') return [...colors.value].map(([name, color]) => ({ name, value: name, color }))
+  return graph.value.notes.map(note => {
+    const detail = folder(note)
+    return { name: label(note), value: note.id, detail, color: colors.value.get(detail) }
+  }).sort((a, b) => collator.compare(a.name, b.name) || collator.compare(a.detail, b.detail))
+})
+watch(choices, items => {
+  if (!items.some(item => item.value === highlight.value)) highlight.value = ''
+})
+function cells(x: number, y: number, half: number, radius = 9) {
+  const keys = []
+  for (let i = Math.floor((x - half) / 12); i <= Math.floor((x + half) / 12); i++)
+    for (let j = Math.floor((y - radius) / 10); j <= Math.floor((y + radius) / 10); j++) keys.push(i + ',' + j)
+  return keys
+}
 const nodes = computed(() => {
-  const notes = new Map(visible.value.notes.map(n => [n.id, n]))
+  const notes = new Map(graph.value.notes.map(n => [n.id, n]))
   const result = new Map<string, {
     x: number; y: number; depth: number; note: Note; color: string; size: number; caption: boolean; current: boolean
   }>()
   // Reserve space for every node, then for high-degree titles first.
   const occupied = new Set<string>()
-  function cells(x: number, y: number, half: number) {
-    const keys = []
-    for (let i = Math.floor((x - half) / 12); i <= Math.floor((x + half) / 12); i++)
-      for (let j = Math.floor((y - 9) / 10); j <= Math.floor((y + 9) / 10); j++) keys.push(i + ',' + j)
-    return keys
-  }
   for (const [id, pos] of layout.value) {
     const note = notes.get(id)
     if (!note) continue
     const { x, y, depth, scale } = project.value(pos)
-    const current = local.value && id === anchor.value?.id
+    const current = id === selectedFile.value?.id
     const size = current ? 16 : Math.min(15, 7 + Math.sqrt(graph.value.neighbors.get(id)!.size) * 2) * scale
     for (const key of cells(x, y, 10)) occupied.add(key)
     result.set(id, { x, y, depth, note, current, caption: false, color: colors.value.get(group(note))!, size })
@@ -79,22 +92,84 @@ const nodes = computed(() => {
   }
   return result
 })
-const fibres = computed(() => visible.value.edges.map(edge => ({
+const fibres = computed(() => graph.value.edges.map(edge => ({
   ...edge, points: axon(layout.value.get(edge.from)!, layout.value.get(edge.to)!, edge.from + '/' + edge.to),
 })))
 const lines = computed(() => fibres.value.map(edge => ({ ...edge, ...traceAxon(edge.points, project.value) })))
 const preview = computed(() => nodes.value.get(hovered.value))
+const matchingIds = computed(() => highlight.value && kind.value !== '文件'
+  ? new Set(graph.value.notes.filter(n => group(n) === highlight.value).map(n => n.id))
+  : null)
+function excluded(id: string) {
+  return matchingIds.value !== null && !matchingIds.value.has(id)
+}
+const focusId = computed(() => selectedFile.value?.id ?? (excluded(hovered.value) ? '' : hovered.value))
+const previewCard = ref<HTMLElement>()
+const cardSize = ref<{ width: number; height: number }>()
+watch(previewCard, (card, _, onCleanup) => {
+  cardSize.value = undefined
+  if (!card) return
+  const observer = new ResizeObserver(([entry]) => {
+    const { inlineSize, blockSize } = entry.borderBoxSize[0]
+    cardSize.value = { width: inlineSize, height: blockSize }
+  })
+  observer.observe(card, { box: 'border-box' })
+  onCleanup(() => observer.disconnect())
+}, { flush: 'post' })
 const placement = computed(() => {
-  const p = preview.value!
-  const x = p.x + panX.value, y = p.y + panY.value
-  return {
-    left: Math.max(8, Math.min(width.value - 298, x - 145)) + 'px',
-    top: Math.max(4, Math.min(height.value - 204, y > 226 ? y - 220 : y + 40)) + 'px',
-  }
+  if (!preview.value || !cardSize.value) return { visibility: 'hidden' as const }
+  const point = { x: preview.value.x + panX.value, y: preview.value.y + panY.value }
+  const { left, top } = placePreview(point, { width: width.value, height: height.value }, cardSize.value)
+  return { left: left + 'px', top: top + 'px' }
 })
-function dimmed(n: Note) {
-  if (hovered.value) return hovered.value !== n.id && !graph.value.neighbors.get(hovered.value)?.has(n.id)
-  return !!highlight.value && group(n) !== highlight.value
+// Reserve label space for the focused neighborhood independently of depth.
+// Only run this extra layout while hovering or focusing a node.
+const focusLabels = computed(() => {
+  const result = new Map<string, { left: string; top: string }>()
+  const id = focusId.value
+  if (!id) return result
+  const occupied = new Map<string, number>()
+  const nearby = [id, ...(graph.value.neighbors.get(id) ?? [])].filter(key => !excluded(key) && nodes.value.has(key))
+  for (const key of nearby) {
+    const { x, y } = nodes.value.get(key)!
+    for (const cell of cells(x, y, 9)) occupied.set(cell, 1)
+  }
+  for (const key of nearby) {
+    const p = nodes.value.get(key)!
+    const half = Math.min(71, label(p.note).length * 7 + 6)
+    const gap = p.current ? 38 : 26
+    const side = half + 16
+    const positions = [[0, gap], [0, -gap], [side, 0], [-side, 0]]
+    for (const dy of [gap, -gap, gap + 30, -gap - 30, gap + 60, -gap - 60]) {
+      if (Math.abs(dy) > gap) positions.push([0, dy])
+      positions.push([side, dy], [-side, dy])
+    }
+    // Always show the title, falling back to the least crowded position.
+    let best = positions[0], score = Infinity
+    for (const offset of positions) {
+      const x = p.x + offset[0], y = p.y + offset[1]
+      const outside = x + panX.value < half || x + panX.value > width.value - half ||
+        y + panY.value < 12 || y + panY.value > height.value - 12
+      let cost = outside ? 1000 : 0
+      for (const cell of cells(x, y, half, 11)) cost += occupied.get(cell) ?? 0
+      if (cost < score) { best = offset; score = cost }
+      if (!score) break
+    }
+    const x = p.x + best[0], y = p.y + best[1]
+    for (const cell of cells(x, y, half, 11)) occupied.set(cell, 16)
+    result.set(key, { left: `calc(50% + ${best[0]}px)`, top: `calc(50% + ${best[1]}px)` })
+  }
+  return result
+})
+function dimmed(id: string) {
+  const focus = focusId.value
+  return excluded(id) || (!!focus && focus !== id && !graph.value.neighbors.get(focus)?.has(id))
+}
+function lineEmphasis({ from, to }: Edge) {
+  if (excluded(from) || excluded(to)) return 'faded'
+  const focus = focusId.value
+  if (focus) return focus === from || focus === to ? 'lit' : 'faded'
+  return matchingIds.value ? 'lit' : ''
 }
 function reset() {
   zoom.value = 1
@@ -102,10 +177,9 @@ function reset() {
   panX.value = panY.value = 0
   hovered.value = highlight.value = ''
 }
-watch([local, center], () => {
+watch(kind, () => {
   hovered.value = highlight.value = ''
 })
-watch(byTag, () => highlight.value = '')
 function scale(factor: number, x = 0, y = 0) {
   const next = Math.max(.4, Math.min(12, zoom.value * factor))
   panX.value = x + (panX.value - x) * next / zoom.value
@@ -118,16 +192,28 @@ function wheel(event: WheelEvent) {
   scale(Math.exp(-event.deltaY * .0018), event.clientX - rect.left - rect.width / 2, event.clientY - rect.top - rect.height / 2)
 }
 function start(event: PointerEvent) {
-  if (drag.value || ![0, 1].includes(event.button) || (event.target as Element).closest('button')) return
+  const button = (event.target as Element).closest('button')
+  if (drag.value || ![0, 1].includes(event.button) || (button && !button.classList.contains('graph-node'))) return
   event.preventDefault()
-  stage.value!.setPointerCapture(event.pointerId)
-  hovered.value = ''
-  drag.value = { id: event.pointerId, x: event.clientX, y: event.clientY, pan: event.shiftKey || event.button === 1 }
+  const target = button ?? stage.value!
+  target.setPointerCapture(event.pointerId)
+  if (!button) hovered.value = ''
+  drag.value = {
+    id: event.pointerId, x: event.clientX, y: event.clientY,
+    pan: event.shiftKey || event.button === 1, moving: !button,
+  }
 }
 function move(event: PointerEvent) {
   const d = drag.value
   if (d?.id !== event.pointerId) return
   const dx = event.clientX - d.x, dy = event.clientY - d.y
+  if (!d.moving) {
+    if (Math.hypot(dx, dy) < 4) return
+    // Transfer capture so releasing a drag can't click the starting node.
+    stage.value!.setPointerCapture(event.pointerId)
+    d.moving = true
+    hovered.value = ''
+  }
   d.x = event.clientX
   d.y = event.clientY
   if (d.pan) {
@@ -137,6 +223,9 @@ function move(event: PointerEvent) {
     yaw.value += dx * .007
     pitch.value = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, pitch.value - dy * .007))
   }
+}
+function finish(event: PointerEvent) {
+  if (drag.value?.id === event.pointerId) drag.value = undefined
 }
 const motion = matchMedia('(prefers-reduced-motion: reduce)')
 const reduced = ref(false)
@@ -182,24 +271,12 @@ onBeforeUnmount(() => {
 <template>
   <section class="knowledge" :class="{ paused: still }" aria-label="知识图谱">
     <div class="graph-tools">
-      <div class="graph-switch" role="group" aria-label="图谱范围">
-        <button :aria-pressed="!local" @click="local = false">全局图谱</button>
-        <button :aria-pressed="local" :disabled="!anchor" @click="local = true">局部关系</button>
-      </div>
-      <label v-if="anchor" class="graph-center" :class="{ reserved: !local }">
-        <select :value="anchor.id" :title="label(anchor)" aria-label="中心笔记" @change="center = ($event.target as HTMLSelectElement).value">
-          <button type="button"><component is="selectedcontent" class="cut" /></button>
-          <option v-for="n in local ? graph.notes : [anchor]" :key="n.id" :value="n.id">{{ label(n) }}</option>
-        </select>
-      </label>
-      <button v-if="!localEdition && !encrypted" class="graph-ai" :disabled="!anchor" @click="suggestions?.open(anchor!.id)">
-        <Sparkles :size="16" />AI 关联建议
-      </button>
+      <div class="graph-count">{{ graph.notes.length }} 篇笔记 <span>·</span> {{ graph.edges.length }} 条关联</div>
+      <slot name="tools" :graph="graph" :anchor="anchor" />
     </div>
-    <div class="graph-count">{{ visible.notes.length }} 篇笔记 <span>·</span> {{ visible.edges.length }} 条关联</div>
-    <div ref="stage" class="graph-stage" :class="{ dragging: drag }" @wheel.prevent="wheel"
-      aria-label="拖动旋转，按住 Shift 拖动平移，滚轮缩放"
-      @pointerdown="start" @pointermove="move" @lostpointercapture="drag = undefined">
+    <div ref="stage" class="graph-stage" :class="{ dragging: drag?.moving }" @wheel.prevent="wheel"
+      aria-label="从节点或空白处拖动旋转，单击节点打开笔记，按住 Shift 拖动平移，滚轮缩放"
+      @pointerdown="start" @pointermove="move" @pointerup="finish" @pointercancel="finish" @lostpointercapture.self="finish">
       <div v-if="!anchor" class="graph-empty">
         <Orbit :size="48" :stroke-width="1" />
         <strong>还没有笔记</strong>
@@ -209,9 +286,8 @@ onBeforeUnmount(() => {
       <div v-if="anchor" class="graph-space" :style="{ transform: 'translate(' + panX + 'px,' + panY + 'px)' }">
           <svg class="graph-lines" width="100%" height="100%" aria-hidden="true">
             <g v-for="(line, i) in lines" :key="i" :style="{ '--delay': -(i * .73 % 2.8) + 's' }"
-              :class="{ mutual: line.mutual, lit: hovered === line.from || hovered === line.to,
-                faded: hovered && hovered !== line.from && hovered !== line.to }">
-              <polyline v-for="(branch, j) in line.branches" :key="j" :points="branch" />
+              :class="[{ mutual: line.mutual }, lineEmphasis(line)]">
+              <path v-for="(branch, j) in line.branches" :key="j" class="axon-branch" :d="branch" />
               <path :id="'axon-' + i" :d="line.path" pathLength="100" />
               <use :href="'#axon-' + i" class="stream" />
               <use :href="'#axon-' + i" class="spark" />
@@ -219,17 +295,18 @@ onBeforeUnmount(() => {
             </g>
           </svg>
           <button v-for="([id, point], i) in nodes" :key="id" class="graph-node" :aria-label="label(point.note)" :data-note-id="id"
-            :class="{ central: point.current, dimmed: dimmed(point.note), active: id === hovered }"
+            :class="{ central: point.current, dimmed: dimmed(id), active: id === focusId, related: focusLabels.has(id) }"
             :style="{ transform: 'translate(' + point.x + 'px,' + point.y + 'px) translate(-50%,-50%)',
               '--depth': Math.round(100 + point.depth * 80), '--delay': -(i * 1.37 % 3.2) + 's',
               '--node-color': point.color, '--size': point.size + 'px' }"
             @mouseenter="hovered = id" @mouseleave="hovered = ''" @focus="hovered = id" @blur="hovered = ''"
             @click="emit('open', id)">
             <i></i>
-            <span v-if="point.caption || hovered === id" class="cut">{{ label(point.note) }}</span>
+            <span v-if="point.caption || hovered === id || focusLabels.has(id)" class="cut"
+              :style="focusLabels.get(id)">{{ label(point.note) }}</span>
           </button>
       </div>
-      <div v-if="preview" class="graph-preview" :style="placement" role="tooltip">
+      <div v-if="previews && preview" ref="previewCard" class="graph-preview" :style="placement" role="tooltip">
         <img v-if="cover(preview.note.cover)" :src="cover(preview.note.cover)" alt="" />
         <strong class="cut">{{ label(preview.note) }}</strong>
         <p>{{ excerpt(preview.note) || '暂无正文' }}</p>
@@ -237,19 +314,12 @@ onBeforeUnmount(() => {
           <span>{{ graph.neighbors.get(preview.note.id)?.size }} 条关联</span>
         </div>
       </div>
-      <div v-if="local && anchor && !visible.edges.length" class="graph-isolated">这篇笔记还没有引用或反向引用</div>
     </div>
     <div class="graph-footer">
-      <div class="graph-switch" role="group" aria-label="节点配色">
-        <button :aria-pressed="!byTag" @click="byTag = false">文件夹</button>
-        <button :aria-pressed="byTag" title="按第一个标签着色" @click="byTag = true">标签</button>
+      <div class="graph-switch" role="group" aria-label="图谱筛选">
+        <button v-for="item in kinds" :key="item" :aria-pressed="kind === item" @click="kind = item">{{ item }}</button>
       </div>
-      <div class="graph-legend">
-        <button v-for="name in legend" :key="name" :aria-pressed="highlight === name" :title="name"
-          @click="highlight = highlight === name ? '' : name">
-          <i :style="{ background: colors.get(name) }"></i><span class="cut">{{ name }}</span>
-        </button>
-      </div>
+      <GraphPicker v-model="highlight" :kind :choices />
       <div class="graph-controls">
         <button title="缩小" @click="scale(.8)"><Minus :size="15" /></button>
         <button title="重置视图" @click="reset"><Focus :size="16" /></button>
@@ -258,7 +328,10 @@ onBeforeUnmount(() => {
           <Play v-if="paused" :size="14" /><Pause v-else :size="14" />
         </button>
       </div>
+      <button type="button" class="graph-preview-switch" role="switch" :aria-checked="previews"
+        :title="previews ? '关闭悬停预览' : '开启悬停预览'" @click="previews = !previews">
+        悬停预览<i aria-hidden="true"></i>
+      </button>
     </div>
-    <GraphSuggestions v-if="!localEdition && !encrypted" ref="suggestions" :graph="graph" :connect="connect" />
   </section>
 </template>

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from 'node:http'
 import { AgentData } from '../backend/agentData.ts'
-import { cliChat, cliModels, cliSkills, codexPrograms, detect } from '../backend/agentCli.ts'
+import { cliChat, cliModels, cliSkills, codexImage, codexPrograms, detect } from '../backend/agentCli.ts'
 import { chat } from '../backend/assistant.ts'
 import { planReply } from '../backend/planDraft.ts'
 import { finishSteps, recordStep, savedSteps } from '../packages/shared/chatActivity.ts'
@@ -85,6 +85,73 @@ test('activity preserves event order, stops timers and keeps summaries out of sa
   assert.ok(steps[0].seconds >= 0 && steps[2].seconds >= 0)
   assert.doesNotMatch(JSON.stringify(savedSteps(steps)), /摘要/)
   assert.equal(steps[0].summary, '摘要')
+})
+
+test('对话接收纯图片、图文和流式图片，保留安全链接并拒绝本地文件', async t => {
+  const base64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+  const url = 'data:image/png;base64,' + base64
+  const image = { type: 'image_url', image_url: { url } }
+  const remote = 'https://example.org/a.png'
+  const messages = [
+    { content: null, images: [image] },
+    { content: [{ type: 'text', text: '结果' }, image] },
+    { content: '![截图](' + url + ')' },
+    { content: '![图片](' + remote + ')' },
+    { images: [{ image_url: { url: 'file:///tmp/local.png' } }] },
+    { images: [{ image_url: { url: 'https://localhost/a' } }] },
+    { images: [{ b64_json: Buffer.from('<svg/>').toString('base64') }] },
+  ]
+  const server = createServer(async (req, res) => {
+    let body = ''
+    for await (const chunk of req) body += chunk
+    const message = messages.shift()
+    if (message) {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ choices: [{ message }] }))
+      return
+    }
+    assert.equal(JSON.parse(body).messages.at(-1).content[1].image_url.url, url)
+    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    for (const delta of [{ content: '示例' }, { images: [image] }, { content: [image] }])
+      res.write('data: ' + JSON.stringify({ choices: [{ delta }] }) + '\n\n')
+    res.end('data: [DONE]\n\n')
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  const api = { ...newConnection(), model: 'demo', url: 'http://127.0.0.1:' + server.address().port }
+  const ask = () => chat(api, '图片')
+  assert.deepEqual(await ask(), { text: '', images: [url] })
+  assert.deepEqual(await ask(), { text: '结果', images: [url] })
+  assert.deepEqual(await ask(), { text: '', images: [url] })
+  assert.deepEqual(await ask(), { text: '', images: [remote] })
+  await assert.rejects(ask(), /图片/)
+  await assert.rejects(ask(), /公网/)
+  await assert.rejects(ask(), /图片/)
+  const chunks = []
+  const result = await chat(api, '看图', '', { active: 'bot', tools: [], images: [url], delta: s => chunks.push(s) })
+  assert.deepEqual(result, { text: '示例', images: [url] })
+  assert.deepEqual(chunks, ['示例'])
+})
+
+test('快速模式独立于推理强度，只为启用的 GPT 请求发送优先级', async t => {
+  const requests = []
+  const server = createServer(async (req, res) => {
+    let body = ''
+    for await (const chunk of req) body += chunk
+    requests.push(JSON.parse(body))
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }))
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  const api = { ...newConnection(), model: 'gpt-6.3-astra', url: 'http://127.0.0.1:' + server.address().port }
+  for (const fast of [true, false, undefined])
+    await chat(forTurn(api, api.model, 'high', fast), '测试')
+  assert.deepEqual(requests.map(r => r.service_tier), ['priority', undefined, undefined])
+  assert.ok(requests.every(r => r.reasoning_effort === 'high'))
+  assert.throws(() => forTurn({ ...api, model: 'other' }, 'other', undefined, true), /快速模式/)
+  assert.throws(() => forTurn({ ...api, kind: 'claude' }, 'sonnet', undefined, true), /快速模式/)
+  assert.throws(() => forTurn(api, api.model, undefined, 'true'), /快速模式/)
 })
 
 test('streaming handles split events, validated tool calls and cancellation', async (t) => {
@@ -222,6 +289,7 @@ else if (codex) {
       args.some(arg => arg.includes('private-value'))) process.exit(1)
   require('node:readline').createInterface({input:process.stdin}).on('line', line => {
     const {method,params,id} = JSON.parse(line)
+    if (method === 'initialize' && mode === 'image' && !params.capabilities?.experimentalApi) process.exit(1)
     if (method === 'initialize') emit({id,result:{}})
     if (method === 'config/read') emit({id,result:{config:{model:'desktop-model',mcp_servers:{
       notes:{enabled:mode==='active'},'other-server':{enabled:false}
@@ -241,18 +309,21 @@ else if (codex) {
     }
     if (method === 'model/list') {
       const data = params.cursor ? [{model:'cli-default',isDefault:true}] :
-        [{model:'other',displayName:'Other',defaultReasoningEffort:'medium',
+        [{model:'other',displayName:'Other',defaultReasoningEffort:'medium',serviceTiers:[{id:'priority'}],
           supportedReasoningEfforts:[{reasoningEffort:'medium'},{reasoningEffort:'high'},{reasoningEffort:'unknown'}]},
           {model:'internal',hidden:true}]
       emit({id,result:{data,nextCursor:params.cursor?null:'next'}})
     }
     if ((method === 'thread/start' || method === 'thread/resume' && params.threadId === 'abc') && args.includes('features.shell_tool=false')) {
       if (mode==='list') process.exit(1)
+      if (mode==='image' && (!params.ephemeral || !params.experimentalRawEvents ||
+          !params.developerInstructions.includes('image_generation') || params.developerInstructions.includes('只回复文字'))) process.exit(1)
       emit({id,result:{model:params.model,thread:{id:'abc'},sandbox:{type:'readOnly'},approvalPolicy:'never'}})
     }
     if (method === 'turn/start') {
       if (params.threadId !== 'abc') process.exit(1)
       if (params.effort !== (params.input[0].text === '深度思考' ? 'high' : undefined)) process.exit(1)
+      if (params.serviceTierForTurn !== (params.input[0].text === '深度思考' ? 'priority' : undefined)) process.exit(1)
       if (params.input[0].text === '$simplify 测试') {
         const skill = params.input[1]
         if (skill?.type !== 'skill' || skill.name !== 'simplify' || skill.path !== '/private/simplify/SKILL.md') process.exit(1)
@@ -261,6 +332,14 @@ else if (codex) {
       if (mode==='unavailable') return emit({method:'turn/completed',params:{turn:{status:'failed',
         error:{message:"The model is not supported when using Codex with a ChatGPT account."}}}})
       emit({id,result:{turn:{id:'t'}}})
+      if (mode==='image') {
+        const type = params.input[0].text
+        if (type !== 'text') emit({
+          method:type === 'raw' ? 'rawResponseItem/completed' : 'item/completed',
+          params:{threadId:type === 'other' ? 'other' : 'abc',turnId:'t',
+            item:{type:type === 'raw' ? 'image_generation_call' : 'imageGeneration',status:'completed',result:'image-data'}}
+        })
+      }
       emit({method:'item/started',params:{item:{type:'reasoning'}}})
       emit({method:'item/reasoning/textDelta',params:{delta:'内部内容'}})
       emit({method:'item/reasoning/summaryTextDelta',params:{delta:'公开摘要'}})
@@ -337,11 +416,20 @@ else if (codex) {
         models,
         kind === 'codex'
           ? [
-              { id: 'other', label: 'Other', isDefault: false, efforts: ['medium','high'], defaultEffort: 'medium' },
+              { id: 'other', label: 'Other', isDefault: false, efforts: ['medium','high'], defaultEffort: 'medium', fast: true },
               { id: 'cli-default', label: 'cli-default', isDefault: true },
             ]
           : [{ id: 'sonnet', label: 'Sonnet', isDefault: false, efforts: ['low','max'] }]
       )
+      if (kind === 'codex') {
+        writeFileSync(join(root, 'mode'), 'image')
+        const draw = value => codexImage({ kind, path, model: 'other' }, value, root, AbortSignal.timeout(5000))
+        for (const value of ['raw', 'item']) assert.equal((await draw(value)).image.result, 'image-data')
+        const response = await cliChat({ kind, path, model: 'other', acceptImages: true }, 'item', root, undefined,
+          AbortSignal.timeout(5000), () => {}, [], undefined, undefined, true)
+        assert.deepEqual(response.pictures, [{ result: 'image-data' }])
+        for (const value of ['text', 'other']) await assert.rejects(draw(value), /模型没有生图能力/)
+      }
       writeFileSync(join(root, 'mode'), 'disabled')
       const turns = []
       const multi = await cliChat({ kind, path, model: '', followUp(text) {
@@ -361,7 +449,7 @@ else if (codex) {
       assert.doesNotMatch(JSON.stringify(events), /内部内容/)
       assert.deepEqual(events.map(e => e.type), kind === 'codex'
         ? ['thinking', 'summary', 'summary', 'end', 'tool', 'tool'] : ['thinking', 'end'])
-      const deep = forTurn({ kind, path }, models[0].id, kind === 'codex' ? 'high' : 'max')
+      const deep = forTurn({ kind, path }, models[0].id, kind === 'codex' ? 'high' : 'max', models[0].fast)
       assert.equal((await cliChat(deep, '深度思考', root, 'abc', AbortSignal.timeout(5000), () => {})).session, 'abc')
       if (kind === 'claude') {
         const answer = await cliChat({ kind, path, model: '' }, '应用提问', root, 'abc',

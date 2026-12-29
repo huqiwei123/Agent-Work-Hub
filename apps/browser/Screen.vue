@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { useNavigation } from '../../packages/sdk/navigation'
 import { ref, watch } from 'vue'
-import { ArrowLeft, ArrowRight, ArrowRightCircle, Bookmark, Eraser, Globe, House, KeyRound, LockKeyhole, Plus, RefreshCw, Search, Sparkles, TriangleAlert, X } from 'lucide-vue-next'
+import { ArrowLeft, ArrowRight, ArrowRightCircle, Bookmark, Eraser, Globe, History, House, KeyRound, LockKeyhole, Plus, RefreshCw, Search, Sparkles, TriangleAlert, X } from 'lucide-vue-next'
+import HistoryPage from './HistoryPage.vue'
 import { destination, toolbarHeight, type BrowserCommand, type BrowserState } from '../../packages/shared/browser'
 import { fail, notify } from '../../packages/sdk/desk'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
@@ -13,6 +14,12 @@ const address = ref('')
 const editing = ref(false)
 const query = ref('')
 const strip = ref<HTMLElement>()
+window.addEventListener('keydown', event => {
+  if (event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'h') {
+    event.preventDefault()
+    void run('history')
+  }
+})
 watch(() => state.value.active, () => {
   strip.value?.querySelector('.tab:has([aria-selected=true])')?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
 }, { flush: 'post' })
@@ -84,11 +91,14 @@ function visit(text: string) {
         <button type="button" class="icon-btn small" title="收藏当前网页" :disabled="!state.canBookmark" @click="run('bookmark')"><Bookmark /></button>
       </form>
       <button class="icon-btn accent" title="浏览器助手" :disabled="!state.canBookmark" @click="run('assistant')"><Sparkles /></button>
+      <button class="icon-btn" title="历史记录" aria-keyshortcuts="Control+H" :aria-pressed="!!state.history"
+        @click="run('history')"><History /></button>
       <button class="icon-btn" title="打开密码箱" @click="awh.request('open-vault')"><KeyRound /></button>
       <button class="icon-btn" title="清除浏览数据" @click="run('clear')"><Eraser /></button>
     </header>
   </div>
-  <main v-if="!state.url" class="home">
+  <HistoryPage v-if="state.history" :visits="state.history" @run="run" />
+  <main v-else-if="!state.url" class="home">
     <div class="compass" aria-hidden="true"><i /></div>
     <h1>浏览器</h1>
     <form class="line bar" @submit.prevent="visit(query)">
@@ -125,7 +135,8 @@ header.line { height: 52px; gap: 5px }
   border-radius: 12px; color: var(--muted); font-size: 12px; white-space: nowrap; box-shadow: var(--shadow);
 }
 .bar:focus-within { border-color: var(--blue); box-shadow: 0 0 0 3px var(--tint) }
-.bar input:not([type]) { padding: 0; border: none; background: transparent; box-shadow: none; flex: 1 }
+/* Keep the rounding on .bar. Rounded corners clip the caret in a flush input. */
+.bar input:not([type]) { padding: 0; border: none; border-radius: 0; background: transparent; box-shadow: none; flex: 1 }
 .home {
   position: relative; display: grid; flex: 1; justify-items: center; align-content: center; padding-bottom: 10vh;
   background: radial-gradient(ellipse at 80% 95%, light-dark(#afe9fd66, #06557633), transparent 54%),

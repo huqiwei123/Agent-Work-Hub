@@ -14,6 +14,7 @@ import AppSettings from './AppSettings.vue'
 import AppTransfer from './AppTransfer.vue'
 import SyncSettings from './SyncSettings.vue'
 import ModelSettings from './ModelSettings.vue'
+import TokenUsage from './TokenUsage.vue'
 import { newConnection, type Connection } from '../../packages/shared/agent'
 
 const s = useHub()
@@ -26,6 +27,7 @@ const pages: Record<Page, [string, string]> = {
   habits: ['工作习惯', 'calendar'],
   alerts: ['通知', 'bell'],
   model: ['模型连接', 'bot'],
+  tokenUsage: ['Token 用量', 'usage'],
   workspace: ['工作空间', 'folder'],
   sync: ['数据同步', 'refresh'],
   apps: ['应用配置', 'store'],
@@ -465,6 +467,7 @@ async function save(exit = false) {
             :compact="page === 'profile'"
             @details="leave('activity')"
           />
+          <TokenUsage v-else-if="page === 'tokenUsage'" />
           <AppSettings v-else-if="page === 'apps'" v-model:busy="busy" />
           <SyncSettings v-else-if="page === 'sync'" v-model:busy="busy" />
           <SettingsActions v-else-if="!editable" :key="page" />

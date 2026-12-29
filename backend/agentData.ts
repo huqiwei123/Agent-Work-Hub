@@ -2,11 +2,13 @@ import { createHash } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { TokenLedger } from './tokenUsage.ts'
 import type { Conversation } from '../packages/shared/agent.ts'
 
 const hash = (s: string) => createHash('sha256').update(s).digest('hex')
 
 export class AgentData {
+  readonly tokens: TokenLedger
   private db: DatabaseSync
   private local: DatabaseSync
   constructor(history: string, device: string, root: string) {
@@ -14,6 +16,7 @@ export class AgentData {
     this.db.exec('CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY, body TEXT NOT NULL)')
     this.local = new DatabaseSync(join(device, 'agent-' + hash(realpathSync(root)) + '.db'))
     this.local.exec('CREATE TABLE IF NOT EXISTS state(id TEXT PRIMARY KEY, value TEXT NOT NULL)')
+    this.tokens = new TokenLedger(this.local)
   }
   close() {
     this.db.close()

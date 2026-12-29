@@ -1,5 +1,25 @@
 import { ipcRenderer } from 'electron'
 
+// Only signal completed user gestures. The host reads the selection in its isolated world.
+if (process.isMainFrame && (location.protocol === 'https:' || location.protocol === 'http:')) {
+  let hadSelection = false
+  function selectionChanged(canSelect: boolean) {
+    const selected = window.getSelection()?.isCollapsed === false
+    if (selected ? !canSelect : !hadSelection) return
+    hadSelection = selected
+    ipcRenderer.send('browser-selection')
+  }
+  window.addEventListener('mouseup', event => {
+    if (event.isTrusted && event.button === 0) selectionChanged(true)
+  }, true)
+  window.addEventListener('keyup', event => {
+    if (!event.isTrusted) return
+    if ((event.ctrlKey || event.metaKey) && event.code === 'KeyA') selectionChanged(true)
+    else if (/^(Arrow(Left|Right|Up|Down)|Home|End|PageUp|PageDown|Escape)$/.test(event.key))
+      selectionChanged(event.shiftKey)
+  }, true)
+}
+
 // This isolated preload exposes nothing to the website. Let the native prompt finish
 // before the form navigates away, without cancelling or replaying its submission.
 if (process.isMainFrame && location.protocol === 'https:') {

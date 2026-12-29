@@ -187,6 +187,46 @@ test('selected app backups restore settings and data across workspaces without i
   assert.ok(!existsSync(join(dest.data, 'local-missing')))
   assert.ok(!existsSync(join(dest.appsDir, 'missing')))
 })
+test('large notebooks and their images survive reopen and backup without lifting other app limits', () => {
+  const source = setup(), dest = setup()
+  for (const { w, builtin } of [source, dest]) {
+    add(builtin, 'notebook')
+    add(builtin, 'routine')
+    w.scan()
+  }
+  const w = source.w
+  const text = '大笔记本'.repeat(530000)
+  assert.throws(() => w.storage('routine', true, [text]), /容量/)
+  w.storage('notebook', false)
+  const bytes = Buffer.from('RIFF0000WEBPtest')
+  const cover = w.addImage('notebook', bytes)
+  const photoBytes = Buffer.from('RIFF0000WEBPbody')
+  const photo = w.addImage('notebook', photoBytes)
+  const orphan = w.addImage('notebook', Buffer.from('RIFF0000WEBPgone'))
+  assert.notEqual(photo, cover)
+  assert.equal(w.addImage('notebook', new Uint8Array(bytes)), cover)
+  const key = url => url.split('/').at(-1)
+  const book = [{ folders: [], notes: [{
+    id: 'page', title: '封面', cover, body: { type: 'doc', content: [
+      { type: 'paragraph', content: [{ type: 'text', text }] },
+      { type: 'photo', attrs: { src: photo } },
+    ] },
+  }], templates: [{ id: 'template', cover }], encrypted: { ciphertext: 'preserved' } }]
+  w.storage('notebook', true, book)
+  assert.deepEqual(w.storage('notebook', false), book)
+  assert.equal(w.getImage('notebook', key(orphan)), undefined)
+  const file = join(source.root, 'large.awhbackup')
+  exportAppData(w, file, ['notebook'])
+  importAppData(dest.w, file, previewAppData(dest.w, file), ['notebook'])
+  assert.deepEqual(dest.w.storage('notebook', false), book)
+  assert.deepEqual(Buffer.from(dest.w.getImage('notebook', key(cover))), bytes)
+  assert.deepEqual(Buffer.from(dest.w.getImage('notebook', key(photo))), photoBytes)
+  assert.equal(dest.w.addImage('notebook', bytes), cover)
+  // Moving the only note into the private folder leaves only the template's cover public.
+  w.storage('notebook', true, [{ ...book[0], notes: [], encrypted: { iv: 'new', ciphertext: 'sealed' } }])
+  assert.equal(w.getImage('notebook', key(photo)), undefined)
+  assert.deepEqual(Buffer.from(w.getImage('notebook', key(cover))), bytes)
+})
 test('notebook backups show names in 2.0 and restore original folder IDs, hierarchy and preferences', () => {
   const source = setup(), dest = setup()
   for (const { w, builtin } of [source, dest]) {

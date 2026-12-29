@@ -10,6 +10,7 @@ import ChatReply from './ChatReply.vue'
 import ModelPicker from './ModelPicker.vue'
 import VoiceInput from './VoiceInput.vue'
 import ChatAttachments from './ChatAttachments.vue'
+import { chatInput } from '../../packages/shared/agent'
 import AssistantBadge from './AssistantBadge.vue'
 
 defineProps<{ tab: string }>()
@@ -20,7 +21,6 @@ const field = ref<HTMLInputElement>()
 const dictating = ref(false)
 const attachments = toRef(s.feed, 'attachments')
 const drops = ref<InstanceType<typeof ChatAttachments>>()
-const confirming = ref(false)
 const menu = ref<InstanceType<typeof ComposerMenu>>()
 const token = ref<string>()
 function change() {
@@ -38,20 +38,12 @@ function choose(name: string) {
 }
 async function send() {
   token.value = undefined
-  if (dictating.value || drops.value?.busy || confirming.value) return
+  if (dictating.value || drops.value?.busy) return
   const provider = s.feed.model
-  if (!provider?.id || !input.value.trim() || s.feed.working) return
+  const question = chatInput(input.value, attachments.value)
+  if (!provider?.id || !question || s.feed.working) return
   const rows = s.feed.conversation
-  const question = input.value.trim()
   const files = attachments.value.map(file => ({ ...file }))
-  if (files.length) {
-    confirming.value = true
-    const confirmed = await drops.value?.ask('确认发送',
-      '将本次附件发送至 ' + (provider.url || provider.name) + '。CLI 或服务商可能保留记录。')
-    confirming.value = false
-    if (!confirmed) return
-  }
-  if (rows !== s.feed.conversation || s.feed.working || provider.id !== s.feed.model?.id) return
   attachments.value = []
   input.value = ''
   const previous = rows.at(-1)
@@ -97,7 +89,7 @@ async function send() {
   </section>
   <section v-else class="feedchat" v-on="drops?.events ?? {}">
     <div class="r fields">
-      <button class="sm" :disabled="s.feed.working || dictating || drops?.busy || confirming" @click="s.feed.conversation = []">
+      <button class="sm" :disabled="s.feed.working || dictating || drops?.busy" @click="s.feed.conversation = []">
         <I name="edit" :size="15" />新对话
       </button>
     </div>
@@ -110,7 +102,7 @@ async function send() {
       <section v-for="(msg, index) in s.feed.conversation" :key="index">
         <strong v-if="!index && s.activeApp"><AssistantBadge :app="s.activeApp" /></strong>
         <div class="chat-question">{{ msg.question }}</div>
-        <ChatReply :steps="msg.steps" :text="msg.reply || (msg.steps?.length ? '' : '正在生成…')" />
+        <ChatReply :images="msg.images" :steps="msg.steps" :text="msg.reply || (msg.images?.length || msg.steps?.length ? '' : '正在生成…')" />
         <CollaborationCard v-for="p in msg.proposals" :key="p.ticket" :proposal="p" />
         <button
           class="src"
@@ -128,15 +120,16 @@ async function send() {
       <ChatAttachments ref="drops" v-model="attachments" @ready="field?.focus()" />
       <div class="r fields">
         <input v-show="!dictating" ref="field" @input="change" @keydown="menu?.handleKey($event)" @blur="token = undefined" @click="token = undefined"
-          aria-autocomplete="list" :aria-controls="menu?.id" :aria-activedescendant="menu?.activeId" class="sp" v-model="input" :readonly="confirming" placeholder="继续提问…" aria-label="继续提问" />
-        <VoiceInput v-if="!s.feed.working && !confirming" v-model="dictating" :field="field" />
-        <button v-show="!dictating" class="btn primary" :disabled="!s.feed.model?.id || s.feed.working || drops?.busy || confirming || !input.trim()" title="发送">
+          aria-autocomplete="list" :aria-controls="menu?.id" :aria-activedescendant="menu?.activeId" class="sp" v-model="input" placeholder="继续提问…" aria-label="继续提问" />
+        <VoiceInput v-if="!s.feed.working" v-model="dictating" :field="field" />
+        <button v-show="!dictating" class="btn primary" :disabled="!s.feed.model?.id || s.feed.working || drops?.busy || !chatInput(input, attachments)" title="发送">
           <I name="arrow" />
         </button>
       </div>
       <div v-if="!dictating && s.feed.model?.id" class="r choices">
         <ModelPicker compact :session="{ connection: s.feed.model.id, model: s.feed.model.model, effort: s.feed.choice?.effort,
-          running: s.feed.working || confirming, messages: s.feed.conversation }"
+          fast: s.feed.choice ? s.feed.choice.fast : s.feed.model.defaultFast,
+          running: s.feed.working, messages: s.feed.conversation }"
           @choose="s.feed.choose" />
       </div>
     </form>

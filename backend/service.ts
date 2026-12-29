@@ -10,6 +10,9 @@ import { AgentData } from './agentData'
 import { appendAttachments, FileCenter } from './fileCenter'
 import { cliChat, cliModels, cliSkills, codexPrograms, detect } from './agentCli'
 import { chat, planInstructions } from './assistant'
+import { codexOutput, generateNotebookImage, inlineImage } from './coverImage'
+import { ChatImages } from './chatImages'
+import { readSource } from './publicSource'
 import { planReply } from './planDraft'
 import { finishSteps, recordStep, type ChatEvent, type ChatStep, type Report } from '../packages/shared/chatActivity'
 import { readingInput } from './readerContext'
@@ -53,6 +56,7 @@ async function reply(c: Connection, text: string, options: {
   attachments?: Turn['attachments']; feedRequest?: string; feedQuestion?: string
 } = {}) {
   const { turn, testing, articleId, feedHash } = options
+  if (!testing) c = agent.tokens.track(c, turn?.active === 'bot' ? 'chat' : turn || feedHash ? 'app' : 'other')
   const id = articleId ?? turn?.id ?? options.feedRequest ?? crypto.randomUUID()
   const controller = new AbortController()
   const { steps, send } = chatStream(id, controller.signal, 'delta')
@@ -133,7 +137,7 @@ async function reply(c: Connection, text: string, options: {
         active: turn.active, tools, history: turn.history, images, planMode: planContext, today,
         delta: emit, report,
       } : feedHash ? { active: feedId, tools: [], images, delta: emit, report } : undefined, controller.signal)
-      if (planMode && 'text' in result)
+      if (planMode && 'text' in result && !result.images?.length)
         return { ...await planReply(result.text, tools, today, c, cliFolder, controller.signal, report), steps, model: c.model }
       if (turn || options.feedRequest) return { ...result, model: c.model, steps }
       if ('text' in result) return testing ? {} : result.text
@@ -151,17 +155,24 @@ async function reply(c: Connection, text: string, options: {
         history.unshift(pair)
       }
     }
-    const mode = planContext || protocol || '仅提供文字回复，不能执行任务。'
+    const acceptImages = !!(turn || options.feedRequest)
+    const mode = planContext || protocol || (acceptImages ? '可以回复文字或图片，不能执行其他任务。' : '仅提供文字回复，不能执行任务。')
     const input = [
       instructions, turn && '本地日期：' + today + '。' + mode,
       history.length && '此前问答（仅作参考）\n' + JSON.stringify(history), prompt,
     ].filter(Boolean).join('\n')
-    const result = await cliChat({ ...c, report }, input, cliFolder, session,
-      AbortSignal.any([controller.signal, AbortSignal.timeout(articleId || reading ? 600000 : 120000)]), emit, images, skill, role, temporary)
+    const result = await cliChat({ ...c, report, acceptImages }, input, cliFolder, session,
+      AbortSignal.any([controller.signal, AbortSignal.timeout(articleId || reading || acceptImages ? 600000 : 120000)]), emit, images, skill, role, temporary)
     controller.signal.throwIfAborted()
     if (testing) return { model: result.model }
-    if (!turn) return options.feedRequest ? { text: result.text, steps } : result.text
+    if (!acceptImages) return result.text
+    const pictures = new ChatImages()
+    for (const image of result.pictures ?? [])
+      pictures.add(await codexOutput({ thread: result.session, image }))
+    const reply = pictures.reply(result.text)
+    if (!turn) return { ...reply, steps }
     if (!browser) agent.set(key, JSON.stringify({ signature, id: temporary ? undefined : result.session }))
+    if (pictures.images.length) return { ...reply, steps, model: result.model }
     if (planMode)
       return { ...await planReply(result.text, tools, today, c, cliFolder, controller.signal, report), steps, model: result.model }
     const action = tools.length && readCliProposal(result.text, tools)
@@ -245,6 +256,8 @@ function handle(action: string, args: any[]) {
       return library.mediaChunk(id, data)
     case 'fileInfo':
       return library.info(id)
+    case 'readChatImage':
+      return readSource(id, AbortSignal.timeout(30000), undefined, 'ideas').then(inlineImage)
     case 'readChatFile':
       return library.readChatFile(id)
     case 'uploadFiles':
@@ -259,6 +272,8 @@ function handle(action: string, args: any[]) {
       return library.view(id)
     case 'previewFile':
       return library.preview(id)
+    case 'tokenUsage':
+      return agent.tokens.report()
     case 'history':
       return agent.history()
     case 'saveChat':
@@ -277,11 +292,19 @@ function handle(action: string, args: any[]) {
       return reply(id, '连接测试，请回复 OK。', { testing: true })
     case 'assistant':
       agent.checkConnection(data.thread, id.id)
-      return reply(forTurn(id, data.model, data.effort), data.input, { turn: data })
+      return reply(forTurn(id, data.model, data.effort, data.fast), data.input, { turn: data })
     case 'feedChat':
-      return reply(forTurn(id, data.model, data.effort), data.input, { feedHash: extra, feedRequest: data.id, feedQuestion: data.question, attachments: args[3] })
+      return reply(forTurn(id, data.model, data.effort, data.fast), data.input, { feedHash: extra, feedRequest: data.id, feedQuestion: data.question, attachments: args[3] })
     case 'model':
       return reply(id, data, { instructions: extra, articleId: args[3] })
+    case 'notebookImage': {
+      const requestId = args[3]
+      const controller = new AbortController()
+      runs.set(requestId, controller)
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(600000)])
+      return generateNotebookImage(agent.tokens.track(id, 'other'), data, extra, cliFolder, signal)
+        .finally(() => runs.delete(requestId))
+    }
     case 'stopChat':
       return runs.get(id)?.abort()
     case 'cancelAll':
@@ -300,7 +323,7 @@ function handle(action: string, args: any[]) {
       const key = data.id
       runs.set(key, controller)
       const { steps, send } = chatStream(key, controller.signal, 'workshop', data.phase === 'build')
-      return developApplication(studio, library, cliFolder, id, data, controller.signal, send)
+      return developApplication(studio, library, cliFolder, agent.tokens.track(id, 'workshop'), data, controller.signal, send)
         .then(result => ({ ...result, steps }))
         .finally(() => {
           finishSteps(steps)

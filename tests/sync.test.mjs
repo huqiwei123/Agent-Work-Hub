@@ -269,7 +269,9 @@ test('真实 SQLite 双向同步应用、图片、资料、偏好、会话与文
   a.ws.storage('ideas', false)
   const image = a.ws.addImage('ideas', img)
   a.ws.storage('ideas', true, { version: 1, image })
-  a.ws.storage('notebook', true, [{ notes: [{ id: '1', title: '保留笔记' }], folders: [], encrypted: { ciphertext: 'private' } }])
+  a.ws.storage('notebook', false)
+  const cover = a.ws.addImage('notebook', img)
+  a.ws.storage('notebook', true, [{ notes: [{ id: '1', title: '保留笔记', cover }], folders: [], encrypted: { ciphertext: 'private' } }])
   a.ws.storage('vault', true, { version: 1, salt: 'test', iv: 'test', ciphertext: 'private' })
   a.agent.save({ id: 'thread', messages: [{ ask: '你好', answer: '你好', draft: [] }] })
   a.data.prefs.appearance = '{"theme":"深色"}'
@@ -288,6 +290,8 @@ test('真实 SQLite 双向同步应用、图片、资料、偏好、会话与文
   assert.deepEqual(b.ws.settings().favorites, ['fitness'])
   assert.equal(b.data.prefs.appearance, a.data.prefs.appearance)
   assert.equal(b.ws.storage('notebook', false)[0].encrypted, undefined)
+  assert.equal(b.ws.storage('notebook', false)[0].notes[0].cover, cover)
+  assert.deepEqual(Buffer.from(b.ws.getImage('notebook', cover.split('/').at(-1))), img)
   assert.deepEqual(Buffer.from(b.ws.getImage('ideas', image.split('/').at(-1))), img)
   moved.plans['2026-01-02'] = [{ id: 'squat', sets: [{ weight: 50, reps: 10 }] }]
   b.ws.storage('fitness', true, moved)

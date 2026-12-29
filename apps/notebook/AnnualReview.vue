@@ -49,6 +49,9 @@ const tiles = computed(() => {
 const stage = ref<HTMLElement>()
 const deck = ref<HTMLElement>()
 const width = ref(0), height = ref(0), firstRow = ref(0)
+const diameter = computed(() => Math.min(width.value * .92, height.value * .96, 740))
+// Keep the sphere centered and leave room for card corners at the edge of the stage.
+const maxZoom = computed(() => diameter.value ? Math.max(1, Math.min(width.value, height.value) * .99 / diameter.value) : 1)
 const grid = computed(() => wallGrid(tiles.value.length, width.value, height.value))
 const visible = computed(() => {
   const all = tiles.value
@@ -72,6 +75,7 @@ const paused = ref(reduced.value)
 const observer = new MutationObserver(motionChanged)
 const resize = new ResizeObserver(measure)
 let frame = 0, last = 0, yaw = 0, pitch = -.19, phase = .5
+let zoom = 1, targetZoom = 1
 let drag: { x: number; y: number; yaw: number; pitch: number } | undefined
 let moved = false
 
@@ -97,22 +101,26 @@ function draw(time: number) {
   phase += reduced.value ? target - phase : Math.sign(target - phase) * Math.min(Math.abs(target - phase), dt / 960)
   layout.value = phase === target ? (wall.value ? 'wall' : 'sphere') : 'moving'
   if (spread.value !== (phase > .5)) {
+    zoom = targetZoom = 1
     spread.value = phase > .5
     area.scrollTop = 0
     firstRow.value = 0
     schedule()
     return
   }
+  if (zoom !== targetZoom) {
+    zoom = reduced.value || Math.abs(targetZoom - zoom) < .001
+      ? targetZoom : targetZoom + (zoom - targetZoom) * Math.exp(-dt / 55)
+  }
   paint()
-  if (rotating || phase !== target) schedule()
+  if (rotating || phase !== target || zoom !== targetZoom) schedule()
 }
 
 // Cache the fixed part of the projection when the viewport or the mounted rows change.
 const points = computed(() => {
   const n = tiles.value.length
-  const diameter = Math.min(width.value * .92, height.value * .96, 740)
-  const size = Math.min(205, diameter * Math.min(.47, 1.48 / Math.sqrt(Math.min(n, 76))))
-  const radius = n === 1 ? 0 : (diameter - size * 1.04) / 2
+  const size = Math.min(205, diameter.value * Math.min(.47, 1.48 / Math.sqrt(Math.min(n, 76))))
+  const radius = n === 1 ? 0 : (diameter.value - size * 1.04) / 2
   const { cols, step, top } = grid.value
   return visible.value.map(({ i }) => {
     const row = Math.floor(i / cols)
@@ -141,15 +149,18 @@ function paint() {
   for (let i = 0; i < positions.length; i++) {
     const style = (field.children[i] as HTMLElement).style
     const p = positions[i]
-    let x = p.x, y = p.y - center, depth = 0, cardSize = wallSize
+    let x = p.x, y = p.y - center, depth = 0, cardSize = wallSize, angle = p.turn
     if (!flat) {
       const z = p.cos * cy - p.sin * sy
       depth = p.v * st + z * ct
       x = p.radius * (p.sin * cy + p.cos * sy)
       y = p.radius * (p.v * ct - z * st)
-      cardSize = p.size * (.8 + .24 * depth)
+      angle += x * .018
+      x *= zoom
+      y *= zoom
+      cardSize = p.size * (.8 + .24 * depth) * zoom
     }
-    const turn = (p.turn + (flat ? 0 : x * .018)) * open * Math.PI / 180
+    const turn = angle * open * Math.PI / 180
     const scale = (Math.min(p.size, 140) * (1 - open) + cardSize * open) / 160
     const a = Math.cos(turn) * scale, b = Math.sin(turn) * scale
     style.transform = `matrix(${a},${b},${-b},${a},${cx + x * open},${center + y * open})`
@@ -187,6 +198,7 @@ function end() {
   schedule()
 }
 function reset() {
+  zoom = targetZoom = 1
   yaw = 0
   pitch = -.19
   if (!wall.value) phase = .5
@@ -194,13 +206,28 @@ function reset() {
   schedule()
 }
 function wheel(event: WheelEvent) {
-  if (event.ctrlKey || layout.value === 'moving') return
-  if (event.deltaY > 5) wall.value = true
-  if (event.deltaY < -5 && !stage.value!.scrollTop) wall.value = false
+  if (event.ctrlKey || !event.deltaY || !tiles.value.length || !diameter.value || layout.value === 'moving') return
+  const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? height.value : 1)
+  if (wall.value) {
+    if (delta < -5 && !stage.value!.scrollTop) wall.value = false
+    return
+  }
+  if (delta > 5 && targetZoom === 1) {
+    wall.value = true
+    return
+  }
+  const next = Math.max(1, Math.min(maxZoom.value, targetZoom * Math.exp(-delta * .0018)))
+  if (next === targetZoom) return
+  targetZoom = next - 1 < .000001 ? 1 : next
+  schedule()
 }
 
 watch(year, () => { filter.value = '全部'; reset() })
-watch(filter, () => { stage.value!.scrollTop = 0; firstRow.value = 0; phase = .5 })
+watch(filter, () => { zoom = targetZoom = 1; stage.value!.scrollTop = 0; firstRow.value = 0; phase = .5 })
+watch(maxZoom, limit => {
+  zoom = Math.min(zoom, limit)
+  targetZoom = Math.min(targetZoom, limit)
+})
 watch(points, paint, { flush: 'post' })
 watch([tiles, wall, paused], schedule, { flush: 'post' })
 onMounted(() => {

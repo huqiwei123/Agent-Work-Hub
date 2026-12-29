@@ -60,7 +60,7 @@ test('年度卡片墙按视口取行，快速跳转和缩放都能看到最后�
   assert.deepEqual(small.range(0), { start: 0, end: 3 })
 })
 
-test('年度笔记按日记日期或本地编辑日期归档，汇总封面和分栏图片，排除最近删除', () => {
+test('年度笔记按日记日期或本地编辑日期归档，只统计正文和分栏内的图片，排除封面和最近删除', () => {
   const journal = newNote('', '2025-12-31')
   const note = newNote()
   journal.changed = note.changed = new Date(2026, 0, 1, 0, 10).getTime()
@@ -72,8 +72,8 @@ test('年度笔记按日记日期或本地编辑日期归档，汇总封面和�
   ] }]
   const notes = [journal, note, { ...note, id: 'gone', deleted: true }]
   const review = annualReview(notes, 2026)
-  assert.deepEqual(review.totals, [1, 2, 3, 1])
-  assert.deepEqual(review.cards.filter(c => c.image).map(c => c.image), ['hills', 'lake'])
+  assert.deepEqual(review.totals, [1, 1, 3, 1])
+  assert.deepEqual(review.cards.filter(c => c.image).map(c => c.image), ['lake'])
   assert.ok(review.cards.every(c => c.id === note.id))
   assert.equal(annualReview(notes, 2025).cards[0].id, journal.id)
   assert.equal(annualReview(notes, 2024).cards.length, 0)
@@ -164,6 +164,7 @@ test('加密文件夹只持久化密文，保留图文、子页面和回收站�
   note.readOnly = true
   folder.notes.push(note, child)
   folder.recentIds = [note.id]
+  folder.pinnedIds = [note.id]
   await store.save(folder)
   const first = book.encrypted
   note.title = '新的私人计划'
@@ -175,6 +176,7 @@ test('加密文件夹只持久化密文，保留图文、子页面和回收站�
   const reopened = await unlockFolder(pass, encrypted)
   assert.deepEqual(reopened.notes, JSON.parse(JSON.stringify(folder.notes)))
   assert.deepEqual(reopened.recentIds, [note.id])
+  assert.deepEqual(reopened.pinnedIds, [note.id])
   await assert.rejects(unlockFolder('wrong', encrypted), /不正确/)
   await assert.rejects(unlockFolder(pass, { ...encrypted, iv: first.iv }), /损坏/)
   await assert.rejects(unlockFolder(pass, { ...encrypted, version: 2 }), /损坏/)
@@ -187,6 +189,7 @@ test('移动文档在一次写入中完成，保存失败时保留来源，普�
   const note = book.notes[0]
   note.folderOrder = 2
   book.recentIds = book.notes.map(n => n.id)
+  book.pinnedIds = [note.id]
   let saved
   let fail = true
   const store = notebookStorage(book, async rows => {
@@ -196,10 +199,12 @@ test('移动文档在一次写入中完成，保存失败时保留来源，普�
   })
   await assert.rejects(store.transfer(folder, note), /保留/)
   assert.equal(book.recentIds[0], note.id)
+  assert.deepEqual(book.pinnedIds, [note.id])
   assert.equal(book.notes[0], note)
   assert.equal(folder.notes.length, 0)
   fail = false
   await store.transfer(folder, note)
+  assert.deepEqual(book.pinnedIds, [])
   assert.equal(book.notes.length, 2)
   assert.ok(!saved.includes(note.title) && !saved.includes(note.id))
   assert.equal(book.current, '')
@@ -210,13 +215,42 @@ test('移动文档在一次写入中完成，保存失败时保留来源，普�
   const reopened = await unlockFolder(pass, encrypted)
   assert.equal(reopened.notes[0].title, note.title)
   assert.equal(reopened.notes[0].folderOrder, undefined)
+  reopened.pinnedIds = [note.id]
   fail = true
   await assert.rejects(store.transfer(reopened, reopened.notes[0], ''), /保留/)
   assert.equal(book.notes.length, 2)
   assert.equal(reopened.notes.length, 1)
+  assert.deepEqual(reopened.pinnedIds, [note.id])
   fail = false
   await store.transfer(reopened, reopened.notes[0], '旅行手记')
+  assert.deepEqual((await unlockFolder(pass, book.encrypted)).pinnedIds, [])
   assert.equal(book.notes[2].title, note.title)
   assert.equal(book.notes[2].folder, '旅行手记')
   assert.equal((await unlockFolder(pass, book.encrypted)).notes.length, 0)
+})
+
+test('批量移动到加密文件夹只写入一次，清理最近访问，失败时整组保留', async () => {
+  const book = firstBook()
+  const pass = 'batch transfer test'
+  const folder = await unlockFolder(pass)
+  const items = book.notes.slice(0, 2)
+  book.recentIds = book.notes.map(n => n.id)
+  const snapshots = []
+  const store = notebookStorage(book, async rows => {
+    snapshots.push(JSON.stringify(rows))
+    return snapshots.length !== 2
+  })
+  await assert.rejects(store.transfer(folder, [items[0], items[0]]), /变化/)
+  await store.transfer(folder, items)
+  assert.equal(snapshots.length, 1)
+  assert.deepEqual(book.recentIds, [book.notes[0].id])
+  assert.ok(items.every(n => !snapshots[0].includes(n.id)))
+  const opened = await unlockFolder(pass, book.encrypted)
+  assert.deepEqual(opened.notes.map(n => n.id), items.map(n => n.id))
+  await assert.rejects(store.transfer(opened, opened.notes, 'dest'), /保留/)
+  assert.equal(opened.notes.length, 2)
+  assert.equal(book.notes.length, 1)
+  await store.transfer(opened, opened.notes, 'dest')
+  assert.equal(opened.notes.length, 0)
+  assert.deepEqual(book.notes.filter(n => n.folder === 'dest').map(n => n.id), items.map(n => n.id))
 })

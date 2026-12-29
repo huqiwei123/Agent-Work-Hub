@@ -77,8 +77,12 @@ const widthKey = computed(() => s.pair ? 'awh:splitSidebarWidth' : 'awh:rightSid
 const preferred = shallowRef(0)
 const actual = shallowRef(342)
 const available = shallowRef(window.innerWidth)
-const minimum = 320
-const maximum = computed(() => Math.max(minimum, Math.min(640, Math.floor(available.value / 2))))
+const minimum = computed(() => {
+  if (current.value !== 'assistant' || isFeed(app.value)) return 320
+  // The regular composer also has a usage meter and a file button.
+  return agent.reader ? 408 : 480
+})
+const maximum = computed(() => Math.max(minimum.value, Math.min(640, Math.floor(available.value / 2))))
 watch(widthKey, key => {
   const oldOutline = !s.pair && s.active === 'notebook' ? localStorage.getItem('awh:outlineWidth') : null
   preferred.value = Number(localStorage.getItem(key) ?? oldOutline ?? localStorage.getItem('awh:rightSidebarWidth')) || 0
@@ -95,7 +99,7 @@ watch(drawer, (el, _, cleanup) => {
   cleanup(() => observer.disconnect())
 })
 function clampWidth(value: number) {
-  return Math.min(maximum.value, Math.max(minimum, Math.round(value)))
+  return Math.min(maximum.value, Math.max(minimum.value, Math.round(value)))
 }
 function saveWidth(value?: number) {
   preferred.value = value === undefined ? 0 : clampWidth(value)
@@ -158,7 +162,7 @@ function moveTab(event: KeyboardEvent) {
     id="right-sidebar"
     class="drawer"
     aria-label="右侧栏"
-    :style="{ width: preferred ? clampWidth(preferred) + 'px' : undefined, maxWidth: maximum + 'px' }"
+    :style="{ width: preferred ? clampWidth(preferred) + 'px' : undefined, minWidth: minimum + 'px', maxWidth: maximum + 'px' }"
   >
     <div
       class="resize"

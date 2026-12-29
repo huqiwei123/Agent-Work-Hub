@@ -413,6 +413,7 @@ async function start() {
         if (!canceled) return filePaths[0]
         return
       }
+      case 'readChatImage':
       case 'readChatFile':
         return request(action, id)
       case 'dropFiles':
@@ -496,6 +497,7 @@ async function start() {
       case 'previewFile':
       case 'renameFile':
       case 'deleteFile':
+      case 'tokenUsage':
       case 'history':
       case 'saveChat':
       case 'deleteChat':

@@ -27,6 +27,7 @@ const previous = ref('')
 const withData = ref(false)
 const connection = ref(s.model.id), model = ref(s.model.model)
 const effort = ref<Effort>()
+const fast = ref(s.model.defaultFast)
 const provider = computed(() => s.connections.find(c => c.id === connection.value))
 const conversation = ref<string>(crypto.randomUUID())
 const messages = ref<WorkshopMessage[]>([])
@@ -52,13 +53,14 @@ const width = ref(35)
 const plain = (value: unknown) => JSON.parse(JSON.stringify(value))
 let disposed = false
 watch(() => s.model.id, () => {
-  if (!messages.value.length && !provider.value) choose(s.model.id, s.model.model)
+  if (!messages.value.length && !provider.value) choose(s.model.id, s.model.model, undefined, s.model.defaultFast)
 })
-function choose(id: string, name: string, level?: Effort) {
+function choose(id: string, name: string, level?: Effort, speed?: boolean) {
   if (connection.value !== id) original.value = undefined
   connection.value = id
   model.value = name
   effort.value = level
+  fast.value = speed
 }
 function resize(e: PointerEvent) {
   const bar = e.currentTarget as HTMLElement
@@ -92,7 +94,7 @@ async function start(app?: AppInfo, row?: WorkshopHistory) {
   selected.value = app
   picker.value = !app && !row && props.mode === 'edit'
   const last = row?.messages.at(-1)
-  choose(row?.connection ?? s.model.id, last?.model ?? s.model.model, last?.effort)
+  choose(row?.connection ?? s.model.id, last?.model ?? s.model.model, last?.effort, row ? last?.fast : s.model.defaultFast)
   if (app) {
     try { previous.value = await call('workshopPrevious', target.value) }
     catch (e) { error.value = errorText(e) }
@@ -151,7 +153,7 @@ async function send(generate = false, instruction = '') {
     if (running.value !== requestId) return
     const last = draft.value
     const result = await call('workshopTurn', connection.value, plain({
-      id: requestId, model: model.value, effort: effort.value, input, target: target.value, phase: generate ? 'build' : 'plan',
+      id: requestId, model: model.value, effort: effort.value, fast: fast.value, input, target: target.value, phase: generate ? 'build' : 'plan',
       history: messages.value.slice(-12), files: attachments,
       draft: last && { manifest: last.manifest, js: last.js, css: last.css },
     }))
@@ -172,7 +174,7 @@ async function send(generate = false, instruction = '') {
       }
       draft.value = { ...next, color, symbol }
     }
-    messages.value.push({ ask: input, answer: result.answer, model: model.value, effort: effort.value, steps: result.steps })
+    messages.value.push({ ask: input, answer: result.answer, model: model.value, effort: effort.value, fast: fast.value, steps: result.steps })
     if (!instruction) text.value = ''
     files.value = []
     await saveHistory()
@@ -277,7 +279,7 @@ async function back() {
             @keydown.enter.exact="!$event.isComposing && ($event.preventDefault(), send(!!draft))"></textarea>
           <div class="r controls">
             <button title="引用文件和图片" :disabled="busy" @click="picking = true"><Paperclip :size="17" /></button>
-            <ModelPicker v-if="s.connections.length" :session="{ connection, model, effort, running, messages }" @choose="choose" />
+            <ModelPicker v-if="s.connections.length" :session="{ connection, model, effort, fast, running, messages }" @choose="choose" />
             <button v-else class="blue" @click="s.show('model')">配置模型</button>
             <span class="sp"></span>
             <button v-if="running" class="send" aria-label="停止生成" @click="stop"><Square :size="14" /></button>

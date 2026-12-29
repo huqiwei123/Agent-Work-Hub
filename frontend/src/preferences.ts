@@ -12,6 +12,7 @@ export type Page =
   | 'habits'
   | 'alerts'
   | 'model'
+  | 'tokenUsage'
   | 'workspace'
   | 'sync'
   | 'apps'

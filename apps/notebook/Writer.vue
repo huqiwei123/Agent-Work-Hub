@@ -2,7 +2,7 @@
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, shallowRef, toRaw, triggerRef, watch } from 'vue'
 import { Editor, Node, ResizableNodeView, type JSONContent } from '@tiptap/core'
 import { closeHistory } from '@tiptap/pm/history'
-import { NodeSelection, Plugin } from '@tiptap/pm/state'
+import { NodeSelection, Plugin, type Transaction } from '@tiptap/pm/state'
 import { StarterKit } from '@tiptap/starter-kit'
 import { TaskList, TaskItem } from '@tiptap/extension-list'
 import { TableKit } from '@tiptap/extension-table'
@@ -25,7 +25,7 @@ import AnnotationEditor from './AnnotationEditor.vue'
 import { Annotation, InlineCode } from './annotations'
 import WritingAI from './WritingAI.vue'
 import { label, newNote, type Note } from './book'
-import { cover, noteImage, readPhoto } from './art'
+import { cover, noteImage, storePhoto } from './art'
 import { CodeBlock } from './codeBlock'
 import { webLink } from './markdownTable'
 import { pasteMarkdown } from './pasteMarkdown'
@@ -40,15 +40,17 @@ import './richBlocks.css'
 import { NotebookHighlight, selectedCells } from './tableHighlight'
 import { marks, paragraphs } from './commands'
 import { Columns } from './columns'
+import { extendBlockSelection, startBlockDrag } from './blockDrop'
+import { blockSelection } from './blockSelection'
 import { foldPlugin } from './folding'
 import { BlockIndent, blockTab } from './blockIndent'
 import { exportNote } from './exportNote'
 import { documentCount, selectionCount } from './statistics'
-import { calloutNode, insertCallout, typeText } from './editorInput'
+import { calloutNode, deleteBlankAfterList, insertCallout, typeText } from './editorInput'
 import { calloutList, type CalloutStyle } from './callouts'
 import I from './NoteIcon.vue'
 
-const props = defineProps<{ note: Note; notes: Note[]; selected: boolean; encrypted: boolean; roomFor: (src: string) => boolean; autoComplete: boolean; spellcheck: boolean; callouts: CalloutStyle[]; defaultCover: string }>()
+const props = defineProps<{ note: Note; notes: Note[]; selected: boolean; encrypted: boolean; autoComplete: boolean; spellcheck: boolean; callouts: CalloutStyle[]; defaultCover: string }>()
 const emit = defineEmits<{
   change: [body: JSONContent]; open: [id: string]; child: [note: Note]; notify: [text: string]
 }>()
@@ -376,6 +378,11 @@ function selectReadOnlyPhoto(event: MouseEvent) {
 function contextMenu(event: MouseEvent) {
   if (localEdition) return
   const e = editor.value!
+  if ((event.target as Element).closest('.block-in-selection, .ProseMirror-selectednoderange')) {
+    if (props.note.readOnly) return
+    event.preventDefault()
+    return showMenu(e, false)
+  }
   if (!props.note.readOnly && cells.value && (event.target as Element).closest('.selectedCell, .ProseMirror-selectednode')) {
     event.preventDefault()
     return showMenu(e, false)
@@ -553,12 +560,53 @@ function apply(type: string) {
 async function addPhoto(f: File, choice?: BlockChoice) {
   const e = editor.value!
   try {
-    const src = await readPhoto(f)
-    if (e.isDestroyed || !e.isEditable || !props.roomFor(src)) return
+    const src = await storePhoto(f, localEdition || props.encrypted)
+    if (e.isDestroyed || !e.isEditable) return
     const image = { type: 'photo', attrs: { src } }
     if (choice) choice.accept([image])
     else e.chain().focus().insertContent(image).run()
   } catch { emit('notify', '无法读取这张图片') }
+}
+async function dropPhotos(event: DragEvent) {
+  const e = editor.value
+  const data = event.dataTransfer
+  if (!e || e.view.dragging || !data?.types.includes('Files')) return
+  event.preventDefault()
+  if (props.note.readOnly || !e.isEditable) {
+    data.dropEffect = 'none'
+    return
+  }
+  data.dropEffect = 'copy'
+  if (event.type !== 'drop') return
+
+  // Snapshot the files and drop point before the browser releases the drag data.
+  const files = Array.from(data.files).filter(file => file.type.startsWith('image/') ||
+    (!file.type && /\.(png|jpe?g|webp|gif|avif|bmp)$/i.test(file.name)))
+  if (!files.length) return emit('notify', '请拖入图片文件')
+  const point = e.view.posAtCoords({ left: event.clientX, top: event.clientY })
+  const rect = e.view.dom.getBoundingClientRect()
+  let pos = point?.pos ?? (event.clientY < rect.top ? 0 : e.state.doc.content.size)
+  const images: JSONContent[] = []
+  // Keep the drop point aligned if the user edits while images are decoding.
+  const map = ({ transaction }: { transaction: Transaction }) => { pos = transaction.mapping.map(pos) }
+  e.on('transaction', map)
+  try {
+    for (const file of files) {
+      try {
+        const src = await storePhoto(file, localEdition || props.encrypted)
+        images.push({ type: 'photo', attrs: { src } })
+      } catch { /* Keep the other images in this drop. */ }
+      if (e.isDestroyed || !e.isEditable || props.note.readOnly) return
+    }
+  } finally {
+    e.off('transaction', map)
+  }
+  if (images.length) {
+    e.view.dispatch(closeHistory(e.state.tr))
+    e.chain().focus().insertContentAt(pos, images).run()
+    e.view.dispatch(closeHistory(e.state.tr))
+  }
+  if (images.length < files.length) emit('notify', '有 ' + (files.length - images.length) + ' 张图片无法读取')
 }
 function choosePhoto(event: Event) {
   const input = event.target as HTMLInputElement
@@ -596,6 +644,14 @@ onMounted(() => {
   const grip = document.createElement('div')
   grip.className = 'block-grip'
   grip.style.visibility = 'hidden'
+  let gripPos = -1
+  // Capture before DragHandle replaces a nested selection with the single item under the grip.
+  grip.addEventListener('dragstart', event => {
+    const view = editor.value?.view
+    if (!view || !startBlockDrag(view, event, gripPos)) return
+    event.stopImmediatePropagation()
+    grip.dataset.dragging = 'true'
+  }, true)
   grip.onmouseleave = event => {
     if (grip.dataset.dragging !== 'true' && !root.value?.contains(event.relatedTarget as HTMLElement))
       editor.value?.commands.setMeta('hideDragHandle', true)
@@ -606,6 +662,8 @@ onMounted(() => {
     content: toRaw(props.note.body),
     extensions: [
       StarterKit.configure({
+        // These blocks can already accept a cursor. Don't recreate a deleted final paragraph.
+        trailingNode: { notAfter: ['bulletList', 'orderedList', 'taskList', 'heading', 'blockquote'] },
         link: { autolink: true, defaultProtocol: 'https', linkOnPaste: true, openOnClick: false, isAllowedUri: webLink },
         code: false, codeBlock: false, dropcursor: { color: '#5592fa', width: 2 },
       }),
@@ -637,21 +695,22 @@ onMounted(() => {
           const { node, editor } = target
           // DragHandlePlugin supplies the position even though the extension omits it from its type.
           const pos = 'pos' in target ? target.pos : null
+          gripPos = node && typeof pos === 'number' ? pos : -1
           const kind = node?.type.name
           const listItem = kind === 'listItem' || kind === 'taskItem'
           if (listItem || (kind === 'heading' && typeof pos === 'number' && !editor.state.doc.resolve(pos).depth))
             grip.dataset.item = kind
           else delete grip.dataset.item
           grip.title = listItem ? '点击选中列表项，拖动排序' : '点击选中块，拖动排序'
-          grip.title += '，右键更多操作'
+          grip.title += '，Shift + 点击连续多选，右键更多操作'
           grip.oncontextmenu = node && typeof pos === 'number' ? event => {
             event.preventDefault()
             event.stopPropagation()
             if (editor.state.doc.nodeAt(pos) === node) blockMenu.value?.open(event, pos)
           } : null
-          grip.onclick = node && typeof pos === 'number' ? () => {
+          grip.onclick = node && typeof pos === 'number' ? event => {
             if (editor.state.doc.nodeAt(pos) !== node) return
-            editor.commands.setNodeSelection(pos)
+            if (!event.shiftKey || !extendBlockSelection(editor.view, pos)) editor.commands.setNodeSelection(pos)
             editor.view.focus()
           } : null
         },
@@ -680,9 +739,11 @@ onMounted(() => {
           if (event.key === 'Escape') event.stopPropagation()
           return true
         }
-        return blockTab(view, event)
+        return deleteBlankAfterList(view, event) || blockTab(view, event)
       },
       handleDOMEvents: {
+        // DragHandle normally hides on every keystroke, including Shift over the grip.
+        keydown: (_, event) => event.key === 'Shift' && grip.matches(':hover'),
         copy(_, event) {
           if (!copyPhoto(editor.value!)) return false
           event.preventDefault()
@@ -712,6 +773,9 @@ onMounted(() => {
       },
       handlePaste: (_, event, slice) => {
         if (props.note.readOnly) return false
+        // Chromium may also provide an image file for a rich multi-block clipboard.
+        // Let ProseMirror paste the complete slice, including the original media attributes.
+        if (event.clipboardData?.getData('text/html').includes('data-pm-slice')) return false
         if (slice.content.childCount === 1 && slice.content.firstChild?.type.name === 'photo') return false
         const image = event.clipboardData?.files[0]
         if (!image?.type.startsWith('image/')) return !!event.clipboardData && pasteMarkdown(editor.value!, event.clipboardData)
@@ -764,6 +828,7 @@ onMounted(() => {
   const links = normalizeMarkdownLinks(editor.value.state)
   if (links) editor.value.view.dispatch(links.setMeta('addToHistory', false).setMeta('preventUpdate', true))
   editor.value.registerPlugin(markdownLinkPlugin)
+  editor.value.registerPlugin(blockSelection())
   // Also reject changes from commands and asynchronous callbacks. Selection, find
   // and section folding only change editor state and remain available.
   editor.value.registerPlugin(new Plugin({
@@ -781,6 +846,7 @@ onBeforeUnmount(() => {
 })
 defineExpose({
   find,
+  dropPhotos,
   characters: computed(() => editor.value ? documentCount(editor.value.state.doc) : 0),
   selectedCharacters: computed(() => editor.value && active.value ? selectionCount(editor.value.state.selection) : 0),
   getEditor: () => editor.value!,
