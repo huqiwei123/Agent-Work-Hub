@@ -627,8 +627,9 @@ async function readingAssistant(calls) {
     el.dispatchEvent(new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }))
   })
   await panel.locator('.attachment').getByText('对照.txt').waitFor()
+  assert.equal(calls.length, 2)
   await click('发送', panel)
-  await click('确认发送', panel)
+  assert.equal(await panel.getByRole('button', { name: '确认发送', exact: true }).count(), 0)
   await answer.waitFor()
   const first = calls.at(-1)
   const [text, image] = first.messages.at(-1).content

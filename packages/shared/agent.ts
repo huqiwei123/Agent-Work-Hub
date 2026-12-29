@@ -6,7 +6,7 @@ export const effortLabels = { none: '关闭', minimal: '极低', low: '低', med
 export type Effort = keyof typeof effortLabels
 export const apiEfforts: Effort[] = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh']
 export const claudeEfforts: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max']
-export type CliModel = { id: string; label: string; isDefault: boolean; efforts?: Effort[]; defaultEffort?: Effort }
+export type CliModel = { id: string; label: string; isDefault: boolean; efforts?: Effort[]; defaultEffort?: Effort; fast?: boolean }
 export type CliSkill = { name: string; description: string }
 export type CodexProgram = { path: string; version: string; source: string }
 export function newConnection() {
@@ -26,19 +26,25 @@ export function newConnection() {
     primary: true,
   }
 }
-export type Connection = ReturnType<typeof newConnection>
+export type Connection = ReturnType<typeof newConnection> & { defaultFast?: boolean }
+// API connections list model IDs manually, without a capabilities endpoint.
+export function apiFastModel(model: string) {
+  return /^(?:openai\/)?gpt-(?:4o|4\.1|[5-9]|[1-9]\d+)(?:[.-]|$)/i.test(model)
+}
 export function apiModels(c: Connection) {
   const names = [c.model, ...(c.additionalModels || '').split(/[,，\n]/)]
   return [...new Set(names.map((name) => name.trim()).filter(Boolean))]
 }
-export function forTurn(c: Connection, model: string, effort?: Effort) {
+export function forTurn(c: Connection, model: string, effort?: Effort, fast?: boolean) {
   if (typeof model !== 'string' || /[\r\n\0]/.test(model) || (c.kind !== 'api' && model.startsWith('-')))
     throw Error('模型选择无效，请重新选择。')
   if (c.kind === 'api' && !apiModels(c).includes(model))
     throw Error('此模型已从提供商配置中移除，请在当前对话中重新选择。')
   if (effort !== undefined && !(c.kind === 'claude' ? claudeEfforts : apiEfforts).includes(effort))
     throw Error('推理强度无效，请重新选择。')
-  return { ...c, model, effort }
+  if (fast !== undefined && (typeof fast !== 'boolean' || c.kind === 'claude' || (c.kind === 'api' && !apiFastModel(model))))
+    throw Error('当前模型不支持快速模式，请重新选择。')
+  return { ...c, model, effort, fast }
 }
 export function endpoint(c: Connection) {
   if (c.full) return chatEndpoint(c.url)
@@ -49,6 +55,9 @@ export function endpoint(c: Connection) {
 }
 export type LibraryFile = { id: string; name: string; size: number; created: number }
 export type ChatAttachment = { name: string; text: string; image: string }
+export function chatInput(text: string, attachments: ChatAttachment[]) {
+  return text.trim() || (attachments.some(file => file.image) ? '请解读所附图片。' : '')
+}
 export const attachmentImageLimit = 24 * 1024 ** 2
 export type FileLayout =
   | { format: 'image'; image: string }
@@ -83,12 +92,14 @@ export type ReadingContent = { title: string; body: string; selection: string; i
 export const titlePageSize = 64
 export type NotebookQuery = { offset: number } | { picks: number[]; terms: string[]; query: string }
 export type SavedMessage = HistoryPair & {
+  images?: string[]
   skill?: string
   quote?: string
   sources?: NoteSource[]
   time: number
   model?: string
   effort?: Effort
+  fast?: boolean
   files: Source[]
   status: 'chat' | 'local' | 'pending' | 'stopped' | 'error'
   tool?: string
@@ -106,6 +117,7 @@ export type Conversation = {
   connection: string
   model: string
   effort?: Effort
+  fast?: boolean
   updated: number
   messages: SavedMessage[]
 }
@@ -116,6 +128,7 @@ export type Turn = {
   thread: string
   model: string
   effort?: Effort
+  fast?: boolean
   input: string
   active: string
   appHash?: string

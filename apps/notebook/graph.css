@@ -11,57 +11,36 @@
   display: flex; flex-direction: column; flex: 1; min-height: 0;
   --graph-gutter: clamp(14px, 3cqw, 32px); --glass: #c8d8ff19;
 }
-.graph-tools, .graph-footer, .graph-controls, .graph-switch, .graph-legend, .graph-ai,
-.graph-legend button, .graph-center, .graph-preview div { display: flex; align-items: center }
+.graph-tools, .graph-footer, .graph-controls, .graph-switch, .graph-ai,
+.graph-picker, .graph-preview div { display: flex; align-items: center }
 .graph-tools, .graph-footer { padding: 0 var(--graph-gutter); gap: 12px; flex-wrap: wrap }
 .graph-tools { margin-top: 18px }
-.graph-switch, .graph-controls, .graph-ai, .graph-center {
+.graph-switch, .graph-controls, .graph-ai, .graph-picker, .graph-preview-switch {
   color: #b9c7e3; border: 1px solid #dae4ff26; background: #0e172b70;
   padding: 3px; border-radius: 12px; font-size: 13px; flex-shrink: 0;
 }
 .graph-switch button { padding: 7px 13px; border-radius: 9px; font-weight: 500 }
 .graph-switch button[aria-pressed=true] { color: #f5f8ff; background: #a6bff32e; box-shadow: inset 0 1px #eef4ff20 }
-.graph-switch button:hover, .graph-controls button:hover, .graph-ai:hover, .graph-center:hover { color: white; background: var(--glass) }
+.graph-switch button:hover, .graph-controls button:hover, .graph-ai:hover, .graph-picker:hover { color: white; background: var(--glass) }
 .graph-ai {
   margin-left: auto; gap: 7px; color: #dcd3ff; padding: 10px 14px;
   border-color: #c0b3fa55; background: linear-gradient(110deg, #7e62cd40, #6985ff26);
 }
-.graph-center { min-width: 0; width: min(215px, 30cqw); padding: 0; position: relative }
-.graph-center.reserved { visibility: hidden }
-.graph-center select {
-  width: 100%; min-width: 0; height: 39px; color: #e5eaff; padding: 0 13px; background: transparent;
-  font-size: 13px; gap: 10px; border: none;
-  --menu-hover: #25334c;
-  --menu-check: #8dceff;
-}
-.graph-center selectedcontent { display: block; flex: 1; text-align: left }
-.graph-tools .graph-center select::picker(select) {
-  inline-size: max-content; min-inline-size: anchor-size(width); max-inline-size: min(340px, 100vw - 24px);
-  overflow-x: hidden; scrollbar-width: thin; scrollbar-color: #637696 transparent;
-  background: #111b2e; color: #e5eaff; border: 1px solid #dae4ff33; border-radius: 12px;
-  padding: 5px; box-shadow: 0 12px 30px #02071466;
-}
-.graph-center select:open option {
-  min-width: 0; padding: 7px 9px; gap: 10px; white-space: normal; overflow-wrap: anywhere;
-}
-.graph-center select:open option:checked { background: #213e5d; color: #c0e5ff }
-.graph-center select:open option:focus-visible {
-  outline: 1px solid #82c8ff; outline-offset: -1px;
-}
-.graph-count { margin: 12px var(--graph-gutter) 0; padding-left: 3px; color: #becce5; font-size: 12px; letter-spacing: .03em; text-shadow: 0 1px 4px #030a16 }
+.graph-count { padding-left: 3px; color: #becce5; font-size: 12px; letter-spacing: .03em; text-shadow: 0 1px 4px #030a16 }
 .graph-count span { margin: 0 5px }
 .graph-stage { position: relative; flex: 1; min-height: 0; overflow: clip; touch-action: none; cursor: grab; user-select: none }
 .graph-stage.dragging { cursor: grabbing }
 .graph-space, .graph-stage canvas, .graph-lines { position: absolute; inset: 0; pointer-events: none }
 .graph-stage canvas { width: 100%; height: 100% }
 .graph-lines { overflow: visible; fill: none; stroke: #ffdbafcf; stroke-width: 1.15; stroke-linecap: round; stroke-linejoin: round }
-.graph-lines polyline { stroke: #ffb7789c; stroke-width: .85 }
-.graph-lines polyline:nth-child(3n) { stroke: #abebffb8; stroke-width: .7 }
-.graph-lines .lit polyline { stroke: #ffcf89 }
+.graph-lines .axon-branch { stroke: #ffb7789c; stroke-width: .85 }
+.graph-lines .axon-branch:nth-child(3n) { stroke: #abebffb8; stroke-width: .7 }
+.graph-lines .lit .axon-branch { stroke: #ffcf89 }
 .graph-lines g { transition: opacity .16s }
 .graph-lines .mutual { stroke-width: 1.8; stroke: #b9ccff }
 .graph-lines .lit { stroke: #fff4cd; stroke-width: 2 }
 .graph-lines .faded { opacity: .17 }
+.graph-lines .faded use { display: none }
 .graph-lines use { animation: graph-flow 2.8s linear var(--delay) infinite }
 .graph-lines .stream { stroke: #ff9c51; stroke-width: 2.5; stroke-dasharray: 13 87; filter: drop-shadow(0 0 4px #ff8229) }
 .graph-lines .spark {
@@ -100,7 +79,10 @@
 .graph-node.central { z-index: 200 }
 .graph-node.central i { outline: 1px solid currentColor; outline-offset: 7px }
 .graph-node.dimmed { opacity: .22 }
-.graph-node.active { z-index: 201; opacity: 1 }
+.graph-node.dimmed i { animation: none; box-shadow: none; outline: none }
+.graph-node.dimmed::before, .graph-node.dimmed i::before, .graph-node.dimmed i::after { display: none }
+.graph-node.related { z-index: 201 }
+.graph-node.active { z-index: 202; opacity: 1 }
 .graph-node.active i { animation: none; transform: scale(1.3) }
 .graph-node span {
   position: absolute; top: calc(50% + var(--size) / 2 + 10px); left: 50%; transform: translateX(-50%);
@@ -109,8 +91,12 @@
   padding: 1px 5px; border-radius: 5px; background: #030b17a8;
 }
 .graph-node.central span { color: white; font-weight: 600; top: 45px }
+.graph-node.related span {
+  transform: translate(-50%, -50%);
+  background: #030b17dc; color: white;
+}
 .graph-preview {
-  position: absolute; pointer-events: none; z-index: 4; width: min(290px, 100% - 16px); max-height: 200px; overflow: hidden;
+  position: absolute; pointer-events: none; z-index: 4; width: min(290px, 100% - 16px); max-height: min(200px, 100% - 8px); overflow: hidden;
   padding: 14px 16px; border-radius: 14px; border: 1px solid #d7e7ff32;
   backdrop-filter: blur(24px); background: #151f35ed; box-shadow: 0 15px 42px #04091780;
 }
@@ -122,20 +108,53 @@
 .graph-preview span:last-child { margin-left: auto; flex: none }
 .graph-footer { padding-bottom: 20px; flex-wrap: nowrap }
 .graph-footer .graph-switch button { font-size: 12px; padding: 6px 10px }
-.graph-legend { min-width: 0; flex: 1; height: 38px; overflow-x: auto; gap: 4px; scrollbar-width: thin }
-.graph-legend button { gap: 7px; font-size: 12px; flex: none; color: #becbe1; border-radius: 7px; padding: 6px 7px }
-.graph-legend span { max-width: 120px }
+.graph-legend { flex: 0 1 232px; min-width: 0; margin-right: auto }
+.graph-picker { width: 100%; height: 38px; gap: 8px; padding: 0 11px; font-size: 12px; text-align: left }
+.graph-picker span, .graph-filter-panel [role=option] span { flex: 1; min-width: 0 }
+.graph-filter-panel[popover] {
+  position-area: top; inset: auto; margin: 0 0 8px; padding: 6px; width: min(304px, 100vw - 24px);
+  max-height: min(360px, 100% - 16px); overflow: hidden; border-radius: 14px; border: 1px solid #dae4ff33;
+  color: #e5eaff; background: #111b2e; box-shadow: 0 12px 36px #02071480; font-size: 13px;
+}
+.graph-filter-panel:popover-open { display: flex; flex-direction: column }
+.graph-filter-panel label, .graph-filter-panel [role=option] {
+  display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px;
+}
+.graph-filter-panel label { gap: 7px; background: #081122; color: #96b1d7; margin-bottom: 5px }
+.graph-filter-panel input {
+  flex: 1; min-width: 0; background: transparent; color: #eff4ff; font-size: 13px;
+  border: none; border-radius: 0; box-shadow: none; outline: none; padding: 0 3px;
+}
+.graph-filter-panel input::placeholder { color: #99abc8 }
+.graph-filter-panel [role=listbox] { overflow: auto; scrollbar-width: thin; scrollbar-color: #637696 transparent }
+.graph-filter-panel [role=option] { cursor: pointer }
+.graph-filter-panel [role=option].active { background: #263c5b }
+.graph-filter-panel [aria-selected=true] { color: #91d1ff }
+.graph-filter-panel small { display: block; color: #9baecb; margin-top: 3px; font-size: 11px }
+.graph-filter-panel p { padding: 14px 0; text-align: center; color: #aabbd4 }
 .graph-legend i, .graph-preview i { width: 8px; height: 8px; border-radius: 50%; flex: none }
-.graph-legend button:is(:hover,[aria-pressed=true]) { background: var(--glass); color: white }
+.graph-legend .all-groups { background: conic-gradient(#73caff, #ae99ff, #ff92b6, #ffd07c, #62dbc1, #73caff) }
 .graph-controls button { display: grid; place-items: center; width: 31px; height: 30px; border-radius: 8px }
 .graph-controls button:last-child { margin-left: 5px; border-left: 1px solid #ffffff21 }
+.graph-preview-switch {
+  display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 10px; font-size: 12px;
+}
+.graph-preview-switch:is(:hover, :focus-visible) { color: white; background: var(--glass) }
+.graph-preview-switch i { width: 28px; padding: 3px; border-radius: 12px; background: #53617b }
+.graph-preview-switch i::before {
+  content: ''; display: block; width: 10px; height: 10px; border-radius: 50%; background: white;
+}
+.graph-preview-switch[aria-checked=true] i { background: #438ed8 }
+.graph-preview-switch[aria-checked=true] i::before { transform: translateX(12px) }
 .graph-empty { position: absolute; inset: 0; display: grid; place-items: center; align-content: center; gap: 12px; color: #bac6e1; cursor: auto }
 .graph-empty button { color: #a8d5ff; padding: 6px }
-.graph-isolated { position: absolute; inset: auto 0 4px; pointer-events: none; color: #b5c4db; text-align: center; font-size: 13px }
-@container (max-width: 570px) {
+@container (max-width: 600px) {
   .graph-tools, .graph-footer { gap: 8px }
-  .graph-footer { flex-wrap: wrap; justify-content: space-between; padding-bottom: 10px }
-  .graph-legend { flex-basis: 100%; order: -1 }
-  .graph-center { order: 3; width: min(215px, 100%) }
   .graph-switch button, .graph-ai { padding-inline: 9px }
+}
+@container (max-width: 570px) {
+  .graph-footer { display: grid; grid-template-columns: auto minmax(0, 1fr); padding-bottom: 10px }
+  .graph-legend { margin-right: 0 }
+  .graph-controls { justify-self: start }
+  .graph-preview-switch { justify-self: end }
 }

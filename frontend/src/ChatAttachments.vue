@@ -2,6 +2,7 @@
 import { onUnmounted, ref } from 'vue'
 import { attachmentImageLimit, contextLimit, type ChatAttachment } from '../../packages/shared/agent'
 import I from '../../packages/ui/Icon.vue'
+import ChatImageTag from './ChatImageTag.vue'
 import { confirmReference, errorText } from './agent'
 import { call } from './store'
 
@@ -36,11 +37,22 @@ function drag(event: DragEvent) {
 function dragleave(event: DragEvent) {
   if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null)) dragging.value = false
 }
-async function drop(event: DragEvent) {
+function drop(event: DragEvent) {
   dragging.value = false
   const dropped = Array.from(event.dataTransfer?.files ?? [])
   if (!dropped.length) return
   event.preventDefault()
+  return attach(dropped)
+}
+function paste(event: ClipboardEvent) {
+  if (event.defaultPrevented || !(event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement)
+    || !event.target.closest('.compose') || event.target.readOnly) return
+  const images = Array.from(event.clipboardData?.files ?? []).filter(file => file.type.startsWith('image/'))
+  if (!images.length) return
+  event.preventDefault()
+  return attach(images)
+}
+async function attach(dropped: File[]) {
   if (busy.value || confirmation.value) return
   error.value = ''
   busy.value = true
@@ -51,7 +63,7 @@ async function drop(event: DragEvent) {
         if (!await confirmReference(file.name, (label, message) => ask(label, file.name + ' · ' + message))) continue
         const data: ChatAttachment = await call('readChatFile', file)
         if (closed) return
-        if (files.value.some(f => f.name === data.name && f.text === data.text && f.image === data.image)) continue
+        if (files.value.some(f => data.image ? f.image === data.image : f.name === data.name && f.text === data.text)) continue
         if (files.value.reduce((n, f) => n + f.image.length, data.image.length) > attachmentImageLimit)
           throw Error('图片总大小超出限制，请减少图片')
         if (files.value.reduce((n, f) => n + f.text.length, data.text.length) > contextLimit)
@@ -66,7 +78,7 @@ async function drop(event: DragEvent) {
     busy.value = false
   }
 }
-defineExpose({ busy, ask, events: { dragenter: drag, dragover: drag, dragleave, drop } })
+defineExpose({ busy, events: { dragenter: drag, dragover: drag, dragleave, drop, paste } })
 </script>
 <template>
   <div v-if="dragging" class="drop-hint">松开添加附件，仅本次发送</div>
@@ -80,13 +92,16 @@ defineExpose({ busy, ask, events: { dragenter: drag, dragover: drag, dragleave, 
   </div>
   <div class="chat-attachments scroll" aria-live="polite">
     <slot />
-    <span v-for="(file, i) in files" :key="i" class="chat-reference attachment" :title="file.name">
-      <img v-if="file.image" :src="file.image" alt="" draggable="false" />
-      <I v-else name="file" :size="16" />
-      <span class="cut">{{ file.name }}</span>
-      <button type="button" class="remove" title="移除附件" :aria-label="'移除附件 ' + file.name" :disabled="!!confirmation"
-        @click="files = files.filter((_, index) => index !== i)"><I name="close" :size="14" /></button>
-    </span>
+    <template v-for="(file, i) in files" :key="i">
+      <ChatImageTag v-if="file.image" class="attachment" :file :disabled="!!confirmation"
+        @remove="files = files.filter((_, index) => index !== i)" />
+      <span v-else class="chat-reference attachment" :title="file.name">
+        <I name="file" :size="16" />
+        <span class="cut">{{ file.name }}</span>
+        <button type="button" class="remove" title="移除附件" :aria-label="'移除附件 ' + file.name" :disabled="!!confirmation"
+          @click="files = files.filter((_, index) => index !== i)"><I name="close" :size="14" /></button>
+      </span>
+    </template>
     <span v-if="files.length || busy" class="attachment-status">{{ busy ? '正在读取…' : '仅本次' }}</span>
   </div>
 </template>
@@ -118,12 +133,6 @@ defineExpose({ busy, ask, events: { dragenter: drag, dragover: drag, dragleave, 
 }
 .chat-attachments:empty {
   display: none;
-}
-.attachment img {
-  width: 17px;
-  height: 17px;
-  border-radius: 4px;
-  object-fit: cover;
 }
 .attachment-status {
   color: var(--muted);

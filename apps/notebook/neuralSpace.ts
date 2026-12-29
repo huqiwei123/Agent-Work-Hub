@@ -58,19 +58,28 @@ export function axon(a: Point, b: Point, id: string) {
         y: (p.y + q.y) / 2 + radius * jitter(),
         z: (p.z + q.z) / 2 + radius * jitter(),
       }
-      divide(p, mid, level - 1, radius * .6)
-      divide(mid, q, level - 1, radius * .6)
+      divide(p, mid, level - 1, radius * .48)
+      divide(mid, q, level - 1, radius * .48)
     }
     divide(start, end, steps, spread)
-    return points
+    // Soften tight reversals before choosing attachment points for finer strands.
+    return points.map((p, i) => {
+      const prev = points[i - 1], next = points[i + 1]
+      if (!prev || !next) return p
+      return {
+        x: (prev.x + 2 * p.x + next.x) / 4,
+        y: (prev.y + 2 * p.y + next.y) / 4,
+        z: (prev.z + 2 * p.z + next.z) / 4,
+      }
+    })
   }
-  const steps = length < .35 ? 4 : length < .95 ? 5 : 6
+  const steps = length < .35 ? 3 : length < .95 ? 4 : 5
   const spread = Math.min(.14, length * .19)
   const trunk = strand(a, b, steps, spread)
   const last = trunk.length - 1
   const branches: Point[][] = []
   for (let i = 0; i < steps + 1; i++) {
-    const n = Math.round(last * (.22 + .10 * jitter()))
+    const n = Math.max(2, Math.round(last * (.22 + .10 * jitter())))
     const from = Math.round((last - n) * i / steps)
     const to = from + n
     const branch = strand(trunk[from], trunk[to], steps - 2, spread * (.32 + .14 * jitter()))
@@ -84,13 +93,27 @@ export function axon(a: Point, b: Point, id: string) {
 }
 
 export function traceAxon(fibre: ReturnType<typeof axon>, project: ReturnType<typeof camera>) {
+  const xy = (x: number, y: number) => x.toFixed(2) + ' ' + y.toFixed(2)
   function trace(points: Point[]) {
-    return points.map(point => {
-      const { x, y } = project(point)
-      return x.toFixed(2) + ' ' + y.toFixed(2)
-    }).join(' ')
+    // Interpolate every junction so the branches stay attached. SVG's S reflects
+    // the incoming handle, giving both sides of each bend the same tangent.
+    const chain = points.map(project)
+    const [a, b] = chain
+    let path = 'M' + xy(a.x, a.y) + ' C' + xy(a.x + (b.x - a.x) / 3, a.y + (b.y - a.y) / 3)
+    let length = Math.hypot(b.x - a.x, b.y - a.y)
+    for (let i = 1; i < chain.length; i++) {
+      const prev = chain[i - 1], p = chain[i], next = chain[i + 1]
+      const q = next ?? p
+      const outgoing = Math.hypot(q.x - p.x, q.y - p.y)
+      // Shorten both handles when rotation foreshortens one adjacent segment.
+      const scale = next ? .4 * Math.min(length, outgoing) / (length + outgoing || 1) : 1 / 3
+      const control = xy(p.x - (q.x - prev.x) * scale, p.y - (q.y - prev.y) * scale)
+      path += (i === 1 ? ' ' : ' S') + control + ' ' + xy(p.x, p.y)
+      length = outgoing
+    }
+    return path
   }
-  return { path: 'M' + trace(fibre.trunk), branches: fibre.branches.map(trace) }
+  return { path: trace(fibre.trunk), branches: fibre.branches.map(trace) }
 }
 
 // Decorative geometry only. No generated fibre is part of the note graph.

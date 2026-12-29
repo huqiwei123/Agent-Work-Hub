@@ -11,10 +11,11 @@ import type { CollaborationDraft } from '../packages/shared/collaboration'
 import { notebookQuery, titleInstructions } from './notebookContext'
 import { isFeed } from '../packages/shared/feed'
 import { isChecklist, readCountdown } from '../packages/shared/widgets'
-import { isCreativeApp, mediaKey, usesImages, type BoardReference } from '../packages/shared/creative'
+import { isCreativeApp, mediaKey, mediaPrefix, noteImagePrefix, usesImages, type BoardReference } from '../packages/shared/creative'
 import { videoResponse, videoTypes } from './appVideo'
 import { creativeAction, saveAs, saveNotebookCanvas } from './creative'
 import { writingPrompt } from './notebookAI'
+import { coverAction } from '../packages/shared/notebookAI'
 import { notebookMenu } from './notebookMenu'
 import { readSource, sourceUrl, webUrl } from './publicSource'
 import type { Connections } from './connections'
@@ -73,9 +74,10 @@ export class AppViews {
       login => void this.reviewLogin(login).catch(() => emit('error', '无法打开密码箱，未保存此次登录')),
       () => this.activatePane('browser'),
       pages => emit('browser-pages', pages),
-      quote => {
+      (quote, open) => {
         const entry = this.entries.get('browser')
         if (!entry?.info.builtin || !entry.info.enabled || !entry.info.assistant || !entry.view.getVisible()) return
+        if (!open) return emit('browser-selection', quote)
         entry.window?.close()
         this.activatePane('browser')
         emit('browser-quote', quote)
@@ -117,6 +119,8 @@ export class AppViews {
             request('model', connections.resolve(primary.id), prompt, instructions, id)).catch(() => null)
         }
       }
+      if (info.id === 'notebook' && usesImages(info) && action === 'image' && !lifetime.signal.aborted)
+        return request('addImage', info.id, value)
       if (info.builtin && info.enabled && info.id === 'notebook' && (action === 'notebookAI' || action === 'notebookCanvas')) {
         if (action === 'notebookAI' && typeof value?.cancel === 'string') {
           entry.modelTasks?.get(value.cancel)?.abort()
@@ -130,6 +134,11 @@ export class AppViews {
         if (!primary) throw Error('请先在设置中添加智能体模型连接。')
         const model = connections.resolve(primary.id)
         return this.runModelTask(entry, value.id, async (signal, id) => {
+          if (value.action === coverAction) {
+            const image = await request('notebookImage', model, prompt, instructions, id)
+            signal.throwIfAborted()
+            return image
+          }
           const result = await request('model', model, prompt, instructions, id)
           signal.throwIfAborted()
           if (typeof result !== 'string' || !result.trim()) throw Error('模型未返回文字，请重试。')
@@ -402,7 +411,7 @@ export class AppViews {
     const entry = this.active('notebook', turn.appHash!)
     if (!entry.info.builtin || !entry.info.assistant || !entry.info.permissions.includes('storage.read') || !preview?.version)
       throw Error('请先打开笔记、文件夹或全部文档。')
-    const model = forTurn(connection, turn.model, turn.effort)
+    const model = forTurn(connection, turn.model, turn.effort, turn.fast)
     if (entry.retrieval) entry.modelTasks?.get(entry.retrieval.id)?.abort()
     const job: NonNullable<Entry['retrieval']> = { id: turn.id, version: preview.version }
     entry.retrieval = job
@@ -760,8 +769,10 @@ export class AppViews {
       if (videos && path.startsWith('/video/') && mediaKey.test(path.slice(7))) {
         return videoResponse(req, part => this.request('videoChunk', id, info.hash, path.slice(7), part))
       }
-      if ((media || boardImages?.has(req.url)) && path.startsWith('/media/') && mediaKey.test(path.slice(7))) {
-        const image = await this.request('getImage', media ? id : 'whiteboard', path.slice(7))
+      const imageApp = boardImages?.has(req.url) ? 'whiteboard' : media ? id : undefined
+      const prefix = imageApp === 'notebook' ? noteImagePrefix : mediaPrefix
+      if (imageApp && req.url.startsWith(prefix) && mediaKey.test(req.url.slice(prefix.length))) {
+        const image = await this.request('getImage', imageApp, req.url.slice(prefix.length))
         if (!image) return new Response(null, { status: 404 })
         return new Response(image, { headers: { 'Content-Type': 'image/webp', 'X-Content-Type-Options': 'nosniff' } })
       }

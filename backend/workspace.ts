@@ -23,7 +23,7 @@ import {
 import { cleanVideos, importVideo, videoTable } from './appVideo.ts'
 import { appHash } from './appHash.ts'
 import { appToolSchema, validateAppCall } from './appTools.ts'
-import { creativeApps, isCreativeApp, mediaKey, mediaPrefix, usesImages, type BoardReference } from '../packages/shared/creative.ts'
+import { creativeApps, isCreativeApp, mediaKey, mediaPrefix, noteImagePrefix, usesImages, type BoardReference } from '../packages/shared/creative.ts'
 import type { Boards } from '../apps/whiteboard/scene.ts'
 import { feedId } from '../packages/shared/feed.ts'
 import { applyChange, availableTools, taskFields, toolsForApp, type TaskChange } from '../packages/shared/planActions.ts'
@@ -212,11 +212,15 @@ function legacyChecklist(bundle: Bundle) {
 export const formerLocalApps = ['daily-weekly-report', 'fitness', 'mosaic-pomodoro', 'xmind']
 
 export function storageLimit(info: AppInfo) {
+  if (info.builtin && info.id === 'notebook') return Infinity
   return isCreativeApp(info) || (info.builtin && info.id === 'bookmarks') ? 32 * 1024 * 1024 : 2000000
 }
 
-export function mediaIds(content: string) {
-  return new Set(Array.from(content.matchAll(/awh:\/\/app\/media\/([a-f0-9-]{36})/g), m => m[1]))
+export function mediaIds(content: string, app?: string) {
+  const pattern = app === 'notebook'
+    ? /"(?:cover|src)"\s*:\s*"awh:\/\/app\/note-image\/([a-f0-9-]{36})"/g
+    : /awh:\/\/app\/media\/([a-f0-9-]{36})/g
+  return new Set(Array.from(content.matchAll(pattern), m => m[1]))
 }
 
 export function checkImage(bytes: Uint8Array) {
@@ -634,9 +638,16 @@ export class Workspace {
     checkImage(bytes)
     const db = this.database(this.dataBucket(info))
     try {
+      if (id === 'notebook') {
+        // Narrow by indexed size, then compare the actual bytes, including after a backup restore.
+        db.exec('CREATE INDEX IF NOT EXISTS notebook_image_size ON images(length(bytes))')
+        const existing = db.prepare('SELECT id FROM images WHERE length(bytes) = ? AND bytes = ? LIMIT 1')
+          .get(bytes.byteLength, bytes)
+        if (existing) return noteImagePrefix + existing.id
+      }
       const key = crypto.randomUUID()
       db.prepare('INSERT INTO images VALUES (?, ?)').run(key, bytes)
-      return mediaPrefix + key
+      return (id === 'notebook' ? noteImagePrefix : mediaPrefix) + key
     } finally {
       db.close()
     }
@@ -658,13 +669,13 @@ export class Workspace {
     try {
       if (videos) db.exec('PRAGMA auto_vacuum=FULL; ' + videoTable)
       db.exec('CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY, content TEXT NOT NULL)')
+      if (images) db.exec('CREATE TABLE IF NOT EXISTS images (id TEXT PRIMARY KEY, bytes BLOB NOT NULL)')
       if (!write) {
         const item = db.prepare('SELECT content FROM state WHERE id=1').get()
         if (videos) cleanVideos(db, String(item?.content))
         if (images) {
-          db.exec('CREATE TABLE IF NOT EXISTS images (id TEXT PRIMARY KEY, bytes BLOB NOT NULL)')
           // Retain assets for undo while editing, reclaim orphans on the next open.
-          const used = mediaIds(String(item?.content))
+          const used = mediaIds(String(item?.content), bucket)
           const remove = db.prepare('DELETE FROM images WHERE id = ?')
           for (const row of db.prepare('SELECT id FROM images').all())
             if (!used.has(String(row.id))) remove.run(row.id)
@@ -674,12 +685,21 @@ export class Workspace {
       const content = JSON.stringify(data)
       if (!content || content.length > limit) throw Error('应用数据为空或超过容量限制')
       if (bucket === 'notebook') db.exec('PRAGMA secure_delete=ON')
-      if (videos) db.exec('BEGIN')
+      // Moving notes into the private folder must retire their public bytes in
+      // the same transaction. A template or another public note may still use them.
+      const book = bucket === 'notebook' && images && Array.isArray(data) ? data[0] : undefined
+      const previous = book?.encrypted?.iv && Array.isArray(book.notes)
+        ? db.prepare("SELECT content FROM state WHERE id=1 AND json_array_length(content, '$[0].notes') > ?").get(book.notes.length)
+        : undefined
+      if (videos || previous) db.exec('BEGIN')
       db.prepare('INSERT OR REPLACE INTO state VALUES (1, ?)').run(content)
-      if (videos) {
-        cleanVideos(db, content)
-        db.exec('COMMIT')
+      if (previous) {
+        const used = mediaIds(content, bucket)
+        const remove = db.prepare('DELETE FROM images WHERE id = ?')
+        for (const key of mediaIds(String(previous.content), bucket)) if (!used.has(key)) remove.run(key)
       }
+      if (videos) cleanVideos(db, content)
+      if (videos || previous) db.exec('COMMIT')
       // Reclaim the reader's first batch of free pages and shrink on subsequent clears.
       if (bucket === 'reader' && db.prepare('PRAGMA freelist_count').get()?.freelist_count)
         db.exec('PRAGMA auto_vacuum = FULL; VACUUM')

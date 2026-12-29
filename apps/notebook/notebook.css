@@ -144,6 +144,16 @@ small { font-size: 12px; color: var(--muted) }
 .folder-files > small { display: block; padding: 6px 8px }
 .folder-files button { width: 100%; gap: 8px; padding: 0 8px; height: 32px; font-size: 13px; border-radius: 7px }
 .folder-files button[aria-current=true] { background: color-mix(in srgb, var(--blue) 12%, transparent); color: var(--blue) }
+.library .links button.note-picked {
+  color: var(--blue);
+  background: color-mix(in srgb, var(--blue) 21%, transparent);
+}
+.note-marquee {
+  position: fixed; z-index: 15; pointer-events: none;
+  border: 1px solid color-mix(in srgb, var(--blue) 70%, transparent);
+  background: color-mix(in srgb, var(--blue) 9%, transparent);
+  border-radius: 4px;
+}
 .folder-files img { width: 17px; height: 19px; object-fit: cover; border-radius: 4px }
 .note-before, .note-after { position: relative }
 .note-before::after, .note-after::after {
@@ -168,9 +178,20 @@ small { font-size: 12px; color: var(--muted) }
   color: var(--blue);
 }
 .notebook [draggable=true]:active, .block-grip:active { cursor: grabbing }
-.recent > button { gap: 10px; font-size: 13px; font-weight: 430; min-height: 37px }
-.recent img { width: 22px; height: 24px; object-fit: cover; border-radius: 5px; box-shadow: 0 1px 3px var(--shade) }
-.recent svg { margin: 0 2px; color: var(--muted) }
+.shortcut-area { margin-top: 16px; border-radius: 10px }
+.folder-section { position: relative; margin-bottom: 4px; color: var(--muted) }
+.folder-section .subhead { min-width: 0; gap: 5px }
+.folder-section > .square { position: absolute; right: 34px }
+.folder-section:has(> .square) .subhead small { margin-right: 30px }
+.library .shortcut-area .subhead { margin: 0; width: 100%; padding: 0 10px 0 11px; border-radius: 8px; text-align: left }
+.shortcut-area .subhead:hover { color: var(--ink); background: var(--hover) }
+.shortcuts { padding-top: 4px }
+.shortcuts > button { gap: 10px; font-size: 13px; font-weight: 430; min-height: 37px }
+.shortcuts img { width: 22px; height: 24px; object-fit: cover; border-radius: 5px; box-shadow: 0 1px 3px var(--shade) }
+.shortcuts svg { margin: 0 2px; color: var(--muted) }
+.pin-empty { margin: 0 4px; padding: 9px 4px; border-radius: 8px; border: 1px dashed var(--border); color: var(--muted); text-align: center; font-size: 12px }
+.pin-target { background: color-mix(in srgb, var(--blue) 10%, transparent); box-shadow: inset 0 0 0 1.5px var(--blue) }
+.pin-target :is(.subhead, .pin-empty) { color: var(--blue); border-color: transparent }
 .ribbon {
   flex: none;
   gap: 6px;
@@ -215,6 +236,8 @@ small { font-size: 12px; color: var(--muted) }
 .starred svg { fill: currentColor }
 .menu-panel { color: var(--ink) }
 .menu-panel > button { width: 100%; display: flex; align-items: center; gap: 10px; font-size: 14px }
+.sidebar-note-menu[popover] { position: fixed; inset: auto; margin: 0; width: min(164px, 100vw - 12px) }
+.sidebar-note-menu[popover] > button { font-size: 13px }
 .menu-panel[popover]:is(.appearance, .options, .tag-panel) {
   inset: 48px 18px auto auto;
   max-height: calc(100vh - 58px);
@@ -222,6 +245,13 @@ small { font-size: 12px; color: var(--muted) }
   width: 186px;
 }
 .menu-panel[popover].appearance { width: min(332px, 100vw - 36px); padding: 18px }
+#folder-create {
+  position-anchor: auto;
+  inset: calc(anchor(bottom) + 5px) auto auto max(8px, anchor(right) - 165px);
+  position-try-fallbacks: flip-block;
+  width: 165px;
+  margin: 0;
+}
 #split-picker {
   position-anchor: auto;
   inset: calc(anchor(bottom) + 7px) auto auto clamp(10px, anchor(left), 100vw - 322px);
@@ -516,6 +546,11 @@ article:not(:has(.hero-cover, .journal)) { padding-top: 7vh }
 }
 .column-drop { width: 3px; translate: -50% }
 .block-drop { height: 2px; translate: 0 -50% }
+.block-drag-count {
+  position: fixed; top: -100px; left: 0; pointer-events: none;
+  padding: 6px 12px; border-radius: 8px; background: var(--blue); color: white;
+  font-size: 13px; font-weight: 600; white-space: nowrap;
+}
 /* Include the handle gutter in the editor's hover and drop area. */
 .tiptap::before {
   content: '';
@@ -700,7 +735,17 @@ article:not(:has(.hero-cover, .journal)) { padding-top: 7vh }
 .page-card b { font-size: 17px; font-weight: 460 }
 .page-card:hover { filter: brightness(1.05); box-shadow: 0 3px 14px var(--shade) }
 .ProseMirror-selectednode { outline: 2px solid var(--blue); outline-offset: 2px }
-.tiptap li.ProseMirror-selectednode { outline: none; border-radius: 5px; background: color-mix(in srgb, var(--blue) 12%, transparent) }
+.tiptap .block-in-selection {
+  outline: 2px solid var(--blue); outline-offset: 1px;
+  background-color: color-mix(in srgb, var(--blue) 18%, transparent)
+}
+.tiptap :is([data-node=photo], [data-formula=mermaid]):is(.block-in-selection, .ProseMirror-selectednoderange)::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+  background: color-mix(in srgb, var(--blue) 30%, transparent)
+}
+.tiptap li.ProseMirror-selectednode, .tiptap .ProseMirror-selectednoderange {
+  outline: none; border-radius: 5px; background-color: color-mix(in srgb, var(--blue) 12%, transparent)
+}
 .block-grip { width: 26px; height: 28px; display: grid; place-items: center; border-radius: 7px }
 .block-grip[data-item=listItem] { translate: -24px 0 }
 .block-grip[data-item=heading] { width: 18px; translate: -20px 0 }
@@ -787,6 +832,8 @@ article .note-tags { margin: -5px 0 14px }
   .collection-head:has(.finder) .time-order { order: 2 }
 }
 .collection h1 { margin: 0; font-size: 28px }
+.collection-head.task-head h1 { flex: none }
+.collection-head.task-head .finder { flex: 0 1 276px; margin-left: auto; min-width: 0 }
 .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(215px, 100%), 1fr)); gap: 20px }
 .preview {
   display: flex;
@@ -841,9 +888,6 @@ article .note-tags { margin: -5px 0 14px }
   .archive-list .removed > small { display: none }
 }
 .vacant { text-align: center; color: var(--muted); padding-top: 15vh }
-.group-tasks { margin-bottom: 30px }
-.group-tasks button { font-size: 17px; font-weight: 600; gap: 5px; margin-bottom: 10px }
-.group-tasks label { gap: 10px; padding: 8px 0; font-size: 15px; cursor: pointer; overflow-wrap: anywhere }
 .notebook dialog { width: min(360px, 94vw); padding: 24px; color: var(--ink); overflow-wrap: anywhere }
 .notebook dialog.template-dialog { width: min(440px, 94vw); max-height: 92vh }
 .notebook dialog h3 { margin: 0 0 18px; font-size: 17px }

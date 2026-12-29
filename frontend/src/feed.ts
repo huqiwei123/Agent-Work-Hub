@@ -10,25 +10,25 @@ export function feedSession(connections: Ref<Connection[]>, primary: Ref<Connect
   const connection = ref<FeedSource | 'import'>()
   const prompt = ref<FeedAI>()
   const panel = ref<'profile' | 'assistant'>()
-  const conversation = ref<{ question: string; reply: string; posts: FeedAI['posts']; steps?: ChatStep[]; proposals?: CollaborationPreview[] }[]>([])
+  const conversation = ref<{ question: string; reply: string; images?: string[]; posts: FeedAI['posts']; steps?: ChatStep[]; proposals?: CollaborationPreview[] }[]>([])
   const working = ref(false)
   const draft = ref('')
   const attachments = ref<ChatAttachment[]>([])
-  const choice = ref<{ id: string; model: string; effort?: Effort }>()
+  const choice = ref<{ id: string; model: string; effort?: Effort; fast?: boolean }>()
   const model = computed(() => {
     const selected = choice.value
     if (!selected) return primary.value
     const provider = connections.value.find(c => c.id === selected.id)
     return provider && { ...provider, ...selected }
   })
-  function choose(id: string, model: string, effort?: Effort) {
+  function choose(id: string, model: string, effort?: Effort, fast?: boolean) {
     if (working.value || (conversation.value.length && choice.value?.id !== id)) return
-    choice.value = { id, model, effort }
+    choice.value = { id, model, effort, fast }
   }
   async function chat(input: string, files?: ChatAttachment[], question?: string) {
     const provider = model.value
     if (!provider?.id) throw Error('原连接已失效，请新建对话。')
-    choice.value ??= { id: provider.id, model: provider.model }
+    choice.value ??= { id: provider.id, model: provider.model, fast: provider.defaultFast }
     const id = crypto.randomUUID()
     const row = conversation.value.at(-1)!
     row.steps = []
@@ -38,8 +38,9 @@ export function feedSession(connections: Ref<Connection[]>, primary: Ref<Connect
       if (payload.chunk) row.reply += payload.chunk
     })
     try {
-      const result = await window.desktop.call('feedChat', provider.id, { id, input, question, model: provider.model, effort: choice.value.effort }, files)
+      const result = await window.desktop.call('feedChat', provider.id, { id, input, question, model: provider.model, effort: choice.value.effort, fast: choice.value.fast }, files)
       row.steps = result.steps
+      row.images = result.images
       row.proposals = result.proposals
       return result.text
     } finally {

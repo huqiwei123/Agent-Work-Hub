@@ -38,7 +38,18 @@ test('年度热力图完整覆盖全年，每天位于正确的星期行', () =>
   }
 })
 
-test('新建、套用模板与后续修改分日记录，同日重复编辑去重，日记归属日独立', () => {
+test('22 日创建的笔记在 24 日修改多次，重新打开后仍只计入 22 日', () => {
+  const note = { ...newNote(), createdDay: '2026-12-22' }
+  recordEdit(note, local('2026-12-24', '10:00'))
+  recordEdit(note, local('2026-12-24', '18:00'))
+  const saved = JSON.parse(JSON.stringify(note))
+  assert.deepEqual(saved.editDays, ['2026-12-24'])
+  const index = activityByDay([saved])
+  assert.deepEqual([...index.keys()], ['2026-12-22'])
+  assert.deepEqual(index.get('2026-12-22').entries, [saved])
+})
+
+test('模板笔记只按创建日统计，跨月修改不增加篇数，每日笔记入口独立', () => {
   const source = newNote()
   assert.equal(source.createdDay, dayKey(new Date(source.changed)))
   const template = makeTemplate(source, '读书笔记', '', 16, [])
@@ -50,17 +61,17 @@ test('新建、套用模板与后续修改分日记录，同日重复编辑去�
   assert.deepEqual(note.editDays, ['2024-02-29', '2024-03-01'])
   assert.equal(index.get(note.day).daily, note)
   assert.equal(index.get(note.day).entries.length, 0)
-  assert.deepEqual(index.get('2024-02-28').entries, [{ note, created: true }])
-  assert.deepEqual(index.get('2024-02-29').entries, [{ note, created: false }, { note: other, created: true }])
-  assert.equal(index.get('2024-03-01').entries.length, 1)
+  assert.deepEqual(index.get('2024-02-28').entries, [note])
+  assert.deepEqual(index.get('2024-02-29').entries, [other])
+  assert.equal(index.has('2024-03-01'), false)
 })
 
-test('旧笔记保留已知的最后编辑日，不推断创建时间', () => {
+test('缺少创建日的旧笔记不按最后修改时间或历史编辑日计入日历', () => {
   const note = { id: 'old', changed: local('2024-12-31', '23:59').getTime() }
-  assert.deepEqual(activityByDay([note]).get('2024-12-31').entries, [{ note, created: false }])
+  assert.equal(activityByDay([note]).size, 0)
   recordEdit(note, local('2025-01-01', '00:01'))
   recordEdit(note, local('2025-05-31'))
   const saved = JSON.parse(JSON.stringify(note))
   assert.equal(saved.createdDay, undefined)
-  assert.deepEqual([...activityByDay([saved]).keys()], ['2024-12-31', '2025-01-01', '2025-05-31'])
+  assert.equal(activityByDay([saved]).size, 0)
 })

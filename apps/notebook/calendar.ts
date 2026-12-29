@@ -2,8 +2,7 @@ import { dayKey, offset, week } from '../../packages/shared/model.ts'
 import type { Note } from './book.ts'
 
 export type CalendarMode = 'month' | 'week' | 'year'
-export type Activity = { note: Note; created: boolean }
-export type DaySummary = { entries: Activity[]; daily?: Note }
+export type DaySummary = { entries: Note[]; daily?: Note }
 
 function priorDays(note: Note) {
   // Old documents have only a last-modified timestamp. Preserve that day on first edit.
@@ -30,10 +29,7 @@ export function activityByDay(notes: Note[]) {
   for (const note of notes) {
     if (note.deleted) continue
     if (note.day) entry(note.day).daily = note
-    if (note.createdDay) entry(note.createdDay).entries.push({ note, created: true })
-    for (const date of new Set(priorDays(note))) {
-      if (date !== note.createdDay) entry(date).entries.push({ note, created: false })
-    }
+    if (note.createdDay) entry(note.createdDay).entries.push(note)
   }
   return index
 }

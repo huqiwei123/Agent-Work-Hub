@@ -42,7 +42,7 @@ export function icon(id: string): string {
 }
 export const useHub = defineStore('hub', () => {
   const connections = ref<Connection[]>([])
-  const model = computed(() => connections.value.find(c => c.primary) ?? newConnection())
+  const model = computed<Connection>(() => connections.value.find(c => c.primary) ?? newConnection())
   const feed = feedSession(connections, model)
   const apps = ref<AppInfo[]>([]),
     issues = ref<string[]>([]),

@@ -16,6 +16,7 @@ const icons: Record<string, string> = {
   code: '<path d="M8 6 2 12l6 6M16 6l6 6-6 6m-2-15-4 18"/>',
   camera:'<path d="M4 7h3l2-3h6l2 3h3q2 0 2 2v9q0 2-2 2H4q-2 0-2-2V9q0-2 2-2M16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0"/>',
   stats:'<path d="M3 20V9m6 11V4m6 16v-7m6 7V6"/>',
+  usage: '<path d="M3 3v18h18M7 16l4-6 4 3 6-8"/>',
   shield:'<path d="M12 2q4 3 8 3v7q-1 6-8 10-7-4-8-10V5q4 0 8-3ZM9 12l2 2 4-4"/>',
   device:'<path d="M3 5h18v13H3zM8 21h8m-4 0v-3"/>',
   home: '<path d="m3 10 9-7.6 9 7.6v9a2 2 0 0 1-2 2h-4v-7H9v7H5a2 2 0 0 1-2-2Z"/>',

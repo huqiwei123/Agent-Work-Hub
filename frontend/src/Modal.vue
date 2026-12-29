@@ -32,13 +32,11 @@ const localName = ref(''),
   confirm = ref(false),
   busy = ref(false)
 const dialog = ref<HTMLDialogElement>()
-const matches = (v: string) => v.toLowerCase().includes(s.query.toLowerCase().trim())
-const tasks = computed(() =>
-  s.items.plan.filter(
-    (t) => matches(t.title) && (s.modal !== 'alerts' || (!t.done && t.date === s.today))
-  )
-)
-const results = computed(() => s.loaded.filter((t) => matches(t.name)))
+const reminders = computed(() => s.items.plan.filter(t => !t.done && t.date === s.today))
+const matchingApps = computed(() => {
+  const query = s.query.trim().toLowerCase()
+  return s.loaded.filter(app => app.name.toLowerCase().includes(query))
+})
 const exists = computed(() => s.items[s.editId]?.some((t) => t.id === edit?.id))
 watch(()=>s.page, page=>{
   if(page)dialog.value?.close()
@@ -229,41 +227,26 @@ async function suggest() {
         ></textarea
         ><button class="btn primary" :disabled="busy || !localName.trim()">创建清单应用</button>
       </template>
-      <template v-else>
-        <input v-if="s.modal !== 'alerts'" v-model="s.query" placeholder="输入关键词" />
+      <template v-else-if="s.modal === 'search'">
+        <input v-model="s.query" aria-label="搜索应用" placeholder="输入关键词" />
         <div class="scroll choices">
-          <template v-if="s.modal === 'alerts' && s.feed.alerts.length">
-            <button v-for="a in s.feed.alerts" :key="a.id" type="button" class="result"
-              @click="s.feed.alerts = s.feed.alerts.filter(item => item.id !== a.id); s.openFeed('post', a.id)">
-              <img :src="icon('x-feed')" width="18" alt="X" />
-              <span class="cut">{{ a.name }} · {{ a.text || a.count + ' 条新推文' }}</span>
-            </button>
-          </template>
-          <template v-if="s.modal === 'search'"
-            ><button
-              type="button"
-              class="result"
-              v-for="a in results"
-              :key="a.id"
-              @click="s.navigate(a.id)"
-            >
-              <img class="app-icon" :src="icon(a.id)" width="18" alt="" />{{ a.name }}
-            </button></template
-          >
-          <button
-            class="result"
-            type="button"
-            v-for="t in tasks"
-            :key="t.id"
-            @click="s.edit('plan', t)"
-          >
-            <I name="tasks" />{{ t.title }}<span class="sp"></span>{{ t.time }}
+          <button v-for="app in matchingApps" :key="app.id" type="button" class="result" @click="s.navigate(app.id)">
+            <img class="app-icon" :src="icon(app.id)" width="18" alt="" />{{ app.name }}
           </button>
-          <p v-if="!tasks.length && !(s.modal === 'alerts' && s.feed.alerts.length) && !(s.modal === 'search' && results.length)" class="muted">
-            暂无匹配内容
-          </p>
-        </div></template
-      >
+          <p v-if="!matchingApps.length" class="muted">未找到匹配的应用</p>
+        </div>
+      </template>
+      <div v-else-if="s.modal === 'alerts'" class="scroll choices">
+        <button v-for="a in s.feed.alerts" :key="a.id" type="button" class="result"
+          @click="s.feed.alerts = s.feed.alerts.filter(item => item.id !== a.id); s.openFeed('post', a.id)">
+          <img :src="icon('x-feed')" width="18" alt="X" />
+          <span class="cut">{{ a.name }} · {{ a.text || a.count + ' 条新推文' }}</span>
+        </button>
+        <button v-for="t in reminders" :key="t.id" class="result" type="button" @click="s.edit('plan', t)">
+          <I name="tasks" />{{ t.title }}<span class="sp"></span>{{ t.time }}
+        </button>
+        <p v-if="!reminders.length && !s.feed.alerts.length" class="muted">暂无匹配内容</p>
+      </div>
       <p v-if="s.status" role="status" class="sm">{{ s.status }}</p>
     </form>
   </dialog>

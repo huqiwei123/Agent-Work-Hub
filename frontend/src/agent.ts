@@ -6,7 +6,7 @@ import { schedule } from '../../packages/shared/schedule'
 import { dayKey, type AppCall, type AppInfo, type Item } from '../../packages/shared/model'
 import { mentions } from '../../packages/shared/collaboration'
 import type { BrowserPages, BrowserQuestion, BrowserQuote } from '../../packages/shared/browser'
-import { attachmentImageLimit } from '../../packages/shared/agent'
+import { attachmentImageLimit, chatInput } from '../../packages/shared/agent'
 import type { CollaborationPreview } from './CollaborationCard.vue'
 import { localPlan } from '../../packages/shared/localPlan'
 import { finishSteps, savedSteps } from '../../packages/shared/chatActivity'
@@ -110,6 +110,7 @@ export const useAgent = defineStore('agent', () => {
       messages: [],
       ...data,
       model: data?.model ?? defaultModel(connection),
+      fast: data ? data.fast : s.connections.find(c => c.id === connection)?.defaultFast,
       followsDefault: !data,
       running: '',
       text: '',
@@ -139,7 +140,6 @@ export const useAgent = defineStore('agent', () => {
   const reveal = ref<Source>()
   const pendingPicker = ref(false)
   const fileQuery = ref('')
-  const consent = new Set<string>()
   const scope = () => 'awh:conversation:' + s.root
   const snapshot = () => JSON.stringify([s.find('plan')?.hash, dayKey(), s.items.plan, s.habits])
   function enter(chat: Session) {
@@ -168,7 +168,7 @@ export const useAgent = defineStore('agent', () => {
     chat.skill = undefined
     chat.connection = id
   }
-  function selectModel(id: string, model: string, effort?: Effort) {
+  function selectModel(id: string, model: string, effort?: Effort, fast?: boolean) {
     const chat = selected.value
     if (chat.running || (chat.messages.length && chat.connection !== id)) return
     if (id && !s.connections.some((c) => c.id === id)) return
@@ -176,20 +176,23 @@ export const useAgent = defineStore('agent', () => {
     changeConnection(chat, id)
     chat.model = model
     chat.effort = effort
+    chat.fast = fast
     chat.warning = ''
     if (chat.messages.length) return save(chat)
   }
   function save(chat: Session) {
     if (chat.web) return Promise.resolve()
-    const { id, title, pinned, archived, updated, app, article, connection, model, effort } = chat
+    const { id, title, pinned, archived, updated, app, article, connection, model, effort, fast } = chat
     const messages = chat.messages.map(
-      ({ ask, answer, status, time, files, date, tool, toolState, steps, model, effort, change, draft, appCall, quote, skill, sources }) => ({
+      ({ ask, answer, images, status, time, files, date, tool, toolState, steps, model, effort, fast, change, draft, appCall, quote, skill, sources }) => ({
         ask,
+        images,
         sources,
         skill,
         quote,
         model,
         effort,
+        fast,
         time,
         files,
         date,
@@ -200,7 +203,7 @@ export const useAgent = defineStore('agent', () => {
         answer: change || draft?.length || appCall ? '未确认的草稿已失效，请重新生成。' : answer,
       })
     )
-    return call('saveChat', plain({ id, title, pinned, archived, updated, app, article, connection, model, effort, messages }))
+    return call('saveChat', plain({ id, title, pinned, archived, updated, app, article, connection, model, effort, fast, messages }))
   }
   function leave(chat: Session, next?: Session) {
     for (const app of Object.keys(side)) if (side[app] === chat) delete side[app]
@@ -304,17 +307,16 @@ export const useAgent = defineStore('agent', () => {
   watch([() => s.active, () => reading.value?.id], ensureSide, { flush: 'sync' })
   for (const app of ['reader', 'notebook'])
     watch(() => s.tabs.includes(app), open => { if (!open) delete previews[app] })
-  watch([() => s.model.id, () => s.model.model], ([id], [old]) => {
+  watch([() => s.model.id, () => s.model.model, () => s.model.defaultFast], ([id], [old]) => {
     if (!loaded.value) return
-    if (id !== old) {
-      s.share = { ...shareDefaults }
-      consent.clear()
-    }
+    if (id !== old) s.share = { ...shareDefaults }
     for (const chat of new Set([page.value, ...Object.values(side)])) {
       if (chat.connection !== old || chat.running) continue
       if (!chat.messages.length && chat.followsDefault) {
         changeConnection(chat, id)
         chat.model = defaultModel(id)
+        chat.effort = undefined
+        chat.fast = s.model.defaultFast
       } else if (
         id !== old &&
         chat.messages.length &&
@@ -371,6 +373,11 @@ export const useAgent = defineStore('agent', () => {
   )
   window.desktop.listen(({ type, payload }) => {
     if (type === 'browser-pages') return updateBrowser(payload)
+    if (type === 'browser-selection') {
+      const web = selected.value.web
+      if (sidebar.value?.id === 'browser' && web && web.id === payload.id) web.selection = payload.selection
+      return
+    }
     if (type === 'browser-quote') return quoteBrowser(payload)
     if (type === 'sync-applied' && loaded.value && payload.keys.some((key: string) => key.startsWith('chat:')))
       void load(payload.keys).catch(s.fail)
@@ -435,7 +442,7 @@ export const useAgent = defineStore('agent', () => {
     if (msg.change || msg.draft?.length) msg.appHash = app.hash
     msg.toolState = msg.appHash ? 'waiting' : 'done'
   }
-  async function send(chat: Session, scheduleLocal = false, confirmed = false) {
+  async function send(chat: Session, scheduleLocal = false) {
     if (chat.running) return
     const app = sidebar.value
     if (s.activeApp && (!app || chat !== selected.value)) return
@@ -444,7 +451,7 @@ export const useAgent = defineStore('agent', () => {
     if (scheduleLocal && !canSchedule.value) return
     const useTools = tools.value.length > 0
     const plan = useTools && app?.builtin && app.id === 'plan'
-    const input = scheduleLocal ? '帮我安排今天的工作' : chat.text.trim()
+    const input = scheduleLocal ? '帮我安排今天的工作' : chatInput(chat.text, chat.attachments)
     if (!input) return
     const skill = chat.skill && input.split(/\s/, 1)[0] === chat.skill ? chat.skill : undefined
     const c = s.connections.find((row) => row.id === chat.connection)
@@ -471,15 +478,8 @@ export const useAgent = defineStore('agent', () => {
       chat.warning = '引用图片需要支持图片输入的第三方 API，请更换连接或移除图片。'
       return
     }
-    if (!chat.web && hasFiles && c && !consent.has(c.id)) {
-      if (!confirmed) {
-        chat.warning = 'confirm'
-        return
-      }
-      consent.add(c.id)
-    }
     const history = chat.messages
-      .filter((m) => m.status === 'chat')
+      .filter((m) => m.status === 'chat' && m.answer)
       .slice(-12)
       .map(({ ask, answer }) => ({ ask, answer }))
     const id = crypto.randomUUID()
@@ -488,6 +488,7 @@ export const useAgent = defineStore('agent', () => {
     const msg = reactive<Message>({ ask: input, skill, answer: '', time: Date.now(), status: 'pending', files, quote: web?.selection || preview?.selection })
     if (!fallback && chat.model) msg.model = chat.model
     if (!fallback && chat.effort) msg.effort = chat.effort
+    if (!fallback && chat.fast) msg.fast = true
     chat.messages.push(msg)
     chat.updated = msg.time
     chat.title ||= input.slice(0, 32)
@@ -509,6 +510,7 @@ export const useAgent = defineStore('agent', () => {
         thread: chat.id,
         model: chat.model,
         effort: chat.effort,
+        fast: chat.fast,
         input,
         skill: skill?.slice(1),
         active: app?.id ?? 'bot',
@@ -522,6 +524,7 @@ export const useAgent = defineStore('agent', () => {
       const reply: AssistantReply & { proposals?: CollaborationPreview[]; model?: string; sources?: SavedMessage['sources']; steps?: SavedMessage['steps'] } = await call('assistant', chat.connection, plain(turn), web ?? (preview && plain(preview)))
       if (chat.running !== id || msg.status !== 'pending') return
       msg.steps = reply.steps
+      if ('text' in reply) msg.images = reply.images
       if (reply.model) msg.model = reply.model
       if (reply.proposals && 'text' in reply) {
         msg.proposals = reply.proposals

@@ -2,8 +2,11 @@ export const toolbarHeight = 98
 export const appLinkLimit = 4096
 export type BrowserPreferences = { homepage: string; restore: boolean }
 export type BrowserCommand = 'back' | 'forward' | 'stop' | 'reload' | 'home' | 'clear' | 'new' | 'bookmark' | 'assistant'
+  | 'history' | 'clearHistory' | { openVisit: string } | { removeVisit: string }
   | { url: string } | { select: number } | { close: number }
+export type BrowserVisit = { id: string; url: string; title: string; time: number }
 export type BrowserState = {
+  history?: BrowserVisit[]
   tabs: { id: number; title: string }[]
   active: number
   url: string

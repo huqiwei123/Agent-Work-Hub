@@ -14,7 +14,7 @@ import { trackPosition } from './readingPosition'
 
 const props = defineProps<{
   note: Note; notes: Note[]; selected: boolean; encrypted: boolean; focusMode: boolean; side?: string
-  fontFamily?: string; fontSize: number; roomFor: (src: string) => boolean
+  fontFamily?: string; fontSize: number
   callouts: CalloutStyle[]; defaultCover: string; autoComplete: boolean; spellcheck: boolean; outlineRuler: boolean
 }>()
 const emit = defineEmits<{
@@ -57,7 +57,8 @@ defineExpose({ id: props.note.id, title, writer, preserveLine: () => tracking?.p
       </button>
       <button class="square" :title="'关闭' + side + '侧文档'" @click="emit('close')"><X :size="15" /></button>
     </div>
-    <div :id="scrollId" ref="scroll" class="page-scroll" @pointerdown.capture="emit('activate')" @focusin.capture="emit('activate')">
+    <div :id="scrollId" ref="scroll" class="page-scroll" @pointerdown.capture="emit('activate')" @focusin.capture="emit('activate')"
+      @dragover.capture="writer?.dropPhotos($event)" @drop.capture="writer?.dropPhotos($event)">
       <article :class="{ wide: note.wide ?? true }">
         <div v-if="note.day && !focusMode" class="r journal">
           <DatePicker :model-value="note.day" @update:model-value="emit('daily', $event)" />
@@ -80,7 +81,7 @@ defineExpose({ id: props.note.id, title, writer, preserveLine: () => tracking?.p
           <div v-if="note.tags?.length && !focusMode" class="note-tags" role="group" aria-label="文档标签">
             <button v-for="tag in note.tags" :key="tag" class="tag-chip cut" @click="emit('tag', tag)">#{{ tag }}</button>
           </div>
-          <Writer ref="writer" :note="note" :notes="notes" :selected="selected" :room-for="roomFor" :callouts="callouts" :default-cover="defaultCover"
+          <Writer ref="writer" :note="note" :notes="notes" :selected="selected" :callouts="callouts" :default-cover="defaultCover"
             :encrypted="encrypted" :spellcheck="spellcheck" :auto-complete="autoComplete" @change="emit('change', { body: $event })"
             @open="emit('open', $event)" @notify="emit('notify', $event)" @child="emit('child', $event)" />
         </div>

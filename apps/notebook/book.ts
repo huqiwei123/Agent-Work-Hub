@@ -32,11 +32,16 @@ export type FolderDrop = 'before' | 'inside' | 'after'
 export type Book = {
   notes: Note[]
   recentIds?: string[]
+  pinnedIds?: string[]
+  foldersCollapsed?: boolean
+  pinnedCollapsed?: boolean
+  recentCollapsed?: boolean
   templates?: NoteTemplate[]
   folders: Folder[]
   current: string
   encrypted?: Sealed
   oldestFirst?: boolean
+  graphPreviews?: boolean
   folderSort?: Record<string, 'latest' | 'oldest'>
 }
 export type SavedBook = Omit<Book, 'folders'> & { folders: (Folder | string)[] }

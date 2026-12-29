@@ -1,6 +1,7 @@
 import { Node } from '@tiptap/core'
 import { Plugin } from '@tiptap/pm/state'
-import { blockDrop } from './blockDrop.ts'
+import { getNodeRangeDecorations, NodeRangeSelection } from '@tiptap/extension-node-range'
+import { blockDrop, startBlockDrag } from './blockDrop.ts'
 
 const Column = Node.create({
   name: 'column', content: 'block*', isolating: true,
@@ -23,7 +24,11 @@ export const Columns = Node.create({
         return { destroy() { root.removeEventListener('dragend', clear); clear() } }
       },
       props: {
+        decorations({ selection }) {
+          return selection instanceof NodeRangeSelection ? getNodeRangeDecorations([...selection.ranges]) : null
+        },
         handleDOMEvents: {
+          dragstart: (view, event) => startBlockDrag(view, event),
           dragenter: (view, event) => blockDrop(view, event, marker),
           dragover: (view, event) => blockDrop(view, event, marker),
           drop: (view, event) => blockDrop(view, event, marker),

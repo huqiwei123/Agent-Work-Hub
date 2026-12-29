@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, useId, watch } from 'vue'
 import {
+  apiModels,
   endpoint,
   newConnection,
   providerName,
@@ -10,6 +11,7 @@ import {
 } from '../../packages/shared/agent'
 import I from '../../packages/ui/Icon.vue'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
+import ModelPicker from './ModelPicker.vue'
 import { call, useHub } from './store'
 import { errorText, useAgent } from './agent'
 const s = useHub()
@@ -21,6 +23,7 @@ call('settings').then(settings => {
 }).catch(s.fail)
 const pending = computed(() => templates.value.filter(row => !s.connections.some(c => c.id === row.id)))
 const c = defineModel<Connection>({ required: true })
+const modelInput = useId()
 defineProps<{ dirty: boolean }>()
 defineEmits<{ select: [c?: Connection]; remove: [] }>()
 const busy = ref(false),
@@ -32,6 +35,17 @@ const programs = ref<CodexProgram[]>([])
 const scanning = ref(false)
 const loadingModels = ref(false)
 const modelError = ref('')
+const picker = computed(() => ({ connection: c.value, models: models.value,
+  loading: scanning.value || loadingModels.value, error: modelError.value }))
+watch([c, () => c.value.kind, () => c.value.path, () => c.value.model], ([row], [previous]) => {
+  if (row === previous) row.defaultFast = undefined
+}, { flush: 'sync' })
+function chooseDefault(_id: string, model: string, _effort?: unknown, fast?: boolean) {
+  if (c.value.kind === 'api' && model !== c.value.model)
+    c.value.additionalModels = apiModels(c.value).filter(id => id !== model).join(', ')
+  c.value.model = model
+  c.value.defaultFast = fast
+}
 let request = 0
 function clearModels() {
   request++
@@ -234,7 +248,11 @@ async function run(action: 'detect' | 'browse' | 'test') {
             />
             <button v-if="c.hasKey" type="button" class="blue" @click="clearKey">清除密钥</button>
           </label>
-          <label>默认模型名称<input required v-model.trim="c.model" /></label>
+          <div class="api-default">
+            <label :for="modelInput">默认模型名称</label>
+            <input :id="modelInput" required v-model.trim="c.model" />
+            <ModelPicker v-if="c.model" :config="picker" @choose="chooseDefault" />
+          </div>
           <label class="wide"
             >其他模型<input v-model="c.additionalModels" placeholder="多个模型名称用逗号分隔"
           /></label>
@@ -277,29 +295,8 @@ async function run(action: 'detect' | 'browse' | 'test') {
             c.path
           }}</small>
           <div>
-            <div class="path flex">
-              <label class="sp"
-                >默认模型
-                <select v-model="c.model" aria-label="选择模型" :disabled="scanning || loadingModels">
-                  <option value="">{{ loadingModels ? '正在获取模型…' : '自动选择' }}</option>
-                  <option v-if="c.model && !models.some((m) => m.id === c.model)" :value="c.model">
-                    {{ c.model }}（已配置）
-                  </option>
-                  <option v-for="m in models" :key="m.id" :value="m.id">
-                    {{ m.label }}{{ m.isDefault ? '（默认）' : '' }}
-                  </option>
-                </select>
-              </label>
-              <button
-                type="button"
-                class="btn"
-                title="刷新模型列表"
-                :disabled="scanning || loadingModels"
-                @click="loadModels"
-              >
-                <I name="refresh" :size="17" />
-              </button>
-            </div>
+            默认模型
+            <ModelPicker :key="c.id + c.kind + c.path" :config="picker" @choose="chooseDefault" @refresh="loadModels" />
             <small v-if="modelError" role="alert">{{ modelError }}</small>
           </div>
           <label>登录方式<input disabled value="使用 CLI 当前登录账户" /></label>
@@ -423,6 +420,31 @@ async function run(action: 'detect' | 'browse' | 'test') {
 .models .path {
   align-items: end;
 }
+.api-default {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  justify-items: start;
+}
+.api-default > input {
+  grid-area: 2 / 1;
+  width: 100%;
+  margin-top: 8px;
+  padding-right: 42px;
+}
+.api-default :deep(.picker.configured) {
+  grid-area: 2 / 1;
+  place-self: end;
+  justify-content: center;
+  gap: 5px;
+  width: auto;
+  min-width: 34px;
+  height: 35px;
+  margin: 4px;
+  border: 0;
+  background: transparent;
+}
+.api-default :deep(.picker.configured:hover) { background: var(--tint) }
 .program-path {
   margin-top: -12px;
   direction: rtl;

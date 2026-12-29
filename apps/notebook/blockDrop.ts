@@ -1,7 +1,54 @@
 import { closeHistory } from '@tiptap/pm/history'
-import { Fragment, type Node as Block } from '@tiptap/pm/model'
+import { Fragment, type Node as Block, type Slice } from '@tiptap/pm/model'
 import { NodeSelection, Selection } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
+import { NodeRangeSelection } from '@tiptap/extension-node-range'
+
+function blockParent(node: Block) {
+  return node.type.isInGroup('list') || ['doc', 'column', 'detailsContent'].includes(node.type.name)
+}
+
+export function extendBlockSelection(view: EditorView, pos: number) {
+  const { doc, selection, tr } = view.state
+  const $pos = doc.resolve(pos)
+  const $anchor = selection.$anchor
+  // Include both endpoints, even when selecting upwards or ending on an image.
+  const $end = doc.resolve(pos + $pos.nodeAfter!.nodeSize)
+  const $from = $anchor.min($pos)
+  const $to = $anchor.pos <= pos ? $end : doc.resolve(selection instanceof NodeSelection ? selection.to : selection.anchor)
+  const range = $from.blockRange($to, blockParent)
+  if (!range || range.endIndex - range.startIndex < 2) return false
+  const { start, end, depth } = range
+  const backwards = $anchor.pos > pos
+  view.dispatch(tr.setSelection(NodeRangeSelection.create(doc, backwards ? end : start, backwards ? start : end, depth)))
+  return true
+}
+
+// Keep the exact source position, including when different blocks have identical content.
+const groups = new WeakMap<Slice, { doc: Block, from: number }>()
+
+export function startBlockDrag(view: EditorView, event: DragEvent, gripPos?: number) {
+  const { doc, selection } = view.state
+  if (!view.editable || selection.empty || !event.dataTransfer) return false
+  const range = selection.$from.blockRange(selection.$to, blockParent)
+  if (!range || range.endIndex - range.startIndex < 2) return false
+  const pos = gripPos ?? view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos
+  if (pos == null || pos < range.start || pos >= range.end) return false
+
+  const slice = doc.slice(range.start, range.end)
+  groups.set(slice, { doc, from: range.start })
+  view.dragging = { slice, move: true }
+  const badge = document.createElement('div')
+  badge.className = 'block-drag-count'
+  badge.textContent = `移动 ${slice.content.childCount} 个块`
+  view.dom.parentElement!.append(badge)
+  event.dataTransfer.clearData()
+  event.dataTransfer.setData('application/x-awh-blocks', String(slice.content.childCount))
+  event.dataTransfer.effectAllowed = 'move'
+  event.dataTransfer.setDragImage(badge, 12, 12)
+  requestAnimationFrame(() => badge.remove())
+  return true
+}
 
 function nearestRow(container: Element, y: number) {
   for (const row of container.children) {
@@ -41,19 +88,18 @@ function targetAt(view: EditorView, event: DragEvent) {
   return { pos, side, after, box }
 }
 
-function asBlock(parent: Block, node: Block) {
-  return parent.type.isInGroup('list') ? parent.copy(Fragment.from(node)) : node
+function asBlocks(parent: Block, content: Fragment) {
+  return parent.type.isInGroup('list') ? Fragment.from(parent.copy(content)) : content
 }
 
-function moveBlock(view: EditorView, from: number, drop: NonNullable<ReturnType<typeof targetAt>>) {
+function moveBlocks(view: EditorView, from: number, content: Fragment, drop: NonNullable<ReturnType<typeof targetAt>>) {
   const { doc, schema } = view.state
   const $from = doc.resolve(from)
-  const source = $from.nodeAfter!
   const tr = closeHistory(view.state.tr)
-  // An item leaving its list takes its own wrapper. Remove an empty source list.
-  if ($from.parent.type.isInGroup('list') && $from.parent.childCount === 1)
+  // Items leaving a list share one wrapper. Remove an empty source list.
+  if ($from.parent.type.isInGroup('list') && $from.parent.content.size === content.size)
     tr.delete($from.before(), $from.after())
-  else tr.delete(from, from + source.nodeSize)
+  else tr.delete(from, from + content.size)
 
   const pos = tr.mapping.map(drop.pos)
   const $target = tr.doc.resolve(pos)
@@ -61,15 +107,15 @@ function moveBlock(view: EditorView, from: number, drop: NonNullable<ReturnType<
   const parent = $target.parent
   const inList = parent.type.isInGroup('list')
   let start = pos + (drop.after ? target.nodeSize : 0)
-  if (!drop.side && (!inList || target.type === source.type)) {
-    tr.insert(start, inList ? source : asBlock($from.parent, source))
+  if (!drop.side && (!inList || target.type === content.firstChild!.type)) {
+    tr.insert(start, inList ? content : asBlocks($from.parent, content))
   } else {
-    let block = asBlock($from.parent, source)
+    let block = asBlocks($from.parent, content)
     let offset = 0
     if (drop.side) {
-      const other = asBlock(parent, target)
+      const other = asBlocks(parent, Fragment.from(target))
       const pair = (drop.after ? [other, block] : [block, other]).map(n => schema.nodes.column.create(null, n))
-      block = schema.nodes.columns.create(null, pair)
+      block = Fragment.from(schema.nodes.columns.create(null, pair))
       offset = 2 + (drop.after ? pair[0].nodeSize : 0)
     }
     if (inList) {
@@ -78,11 +124,10 @@ function moveBlock(view: EditorView, from: number, drop: NonNullable<ReturnType<
       const cut = drop.side ? $target.parentOffset : start - $target.start()
       const before = parent.content.cut(0, cut)
       const after = parent.content.cut(cut + (drop.side ? target.nodeSize : 0))
-      const parts = [block]
-      if (before.size) parts.unshift(parent.copy(before))
-      if (after.size) parts.push(parent.copy(after))
-      start = $target.before() + (before.size ? parts[0].nodeSize : 0)
-      tr.replaceWith($target.before(), $target.after(), parts)
+      if (before.size) block = Fragment.from(parent.copy(before)).append(block)
+      if (after.size) block = block.append(Fragment.from(parent.copy(after)))
+      start = $target.before() + (before.size ? before.size + 2 : 0)
+      tr.replaceWith($target.before(), $target.after(), block)
     } else {
       start = pos
       tr.replaceWith(pos, pos + target.nodeSize, block)
@@ -97,11 +142,13 @@ function moveBlock(view: EditorView, from: number, drop: NonNullable<ReturnType<
 
 export function blockDrop(view: EditorView, event: DragEvent, marker: HTMLElement) {
   const slice = view.dragging?.slice
-  if (!slice || slice.openStart || slice.openEnd || slice.content.childCount !== 1) return false
+  if (!slice || slice.openStart || slice.openEnd || !slice.content.childCount) return false
+  const group = groups.get(slice)
+  if (!group && slice.content.childCount !== 1) return false
   const source = slice.content.firstChild!
   if (!source.isBlock) return false
   const { selection, doc } = view.state
-  let from = selection instanceof NodeSelection && selection.node === source ? selection.from : -1
+  let from = group?.from ?? (selection instanceof NodeSelection && selection.node === source ? selection.from : -1)
   // A photo dragged directly may not be selected.
   if (from < 0) doc.descendants((node, pos) => {
     if (node === source) from = pos
@@ -111,13 +158,13 @@ export function blockDrop(view: EditorView, event: DragEvent, marker: HTMLElemen
   event.preventDefault()
   const drop = targetAt(view, event)
   if (event.type === 'drop') view.dragging = null
-  if (!drop || (drop.pos >= from && drop.pos < from + source.nodeSize)) {
+  if (!drop || (group && group.doc !== doc) || (drop.pos >= from && drop.pos < from + slice.content.size)) {
     marker.remove()
     return true
   }
   if (event.type === 'drop') {
     marker.remove()
-    moveBlock(view, from, drop)
+    moveBlocks(view, from, slice.content, drop)
     return true
   }
   const { box, side, after } = drop

@@ -1,4 +1,4 @@
-import { complete, custom, layoutModes, writingGroups, type WritingRequest } from '../packages/shared/notebookAI.ts'
+import { complete, coverAction, custom, layoutModes, writingGroups, type WritingRequest } from '../packages/shared/notebookAI.ts'
 
 const layout = '只返回可直接写入笔记的 Markdown 正文。按需使用二、三级标题、加粗、列表、表格和空行。' +
   '用独立的 > 引用块表示 Callout 提示，不写提示标签。不添加 HTML、外部链接、图片或虚构的信息。'
@@ -35,6 +35,10 @@ export function writingPrompt(input: WritingRequest) {
   if (typeof id !== 'string' || !id || id.length > 80 || typeof text !== 'string' ||
       typeof suffix !== 'string' || suffix.length > 500 || typeof instruction !== 'string' || instruction.length > 2000)
     throw Error('无效的笔记编辑请求。')
+  if (action === coverAction) {
+    if (!instruction.trim() || !text.trim() || text.length > 4000 || suffix) throw Error('无效的封面生成请求。')
+    return { instructions: instruction.trim(), prompt: JSON.stringify({ text }) }
+  }
   const task = action === custom ? instruction.trim() : tasks.get(action)
   if (!task || (!text.trim() && action !== custom)) throw Error('请选择文字或输入改写要求。')
   if (text.length > 40000) throw Error('文字过长，请缩小选区后重试。')

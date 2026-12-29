@@ -1,3 +1,5 @@
+import { isNoteImage } from '../../packages/shared/creative'
+import { pictureFile, unpackImage } from '../../packages/sdk/images'
 import hills from './hills.webp?no-inline'
 import lake from './lake.webp?no-inline'
 import sunset from './sunset.webp?no-inline'
@@ -31,7 +33,8 @@ export const names = {
   observatory: '太空花园', photon: '光子晶核', skyport: '云端之城',
 }
 export function cover(key?: string) {
-  if (key?.startsWith('data:image/webp;base64,')) return key
+  if (isNoteImage(key)) return key
+  if (key && /^data:image\/(?:webp|jpeg|png);base64,/.test(key)) return key
   return covers[key as keyof typeof covers]
 }
 
@@ -80,7 +83,7 @@ export function extendCover(button: HTMLButtonElement, canvas: HTMLCanvasElement
 }
 
 // Store only the resized local image, without its file path or camera metadata.
-export async function readPhoto(file: File) {
+export async function readPhoto(file: File | HTMLImageElement) {
   const picture = await createImageBitmap(file)
   const canvas = document.createElement('canvas')
   const scale = Math.min(1, 1280 / Math.max(picture.width, picture.height))
@@ -89,6 +92,14 @@ export async function readPhoto(file: File) {
   canvas.getContext('2d')!.drawImage(picture, 0, 0, canvas.width, canvas.height)
   picture.close()
   return canvas.toDataURL('image/webp', 0.78)
+}
+
+// Private notes keep the bytes inside their encrypted snapshot. Only the built-in
+// notebook can use its own media store, separate from whiteboard previews.
+export async function storePhoto(source: File | string, inline: boolean) {
+  const webp = typeof source === 'string' && source.startsWith('data:image/webp;base64,') && source.length <= 8 * 1024 * 1024
+    ? source : await readPhoto(typeof source === 'string' ? pictureFile(source) : source)
+  return inline ? webp : unpackImage(webp)
 }
 
 export async function noteImage(key: string, format: 'jpeg' | 'png' = 'jpeg') {

@@ -99,7 +99,7 @@ function summary(note: Note) {
       </div>
       <div v-else class="heatmap">
         <div class="heat-heading">
-          <strong>{{ activeDays }}</strong> 天有创作记录
+          <strong>{{ activeDays }}</strong> 天有新笔记
           <button v-if="!encrypted" @click="emit('annual', year)"><Sparkles :size="14" />查看年度笔记</button>
         </div>
         <div ref="grid" class="heat-scroll" @keydown="navigate" @mouseleave="hover = ''">
@@ -127,17 +127,16 @@ function summary(note: Note) {
         </button>
       </div>
       <div v-if="!selected?.entries.length" class="no-entries">
-        <CalendarDays :size="23" />这一天没有创建或编辑记录
+        <CalendarDays :size="23" />这一天没有新建笔记
       </div>
       <div v-else class="calendar-results">
-        <button v-for="{note, created} in selected.entries" :key="note.id" class="activity-entry" @click="emit('open', note.id)">
+        <button v-for="note in selected.entries" :key="note.id" class="activity-entry" @click="emit('open', note.id)">
           <img v-if="cover(note.cover)" :src="cover(note.cover)" alt="" loading="lazy" />
           <span v-else class="empty-cover"><FileText :size="20" /></span>
           <span class="entry-text">
             <strong class="cut">{{ label(note) }}</strong>
             <small class="cut">{{ summary(note) }}</small>
           </span>
-          <span class="entry-badge" :class="{ created }">{{ created ? '新建' : '编辑' }}</span>
           <ChevronRight :size="15" />
         </button>
       </div>
@@ -221,8 +220,6 @@ function summary(note: Note) {
 .empty-cover { display: grid; place-items: center; background: var(--bar) }
 .entry-text { flex: 1; min-width: 0; display: grid; gap: 4px }
 .entry-text strong { font-size: 15px; font-weight: 550; color: var(--ink) }
-.entry-badge { color: var(--blue); font-size: 12px; background: var(--wash); border-radius: 6px; padding: 3px 7px }
-.entry-badge.created { color: var(--green); background: color-mix(in srgb, var(--green) 10%, transparent) }
 .no-entries { color: var(--muted); font-size: 13px; justify-content: center; padding: 34px 0; gap: 9px }
 @container (max-width: 560px) {
   .heat-grid { gap: 2px; font-size: 10px }

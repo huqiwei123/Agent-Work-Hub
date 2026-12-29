@@ -292,7 +292,7 @@ watch(
       // Native app views sit above the host's dialogs and account menu.
       const planDialog = s.active === 'plan' && ['edit', 'timelineTask', 'newTodo'].includes(s.modal)
       const feedDialog = s.active === feedId && s.modal === 'feed'
-      if (host.value && !s.page && (planDialog || feedDialog || menuOverApp.value)) {
+      if (host.value && !s.page && (s.modal === 'search' || planDialog || feedDialog || menuOverApp.value)) {
         const frames = await Promise.all(ids.map(id => call('appBackdrop', id).catch(() => '')))
         if (stale) return
         backdrop.value = {}

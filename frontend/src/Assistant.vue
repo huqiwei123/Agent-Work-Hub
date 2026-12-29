@@ -11,7 +11,7 @@ import { confirmReference, errorText, useAgent } from './agent'
 import ChatHistory from './ChatHistory.vue'
 import ChatTitleEditor from './ChatTitleEditor.vue'
 import AssistantBadge from './AssistantBadge.vue'
-import { type LibraryFile, type Source, contextLimit, selectionLines, sourceName } from '../../packages/shared/agent'
+import { type LibraryFile, type Source, chatInput, contextLimit, selectionLines, sourceName } from '../../packages/shared/agent'
 import TaskProposal from './TaskProposal.vue'
 import RoutineProposal from './RoutineProposal.vue'
 import BoardProposal from './BoardProposal.vue'
@@ -20,6 +20,7 @@ import { createBoardTool } from '../../apps/whiteboard/draft'
 import { createHabitTool } from '../../packages/shared/routineDraft'
 import ConfirmDialog from './ConfirmDialog.vue'
 import ChatAttachments from './ChatAttachments.vue'
+import ChatImageTag from './ChatImageTag.vue'
 import FileCenter from './FileCenter.vue'
 import ComposerMenu from './ComposerMenu.vue'
 import ModelPicker from './ModelPicker.vue'
@@ -56,8 +57,20 @@ const dictating = ref(false)
 watch(() => s.token, () => { if (reader.value) input.value?.focus() }, { flush: 'post' })
 const narrow = window.matchMedia('(max-width: 1120px)')
 const history = ref(!props.compact && !narrow.matches)
+const historyToggle = ref<HTMLButtonElement>()
+const sideHistory = ref<HTMLElement>()
+function closeSideHistory(event: KeyboardEvent) {
+  if (!reader.value || !history.value || event.isComposing || event.defaultPrevented) return
+  event.stopPropagation()
+  event.preventDefault()
+  sideHistory.value?.hidePopover()
+  historyToggle.value?.focus()
+}
+function historyVisibility(event: ToggleEvent) {
+  history.value = event.newState === 'open'
+}
 function resize() {
-  history.value = !props.compact && !narrow.matches
+  if (!props.compact) history.value = !narrow.matches
 }
 narrow.addEventListener('change', resize)
 onUnmounted(() => narrow.removeEventListener('change', resize))
@@ -84,6 +97,7 @@ function scroll() {
 watch(
   () => chat.value.id,
   () => {
+    if (props.compact) history.value = false
     picking.value = !props.compact && a.pendingPicker
     if (picking.value) a.pendingPicker = false
     editing.value = false
@@ -191,7 +205,8 @@ function removeFile(file: Source) {
   chat.value.warning = ''
 }
 function collapseHistory() {
-  if (props.compact || narrow.matches) history.value = false
+  if (props.compact) sideHistory.value?.hidePopover()
+  else if (narrow.matches) history.value = false
 }
 const confirmation = ref<InstanceType<typeof ConfirmDialog>>()
 function retry(index: number) {
@@ -208,25 +223,27 @@ function retry(index: number) {
   <section class="agent" :class="{ small: compact }" v-on="!picking && drops ? drops.events : {}">
     <ConfirmDialog ref="confirmation" />
     <button
-      v-if="(!compact || reader) && history"
+      v-if="!compact && history"
       class="dismiss"
       aria-label="收起会话列表"
       @click="history = false"
     ></button>
     <ChatHistory
-      v-if="!compact || reader"
+      v-if="!compact"
       ref="chatHistory"
       :open="history"
-      :reader="reader"
+      :reader="false"
       @choose="collapseHistory"
       @rename="editing = true"
     />
-    <div class="chat" :class="{ welcome }" :key="chat.id">
+    <div class="chat" :class="{ welcome }" :key="chat.id" @keydown.esc="closeSideHistory">
       <div v-if="compact" class="chat-tools r">
         <button class="sm" title="新对话" @click="a.start()"><I name="edit" :size="16" />新对话</button>
         <template v-if="reader">
-          <button class="sm" :title="browser ? '离开此网页后清除对话' : notebook ? '当前范围的对话' : '本文对话'" :aria-expanded="history" @click="history = !history">
+          <button ref="historyToggle" class="sm" :title="browser ? '离开此网页后清除对话' : notebook ? '当前范围的对话' : '本文对话'"
+            :aria-expanded="history" aria-controls="side-history" popovertarget="side-history">
             <I name="history" :size="16" />{{ browser ? '临时对话' : '历史对话' }}
+            <I name="down" class="history-chevron" :size="13" />
           </button>
           <template v-if="chat.messages.length">
             <button class="sm" popovertarget="reader-delete" :disabled="!!chat.running">删除对话</button>
@@ -258,6 +275,12 @@ function retry(index: number) {
           <button class="chat-options" title="对话选项" @click="chatHistory?.showMenu($event)"><I name="more" /></button>
         </template>
       </div>
+      <template v-if="reader">
+        <div class="history-anchor"></div>
+        <div id="side-history" ref="sideHistory" popover="auto" @beforetoggle="historyVisibility">
+          <ChatHistory v-if="history" open reader @choose="collapseHistory" />
+        </div>
+      </template>
       <div class="body">
         <FileCenter
           v-if="picking"
@@ -268,7 +291,7 @@ function retry(index: number) {
         <div v-else-if="welcome" class="greeting">
           <AssistantBadge v-if="compact && s.activeApp" :app="s.activeApp" :size="42" icon-only />
           <I v-else name="spark" class="blue" :size="48" />
-          <h2 v-if="browser">{{ a.reading ? '想了解这个网页的什么？' : '打开网页后即可提问' }}</h2>
+          <h2 v-if="browser">{{ !a.reading ? '打开网页后即可提问' : chat.web?.selection ? '想了解这段话的什么？' : '想了解这个网页的什么？' }}</h2>
           <h2 v-else-if="notebook">{{ !a.reading ? '打开普通笔记或有文档的文件夹' : a.reading.count ? '想从笔记中找什么？' : a.reading.selection ? '想了解选中的内容？' : '想了解这篇笔记的什么？' }}</h2>
           <h2 v-else-if="reader">{{ !a.reading ? '打开一篇文章开始提问' : a.reading.selection ? '想了解这段话的什么？' : '想了解这篇文章的什么？' }}</h2>
           <h2 v-else-if="whiteboard">想画点什么？</h2>
@@ -335,6 +358,7 @@ function retry(index: number) {
               {{ msg.ask }}
             </div>
             <ChatReply
+              :images="msg.images" @image-load="scroll"
               :steps="msg.steps"
               :text="msg.answer || (msg.status === 'pending' ? msg.progress || (!msg.steps?.length ? '正在处理…' : '') : '')"
               :plain="!msg.answer || msg.status === 'local' || msg.status === 'error'"
@@ -425,7 +449,7 @@ function retry(index: number) {
                 <span v-if="msg.model" class="cut muted" :title="msg.model">{{ msg.model }}</span>
                 <time class="muted">{{ new Date(msg.time).toTimeString().slice(0, 5) }}</time>
               </div>
-              <button title="复制" @click="copy(msg.answer)"><I name="copy" :size="16" /></button>
+              <button v-if="msg.answer" title="复制" @click="copy(msg.answer)"><I name="copy" :size="16" /></button>
               <button title="重试" :disabled="!!chat.running || !!chat.text.trim() || !!chat.attachments.length" @click="retry(index)">
                 <I name="refresh" :size="16" />
               </button>
@@ -436,7 +460,7 @@ function retry(index: number) {
           <ComposerMenu v-if="match && !dictating" ref="menu" :key="match.token[0] + chat.connection"
             :source="compact ? s.active : undefined" :assistants-only="reader"
             :token="match.token" :files="chat.files" :cli="cli" @choose="choose" @dismiss="match = undefined" />
-          <ChatAttachments ref="drops" v-model="chat.attachments" @update:model-value="chat.warning = ''"
+          <ChatAttachments :key="chat.id" ref="drops" v-model="chat.attachments" @update:model-value="chat.warning = ''"
             @ready="input?.focus()">
             <div v-if="browser && chat.web && a.reading" class="reading-context">
               <button type="button" class="chat-reference web-page" :aria-pressed="chat.web.includePage"
@@ -469,7 +493,15 @@ function retry(index: number) {
               </span>
             </div>
             <div v-if="chat.files.length" class="refs">
-              <span v-for="f in chat.files" :key="f.id || f.path" class="chat-reference">
+              <template v-for="f in chat.files" :key="f.id || f.path">
+              <ChatImageTag v-if="f.image" :file="f" @remove="removeFile(f)">
+                <button type="button" class="pin" title="固定到本对话" :aria-pressed="f.pinned" @click="f.pinned = !f.pinned">
+                  <I name="file" :size="15" />
+                  <I name="pin" :class="{ blue: f.pinned }" :size="15" />
+                </button>
+                <button type="button" :aria-label="f.path" @click="pick(f)">图片</button>
+              </ChatImageTag>
+              <span v-else class="chat-reference">
                 <button type="button" class="pin" title="固定到本对话" :aria-pressed="f.pinned" @click="f.pinned = !f.pinned">
                   <I name="file" :size="15" />
                   <I name="pin" :class="{ blue: f.pinned }" :size="15" />
@@ -482,6 +514,7 @@ function retry(index: number) {
                   <I name="close" :size="14" />
                 </button>
               </span>
+              </template>
             </div>
           </ChatAttachments>
           <textarea
@@ -493,56 +526,55 @@ function retry(index: number) {
             aria-autocomplete="list"
             :aria-controls="menu?.id"
             :aria-activedescendant="menu?.activeId"
-            :placeholder="browser ? '输入问题，右键引用网页选文或图片' : reader ? '向' + assistantName + '提问' : routine ? '描述想养成的习惯，例如每天睡前阅读' : cli ? '输入消息，使用 @ 引用文件，/ 引用技能' : '输入消息，使用 @ 引用文件'"
+            :placeholder="browser ? '划选网页文字自动引用，右键引用图片' : reader ? '向' + assistantName + '提问' : routine ? '描述想养成的习惯，例如每天睡前阅读' : cli ? '输入消息，使用 @ 引用文件，/ 引用技能' : '输入消息，使用 @ 引用文件'"
             @input="changeText"
             @keydown="keyDown"
             @blur="match = undefined"
             @click="match = undefined"
           />
           <div class="r choices" :class="{ dictating }">
-            <ModelPicker :compact="compact" />
-            <span v-if="!reader" class="usage r" :class="{ danger: tooLong }"
-              :title="'消息与引用文本 · ' + used + ' / ' + contextLimit + ' 字符'">
-              <svg width="17" height="17" viewBox="0 0 20 20" aria-hidden="true">
-                <circle cx="10" cy="10" r="8" pathLength="100" stroke-dasharray="75 100" opacity=".25" />
-                <circle cx="10" cy="10" r="8" pathLength="100" :stroke-dasharray="Math.min(usage, 100) * .75 + ' 100'" />
-              </svg>{{ usage }}%
-            </span>
-            <button
-              v-if="!reader"
-              class="folder"
-              type="button"
-              title="引用文件"
-              @click="pick()"
-            >
-              <I name="folder" :size="19" />
-            </button>
-            <span class="sp"></span>
-            <VoiceInput v-if="!chat.running && !picking && !attaching" v-model="dictating" :field="input" />
-            <button
-              v-if="chat.running && chat.running !== 'saving'"
-              type="button"
-              class="send"
-              title="停止生成"
-              @click="a.stop(chat)"
-            >
-              <span class="stop"></span>
-            </button>
-            <button
-              v-else
-              class="send"
-              title="发送"
-              :disabled="!chat.text.trim() || tooLong || picking || attaching || drops?.busy || !!chat.running"
-            >
-              <I name="arrow" />
-            </button>
+            <div class="r model-options">
+              <ModelPicker :compact="compact" />
+            </div>
+            <div class="r composer-actions">
+              <span v-if="!reader" class="usage r" :class="{ danger: tooLong }"
+                :title="'消息与引用文本 · ' + used + ' / ' + contextLimit + ' 字符'">
+                <svg width="17" height="17" viewBox="0 0 20 20" aria-hidden="true">
+                  <circle cx="10" cy="10" r="8" pathLength="100" stroke-dasharray="75 100" opacity=".25" />
+                  <circle cx="10" cy="10" r="8" pathLength="100" :stroke-dasharray="Math.min(usage, 100) * .75 + ' 100'" />
+                </svg>{{ usage }}%
+              </span>
+              <button
+                v-if="!reader"
+                class="folder"
+                type="button"
+                title="引用文件"
+                @click="pick()"
+              >
+                <I name="folder" :size="19" />
+              </button>
+              <span class="sp"></span>
+              <VoiceInput v-if="!chat.running && !picking && !attaching" v-model="dictating" :field="input" />
+              <button
+                v-if="chat.running && chat.running !== 'saving'"
+                type="button"
+                class="send"
+                title="停止生成"
+                @click="a.stop(chat)"
+              >
+                <span class="stop"></span>
+              </button>
+              <button
+                v-else
+                class="send"
+                title="发送"
+                  :disabled="!chatInput(chat.text, chat.attachments) || tooLong || picking || attaching || drops?.busy || !!chat.running"
+              >
+                <I name="arrow" />
+              </button>
+            </div>
           </div>
           <div v-if="tooLong">内容过长，请减少文件或选择片段。</div>
-          <div v-else-if="chat.warning === 'confirm' && a.connection" class="consent">
-            将 {{ chat.files.length + chat.attachments.length }} 个文件的所选内容发送至 {{ a.connection.url || a.connection.name }}。CLI 或服务商可能保留记录。
-            <button type="button" class="blue" :disabled="drops?.busy" @click="a.send(chat, false, true)">确认发送</button>
-            <button type="button" @click="chat.warning = ''">取消</button>
-          </div>
           <div v-else-if="chat.warning">
             {{ chat.warning }} <button v-if="!compact" type="button" class="blue" @click="s.show('model')">模型设置</button>
           </div>
@@ -695,8 +727,18 @@ h2 {
 }
 .compose .choices {
   color: var(--secondary);
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 2px 10px;
   font-size: 13.5px;
+}
+.model-options {
+  min-width: 0;
+  max-width: 100%;
+  column-gap: inherit;
+}
+.composer-actions {
+  flex: 1 0 auto;
+  column-gap: inherit;
 }
 .usage {
   flex: none;
@@ -710,7 +752,8 @@ h2 {
   stroke-width: 2.4;
   transform: rotate(135deg);
 }
-.compose .choices.dictating > :not(.listening) {
+.choices.dictating .model-options,
+.choices.dictating .composer-actions > :not(.listening) {
   display: none;
 }
 .choices :deep(.picker) {
@@ -722,7 +765,7 @@ h2 {
   background: transparent;
   font-weight: 600;
 }
-.choices > button:not(.picker) {
+.composer-actions > button {
   flex: none;
 }
 .choices .folder,
@@ -775,14 +818,36 @@ h2 {
   overflow: auto;
   margin-bottom: 8px;
 }
-.consent {
-  overflow-wrap: anywhere;
-}
-.consent button {
-  margin-left: 8px;
-}
 .small .chat {
   padding: 0 16px 16px;
+}
+.chat-tools > [aria-expanded] {
+  padding-inline: 6px;
+}
+.chat-tools > [aria-expanded=true] {
+  color: var(--blue);
+  background: var(--tint);
+}
+[aria-expanded=true] .history-chevron {
+  transform: rotate(180deg);
+}
+.history-anchor {
+  flex: none;
+  height: 0;
+  anchor-name: --history-start;
+}
+#side-history {
+  position: fixed;
+  position-anchor: --history-start;
+  inset: calc(anchor(bottom) + 6px) auto auto anchor(left);
+  width: anchor-size(width);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: var(--paper);
+  color: inherit;
+  box-shadow: 0 8px 24px #10182824, 0 2px 6px #10182814;
 }
 /* Keep confirmation inside the sidebar, clear of the native article view. */
 [popovertarget="reader-delete"].sm {
@@ -801,17 +866,15 @@ h2 {
   margin: 6px 0 14px;
 }
 .small .choices {
-  gap: 5px;
+  flex-wrap: nowrap;
+  column-gap: 5px;
   font-size: 12px;
 }
-@container (max-width: 410px) {
-  .small .choices:has(.effort):has(.usage) {
-    flex-wrap: wrap;
-    row-gap: 0;
-  }
-  .small .choices:has(.effort):has(.usage) :deep(.picker) {
-    flex: 1 0 calc(100% - 90px);
-  }
+.small .model-options {
+  column-gap: 3px;
+}
+.small .model-options :deep(.quick) {
+  padding-inline: 3px;
 }
 .small .compose {
   padding: 10px;

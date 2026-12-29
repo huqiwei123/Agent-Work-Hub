@@ -20,12 +20,11 @@ export function annualReview(notes: Note[], year: number, folders?: Map<string, 
     days.add(date)
     const base = { id: note.id, date, title: label(note), tag: note.day ? '每日笔记' : folders?.get(note.folder)?.name ?? otherFolder.name }
     const excerpts: string[] = []
-    function photo(image: string) {
-      cards.push({ ...base, image })
-      photos++
-    }
     function visit(block: JSONContent) {
-      if (block.type === 'photo' && block.attrs?.src) photo(block.attrs.src)
+      if (block.type === 'photo' && block.attrs?.src) {
+        cards.push({ ...base, image: block.attrs.src })
+        photos++
+      }
       if (block.text) characters += countCharacters(block.text)
       if (excerpts.length < 3 && (block.type === 'paragraph' || block.type === 'codeBlock')) {
         const text = plain(block).trim()
@@ -33,7 +32,6 @@ export function annualReview(notes: Note[], year: number, folders?: Map<string, 
       }
       block.content?.forEach(visit)
     }
-    if (note.cover) photo(note.cover)
     // The editor replaces the JSON snapshot on edit. Track that replacement, not every text node.
     visit(toRaw(note.body))
     cards.push({ ...base, text: excerpts.shift() })

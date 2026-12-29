@@ -5,11 +5,115 @@ import { StarterKit } from '@tiptap/starter-kit'
 import { TableKit } from '@tiptap/extension-table'
 import { Schema } from '@tiptap/pm/model'
 import { EditorState, TextSelection } from '@tiptap/pm/state'
-import { complete, custom, writingGroups } from '../packages/shared/notebookAI.ts'
+import { complete, coverAction, custom, writingGroups } from '../packages/shared/notebookAI.ts'
 import { noteCanvas, writingPrompt } from '../backend/notebookAI.ts'
 import { Columns } from '../apps/notebook/columns.ts'
+import { coverBrief, coverPreview, coverRequest } from '../apps/notebook/coverArt.ts'
+import {
+  coverAppearance, coverGroups, coverMoods, coverPalettes, coverRichness, coverTechniques, defaultCoverOptions,
+} from '../apps/notebook/coverStyles.ts'
 import { noteMarkdown, renderNote } from '../apps/notebook/noteMarkdown.ts'
 import { writingTarget, writingTransaction } from '../apps/notebook/writing.ts'
+
+test('封面只发送可编辑的文字摘录，长文兼顾首尾，不带附件、代码或图片', () => {
+  const p = text => ({ type: 'paragraph', content: [{ type: 'text', text }] })
+  const brief = coverBrief({ title: '春天', cover: '旧封面', body: { type: 'doc', content: [
+    p('出发' + '山'.repeat(1800) + '湖面' + '水'.repeat(1800) + '抵达'),
+    { type: 'photo', attrs: { src: 'data:image/webp;base64,secret' } },
+    { type: 'attachment', attrs: { name: '附件' } }, { ...p('秘密'), type: 'codeBlock' },
+  ] } })
+  assert.match(brief, /^春天\n\n出发.*湖面.*抵达$/)
+  assert.ok(brief.length < 4000)
+  const { instructions, prompt } = writingPrompt({ id: 'cover', ...coverRequest('用户修改后的摘录', coverGroups[0].styles[0]) })
+  assert.deepEqual(JSON.parse(prompt), { text: '用户修改后的摘录' })
+  assert.match(instructions, /原创横幅插画/)
+})
+
+test('封面风格分别提供专属提示词与色板，每次生成只携带选中的风格', () => {
+  const styles = coverGroups.flatMap(g => g.styles)
+  assert.equal(new Set(styles.map(s => s.name)).size, 22)
+  for (const style of styles) {
+    const { instructions, prompt } = writingPrompt({ id: 'art', ...coverRequest('浏览器开发', style) })
+    assert.equal(JSON.parse(prompt).text, '浏览器开发')
+    assert.ok(instructions.includes(style.name))
+    assert.ok(instructions.includes(style.prompt))
+    assert.ok(styles.every(s => s === style || !instructions.includes(s.prompt)))
+    assert.equal(style.palette.length, 5)
+    for (const color of style.palette) {
+      assert.match(color, /^#[0-9a-f]{6}$/i)
+      assert.ok(instructions.includes(color))
+    }
+  }
+})
+
+test('各画风可独立调整丰富度，图层数量和配色强度随之变化', () => {
+  for (const style of coverGroups.flatMap(group => group.styles)) {
+    const variations = new Set()
+    for (const [richness, level] of Object.entries(coverRichness)) {
+      const options = { ...defaultCoverOptions, richness }
+      const request = coverRequest('夏日', style, options)
+      const { instructions, prompt } = writingPrompt({ id: 'richness', ...request })
+      assert.ok(instructions.includes(style.prompt))
+      assert.ok(instructions.includes('画面丰富度：' + richness))
+      assert.ok(instructions.includes(level.prompt))
+      assert.match(instructions, /直接生成并返回一张图片/)
+      assert.doesNotMatch(instructions, /layers|ellipse|SVG|Path2D|六位色值/)
+      assert.ok(instructions.includes(coverMoods[level.mood].prompt))
+      assert.deepEqual(JSON.parse(prompt), { text: '夏日' })
+      variations.add(instructions)
+      if (richness === '均衡') assert.deepEqual(request, coverRequest('夏日', style))
+    }
+    assert.equal(variations.size, 4)
+  }
+})
+
+test('自选构图、色板、技法和强度独立于丰富度，提示词与渲染使用同一组参数', () => {
+  const style = coverGroups[1].styles[1]
+  for (const palette of Object.keys(coverPalettes)) {
+    for (const [technique, choice] of Object.entries(coverTechniques)) {
+      const options = { richness: '绚丽', mood: '柔和', composition: '视觉隐喻', technique, palette }
+      const { instructions } = writingPrompt({ id: 'custom', ...coverRequest('春游', style, options) })
+      const art = coverAppearance(style, options)
+      assert.ok(instructions.includes('构图：视觉隐喻'))
+      assert.match(instructions, /工程蓝图.*轴测图/)
+      assert.doesNotMatch(instructions, /深蓝制图纸|冰蓝细线/)
+      assert.ok(instructions.includes(coverRichness.绚丽.prompt))
+      assert.ok(instructions.includes(coverMoods.柔和.prompt))
+      assert.ok(!instructions.includes(coverMoods.浓烈.prompt))
+      assert.ok(instructions.includes(choice.prompt))
+      assert.ok(instructions.includes(art.palette.join('、')))
+      assert.ok(!instructions.includes(style.palette.join('、')))
+      assert.equal(art.technique, choice)
+      assert.equal(art.mood, '柔和')
+    }
+  }
+})
+
+test('代码生图只请求文本，保留画风与自选参数，模型生图仍只请求图片', () => {
+  const options = { richness: '绚丽', palette: '暗夜', technique: '手绘线稿', composition: '主体特写', mood: '柔和' }
+  for (const style of coverGroups.flatMap(group => group.styles)) {
+    const text = '用户确认的摘录'
+    const model = coverRequest(text, style, options)
+    const code = coverRequest(text, style, options, 'code')
+    assert.equal(model.action, coverAction)
+    assert.equal(code.action, custom)
+    assert.doesNotMatch(model.instruction, /SVG 源码/)
+    const { instructions, prompt } = writingPrompt({ id: 'code', ...code })
+    assert.deepEqual(JSON.parse(prompt), { text })
+    assert.match(instructions, /静态 SVG 源码/)
+    assert.doesNotMatch(instructions, /直接生成并返回一张图片/)
+    for (const choice of [style.name, ...Object.values(options), ...coverAppearance(style, options).palette]) {
+      assert.ok(instructions.includes(choice))
+      assert.ok(model.instruction.includes(choice))
+    }
+  }
+})
+
+test('模型生图模式不接受文字、绘图代码和链接', async () => {
+  for (const result of ['{"layers":[]}', '<svg></svg>', 'https://example.com/cover.png', 'data:image/svg+xml;base64,AAAA', null]) {
+    await assert.rejects(coverPreview(result), /模型没有生图能力/)
+  }
+})
 
 test('从信息订阅收到的纯文本摘要也能生成章节、列表和加粗标签', () => {
   const source = noteMarkdown('新工具', [

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
 import { Archive, ArchiveRestore, Pencil, Pin, PinOff, Trash2 } from 'lucide-vue-next'
 import { dayKey, offset } from '../../packages/shared/model'
 import I from '../../packages/ui/Icon.vue'
@@ -14,6 +14,10 @@ const s = useHub()
 const a = useAgent()
 type Session = typeof a.selected
 const filter = ref('')
+const search = ref<HTMLInputElement>()
+onMounted(() => {
+  if (props.reader) search.value?.focus({ preventScroll: true })
+})
 const archived = ref(false)
 const archiveCount = computed(() => a.list.filter(row => row.archived).length)
 const rows = computed(() => {
@@ -107,11 +111,11 @@ async function remove(row: Session) {
 </script>
 
 <template>
-  <aside v-if="open" class="history" :class="{ reader }">
-    <button title="新对话" class="btn new" @click="choose()"><I name="edit" :size="17" />新建对话</button>
-    <label class="search">
+  <aside v-if="open" class="history" :class="{ reader }" aria-label="会话列表">
+    <button v-if="!reader" title="新对话" class="btn new" @click="choose()"><I name="edit" :size="17" />新建对话</button>
+    <label v-if="!reader || a.list.length" class="search">
       <I name="search" :size="15" />
-      <input v-model="filter" aria-label="搜索对话" placeholder="搜索对话" />
+      <input ref="search" v-model="filter" aria-label="搜索对话" placeholder="搜索对话" />
     </label>
     <div class="scroll sp">
       <template v-for="({ row, group, time, match }, index) in rows" :key="row.id">
@@ -159,8 +163,8 @@ async function remove(row: Session) {
           </template>
         </div>
       </template>
-      <div v-if="!rows.length && (filter || archived)" class="empty muted">
-        {{ filter ? '没有匹配的对话' : '暂无归档对话' }}
+      <div v-if="!rows.length && (reader || filter || archived)" class="empty muted">
+        {{ filter ? '没有匹配的对话' : archived ? '暂无归档对话' : '暂无历史对话' }}
       </div>
     </div>
     <div v-if="!reader" class="r settings">
@@ -390,13 +394,24 @@ async function remove(row: Session) {
   border-color: transparent;
   box-shadow: none;
 }
+.history.reader {
+  width: 100%;
+  max-height: min(30vh, 252px);
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.reader .search { margin: 0; }
+.reader .scroll { flex: 0 1 auto; min-height: 0; }
+.reader .group { padding: 8px 8px 3px; }
+.reader .empty { padding: 10px 0; }
 @container (max-width: 1020px) {
-  .history {
+  .history:not(.reader) {
     width: 220px;
   }
 }
 @container (max-width: 900px) {
-  .history {
+  .history:not(.reader) {
     position: absolute;
     inset: 0 auto 0 0;
     z-index: 3;

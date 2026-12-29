@@ -1,6 +1,7 @@
 import { Node, type Editor } from '@tiptap/core'
 import { closeHistory } from '@tiptap/pm/history'
 import { TextSelection } from '@tiptap/pm/state'
+import type { EditorView } from '@tiptap/pm/view'
 import { h, render, watchEffect } from 'vue'
 import { calloutStyle, customCallout, validName, type Callout } from './callouts'
 import './callout.css'
@@ -50,6 +51,27 @@ export function insertCallout(editor: Editor, from: number, to: number, name: st
 }
 
 const pairs: Record<string, string> = { '(': ')', '（': '）', '[': ']', '【': '】', '{': '}', '"': '"', '“': '”' }
+
+// The default forward join turns an empty paragraph into another list item.
+export function deleteBlankAfterList(view: EditorView, event: KeyboardEvent) {
+  if (event.key !== 'Delete' || event.isComposing || view.composing ||
+      event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return false
+  const { selection, doc } = view.state
+  const cursor = selection instanceof TextSelection && selection.$cursor
+  if (!cursor || cursor.parentOffset !== cursor.parent.content.size) return false
+  for (let depth = cursor.depth; depth > 0; depth--) {
+    if (cursor.node(depth).type.isInGroup('list')) {
+      const end = cursor.after(depth)
+      const next = doc.resolve(end).nodeAfter
+      if (next?.type.name === 'paragraph' && !next.content.size) {
+        view.dispatch(closeHistory(view.state.tr).delete(end, end + next.nodeSize).scrollIntoView())
+        return true
+      }
+    }
+    if (cursor.indexAfter(depth - 1) < cursor.node(depth - 1).childCount) break
+  }
+  return false
+}
 
 export function typeText(editor: Editor, text: string, items: Callout[]) {
   const { view } = editor
