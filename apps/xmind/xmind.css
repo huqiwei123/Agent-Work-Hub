@@ -89,8 +89,8 @@
   .mind-tools button span, .tool span, .structure-name span, .divider { display: none }
   :is(.mind-tools button, .tool) .lucide { width: 17px; height: 17px }
   .statusbar { gap: 1px; padding: 0 5px; overflow: auto; scrollbar-width: none }
-  .statusbar .sheets { max-width: 27% }
-  .statusbar .sheets button { max-width: 25vw; padding-inline: 7px }
+  .statusbar .sheets { flex-shrink: 0; max-width: 27% }
+  .statusbar .sheets button { max-width: 100%; padding-inline: 7px }
 }
 @media (max-width: 410px) {
   .bar .files .icon-btn:nth-child(4), .statusbar .percent, .statusbar .icon-btn[title=专注模式] { display: none }
