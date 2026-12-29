@@ -4,6 +4,21 @@ import { Script } from 'node:vm'
 import { builtinError, localAppFileMiB, type Artwork, type Draft, type Project, type Target, type WorkshopHistory } from '../packages/shared/workshop.ts'
 import { directory, json, save, verifyManifest, type Workspace } from './workspace.ts'
 
+// Windows can briefly hold a handle on newly copied backup files. Keep the
+// replacement and its rollback synchronous in the workspace service.
+function moveFolder(from: string, to: string) {
+  for (let delay = 20; ; delay *= 2) {
+    try {
+      return renameSync(from, to)
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (process.platform !== 'win32' || (code !== 'EPERM' && code !== 'EBUSY') ||
+          delay > 320 || existsSync(to)) throw error
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delay)
+    }
+  }
+}
+
 function copy(from: string, to: string) {
   cpSync(from, to, {
     recursive: true, filter(path) {
@@ -156,8 +171,8 @@ export class Workshop {
     let canClean = true
     const undo: Array<() => void> = []
     const move = (from: string, to: string) => {
-      renameSync(from, to)
-      undo.push(() => renameSync(to, from))
+      moveFolder(from, to)
+      undo.push(() => moveFolder(to, from))
     }
     try {
       copy(src, join(stage, 'program'))
