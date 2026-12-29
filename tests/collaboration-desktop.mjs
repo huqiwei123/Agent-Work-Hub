@@ -100,7 +100,7 @@ try {
   assert.equal(blocks.at(-1).content[0].text, 'const value = 1\n\n// **保留原样**')
   await select('笔记本')
   await button(notebook, '展开其他').click()
-  await notebook.getByRole('group', { name: '其他中的文档' }).getByText('协作笔记').waitFor()
+  await notebook.getByRole('group', { name: '其他中的文档' }).getByText('协作笔记').click()
   await button(notebook, '新建文档').click()
   await notebook.getByLabel('文档标题').fill('另一篇笔记')
   await notebook.locator('.recent').getByText('协作笔记').click()

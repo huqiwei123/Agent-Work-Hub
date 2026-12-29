@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
 import test from 'node:test'
 import { getSchema } from '@tiptap/core'
 import { StarterKit } from '@tiptap/starter-kit'
@@ -31,8 +32,12 @@ test('封面只发送可编辑的文字摘录，长文兼顾首尾，不带附�
 
 test('封面风格分别提供专属提示词与色板，每次生成只携带选中的风格', () => {
   const styles = coverGroups.flatMap(g => g.styles)
-  assert.equal(new Set(styles.map(s => s.name)).size, 22)
+  assert.ok(styles.length >= 202)
+  assert.equal(new Set(styles.map(s => s.name)).size, styles.length)
+  assert.equal(new Set(styles.map(s => s.sample)).size, styles.length)
   for (const style of styles) {
+    assert.match(style.sample, /^[a-z]+$/)
+    assert.ok(existsSync(new URL('../apps/notebook/cover-samples/sample' + style.sample + '.webp', import.meta.url)), style.name)
     const { instructions, prompt } = writingPrompt({ id: 'art', ...coverRequest('浏览器开发', style) })
     assert.equal(JSON.parse(prompt).text, '浏览器开发')
     assert.ok(instructions.includes(style.name))

@@ -125,8 +125,11 @@ export function trackPosition(
   function syncFolds() {
     const next = foldKey.getState(view.state)!.folded
     if (next === folded) return
-    if (next.length !== folded.length || next.some((pos, i) => pos !== folded[i])) changed()
+    const toggled = next.length !== folded.length
+    if (toggled || next.some((pos, i) => pos !== folded[i])) changed()
     folded = next
+    // The tab can close before the next debounced scroll save.
+    if (toggled) save()
   }
   function titleMoved() {
     if (document.activeElement !== title) return

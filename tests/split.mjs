@@ -133,7 +133,9 @@ export async function verifySplit(app, host, third) {
   const sidebarHandle = drawer.getByRole('separator', { name: '调整右侧栏宽度' })
   await sidebarHandle.press('End')
   const sidebarWidth = (await drawer.boundingBox()).width
-  assert.ok(sidebarWidth <= 640 && sidebarWidth <= (await host.locator('.work').boundingBox()).width / 2)
+  const workWidth = await host.locator('.work').evaluate(el => el.clientWidth)
+  assert.equal(await sidebarHandle.getAttribute('aria-valuemin'), '480')
+  assert.equal(sidebarWidth, Math.max(480, Math.min(640, Math.floor(workWidth / 2))))
   await agents.getByRole('button', { name: '习惯教练' }).click()
   await tab('习惯打卡').locator('[aria-current]').waitFor()
   assert.equal((await drawer.boundingBox()).width, sidebarWidth)
