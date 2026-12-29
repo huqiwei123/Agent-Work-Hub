@@ -4,6 +4,7 @@ import { createServer } from 'node:http'
 import { resolve } from 'node:path'
 import { createRequire } from 'node:module'
 import { _electron as electron } from 'playwright-core'
+import { coverGroups } from '../apps/notebook/coverStyles.ts'
 import { detach, dock } from './detach.mjs'
 
 mkdirSync('test-results', { recursive: true })
@@ -904,7 +905,7 @@ async function referenceBoard() {
   await card().getByText('核心想法').waitFor()
   const [book] = await view.evaluate(() => window.awh.read())
   const saved = book.notes.find(n => n.id === book.current).body.content.find(n => n.type === 'whiteboard')
-  assert.deepEqual(saved, { type: 'whiteboard', attrs: { id } })
+  assert.deepEqual(saved, { type: 'whiteboard', attrs: { id, blockIndent: 0 } })
   await click('打开白板')
   await board.locator('.board-select').filter({ hasText: '思维导图' }).waitFor()
   await board.getByTitle('重命名').click()
@@ -1260,9 +1261,9 @@ async function writingAI() {
     await body().locator('li').filter({ hasText: '从民宿出发' }).waitFor()
     await click('撤销')
     assert.equal(await body().textContent(), source)
-    await body().locator('p').first().click()
-    await view.keyboard.press('Home')
+    await body().locator('p').first().click({ position: { x: 1, y: 10 } })
     for (let i = 0; i < 3; i++) await view.keyboard.press('Shift+ArrowRight')
+    assert.equal(await view.evaluate(() => getSelection().toString()), '天刚亮')
     await selectionMenu('AI 工具', '总结内容')
     await result.waitFor()
     assert.deepEqual(JSON.parse(calls.at(-1)[1].content), { text: '天刚亮' })
@@ -1363,7 +1364,10 @@ async function writingAI() {
     assert.deepEqual(await view.locator('.selected-tags .tag-chip').allTextContents(), ['#旅行', '#徒步'])
     assert.equal(await tagInput.inputValue(), '待添加')
     await view.keyboard.press('Escape')
+    await view.getByTitle('查看标签生成任务').click()
+    await view.getByRole('button', { name: /^移除标签任务 / }).click()
     hold = true
+    await body().locator('p').first().click()
     await ai.click()
     await option('生成').hover()
     await option('总结').click()
@@ -2351,20 +2355,35 @@ async function notebookAssistant() {
     const pickerBounds = await picker.boundingBox()
     const sampleWidth = await picker.locator('.style-grid img').first().evaluate(image => image.clientWidth)
     const samples = new Set()
-    for (const group of ['平面与复古', '立体与材质', '科技与线稿', '手绘与生活']) {
+    const total = coverGroups.flatMap(g => g.styles).length
+    assert.equal(await picker.locator('.style-grid img').count(), total)
+    for (const { name: group, styles } of coverGroups) {
       await picker.getByRole('button', { name: group, exact: true }).click()
       const urls = await picker.locator('.style-grid img').evaluateAll(images => Promise.all(images.map(async image => {
         await image.decode()
         return image.currentSrc
       })))
-      assert.equal(urls.length, group === '立体与材质' ? 4 : 6)
+      assert.equal(urls.length, styles.length)
       const bounds = await picker.boundingBox()
       for (const key of ['x', 'y', 'width', 'height'])
         assert.ok(Math.abs(bounds[key] - pickerBounds[key]) < 0.5, `${group} 切换时对话框的 ${key} 发生变化`)
       assert.equal(await picker.locator('.style-grid img').first().evaluate(image => image.clientWidth), sampleWidth)
       for (const url of urls) samples.add(url)
     }
-    assert.equal(samples.size, 22)
+    assert.equal(samples.size, total)
+    await click('全部风格')
+    const styleSearch = picker.getByLabel('搜索封面风格')
+    await styleSearch.fill('玻璃')
+    await click('全息玻璃')
+    await picker.locator('.style-prompt').getByText(/棱镜/).waitFor()
+    await click('更换风格')
+    assert.equal(await styleSearch.inputValue(), '玻璃')
+    await styleSearch.fill('不存在的画风')
+    await picker.getByText('没有找到匹配的风格').waitFor()
+    await styleSearch.press('Escape')
+    await picker.locator('.style-grid img').first().waitFor()
+    assert.equal(await styleSearch.inputValue(), '')
+    await click('手绘与生活')
     const watercolor = await picker.getByRole('button', { name: '绘本水彩' }).locator('img').getAttribute('src')
     await click('绘本水彩')
     assert.equal(await picker.locator('.style-prompt img').getAttribute('src'), watercolor)

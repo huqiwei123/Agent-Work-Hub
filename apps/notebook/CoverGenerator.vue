@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, watchEffect, watchPostEffect } from 'vue'
-import { ArrowRight, ChevronLeft, ChevronRight, CodeXml, Image as ImageIcon, LoaderCircle, Minus, Sparkles, X } from 'lucide-vue-next'
+import { ArrowRight, ChevronLeft, ChevronRight, CodeXml, Image as ImageIcon, LoaderCircle, Minus, Search, Sparkles, X } from 'lucide-vue-next'
 import { noImageCapability } from '../../packages/shared/notebookAI'
 import { label, type Note } from './book'
 import { coverBrief, coverPreview, coverRequest, type CoverMode } from './coverArt'
@@ -28,7 +28,17 @@ export type CoverProgress = {
 }
 const emit = defineEmits<{ close: []; minimize: []; progress: [progress: CoverProgress] }>()
 const panel = ref<HTMLDialogElement>()
-const group = shallowRef(coverGroups[0])
+const all = {
+  name: '全部风格',
+  styles: [...coverGroups.map(g => g.styles[0]), ...coverGroups.flatMap(g => g.styles.slice(1))],
+}
+const groups = [all, ...coverGroups]
+const group = shallowRef(all)
+const search = ref('')
+const keyword = computed(() => search.value.trim().toLowerCase())
+const visibleStyles = computed(() => keyword.value
+  ? coverGroups.flatMap(g => g.styles.filter(s => (s.name + ' ' + g.name + ' ' + s.motif).toLowerCase().includes(keyword.value)))
+  : group.value.styles)
 const style = shallowRef<CoverStyle>()
 const mode = ref<CoverMode>('model')
 const options = reactive({ ...defaultCoverOptions })
@@ -48,6 +58,10 @@ watchEffect(() => {
   })
 })
 watchPostEffect(() => panel.value?.showModal())
+function onEscape() {
+  if (!style.value && search.value) search.value = ''
+  else if (!saving.value) emit('close')
+}
 function setMode(value: CoverMode) {
   if (pending.value || mode.value === value) return
   mode.value = value
@@ -55,10 +69,12 @@ function setMode(value: CoverMode) {
 }
 async function choose(value?: CoverStyle) {
   if (pending.value || saving.value) return
+  const previous = style.value
   style.value = value
   error.value = image.value = ''
   await nextTick()
-  panel.value?.querySelector<HTMLElement>(value ? '.change-style' : '.style-groups [aria-pressed=true]')?.focus()
+  panel.value?.querySelector<HTMLElement>(value ? '.change-style' : '[data-sample="' + previous?.sample + '"]')?.focus()
+  if (!value) panel.value?.querySelector('.style-groups [aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }
 function cancel() {
   if (pending.value) void window.awh.builtin('notebookAI', { cancel: pending.value }).catch(() => {})
@@ -101,7 +117,7 @@ async function apply() {
 </script>
 
 <template>
-  <dialog v-if="!minimized" ref="panel" class="cover-generator" aria-label="AI 封面与背景" @cancel.prevent="!saving && emit('close')">
+  <dialog v-if="!minimized" ref="panel" class="cover-generator" aria-label="AI 封面与背景" @cancel.prevent="onEscape">
     <div class="r cover-heading">
       <h3 class="r sp" tabindex="-1" autofocus><Sparkles class="blue" :size="20" />AI 封面与背景</h3>
       <div v-if="!image" class="mode-switch" role="group" aria-label="生图方式">
@@ -116,13 +132,20 @@ async function apply() {
       <button class="square" aria-label="关闭" :disabled="saving" @click="emit('close')"><X :size="17" /></button>
     </div>
     <div v-if="!style" class="style-picker">
-      <div class="style-groups" role="group" aria-label="风格分类">
-        <button v-for="item in coverGroups" :key="item.name" :aria-pressed="item === group"
-          @click="group = item">{{ item.name }}</button>
+      <div class="finder r">
+        <Search :size="16" />
+        <input v-model="search" placeholder="搜索全部风格、分类或关键词" aria-label="搜索封面风格" />
+        <button v-if="search" aria-label="清空搜索" @click="search = ''"><X :size="15" /></button>
+        <small aria-live="polite">{{ visibleStyles.length }} 种风格</small>
       </div>
-      <div class="style-grid" role="group" aria-label="选择封面风格">
-        <button v-for="item in group.styles" :key="item.name" :title="item.prompt" @click="choose(item)">
-          <img :src="sampleUrl(item)" alt="" draggable="false" />
+      <div class="style-groups" role="group" aria-label="风格分类">
+        <button v-for="item in groups" :key="item.name" :aria-pressed="item === (keyword ? all : group)"
+          @click="group = item; search = ''">{{ item.name }}<small aria-hidden="true">{{ item.styles.length }}</small></button>
+      </div>
+      <div :key="keyword || group.name" class="style-grid" role="group" aria-label="选择封面风格">
+        <p v-if="!visibleStyles.length">没有找到匹配的风格</p>
+        <button v-for="item in visibleStyles" :key="item.name" :data-sample="item.sample" :title="item.prompt" @click="choose(item)">
+          <img :src="sampleUrl(item)" :loading="visibleStyles.length > 12 ? 'lazy' : 'eager'" alt="" draggable="false" />
           <span>{{ item.name }}<ArrowRight :size="15" aria-hidden="true" /></span>
         </button>
       </div>
@@ -238,19 +261,27 @@ async function apply() {
   box-shadow: 0 1px 4px var(--shade);
 }
 .switch-to-code { margin-left: 8px; color: var(--blue); text-decoration: underline; text-underline-offset: 3px }
-.style-groups {
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-bottom: 1px solid var(--border);
+.notebook dialog.cover-generator:has(.style-picker) { width: min(910px, 94vw) }
+.style-picker {
+  display: grid; grid-template-columns: 142px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr);
+  height: min(548px, 92vh - 100px); gap: 12px 16px;
 }
+.style-picker .finder { grid-column: 1 / -1; margin: 0; height: 36px; white-space: nowrap }
+.style-picker .finder input { min-width: 0 }
+.finder button { display: grid; place-items: center; color: var(--muted) }
+.style-groups { overflow: auto; border-right: 1px solid var(--border); padding: 4px 10px 4px 0 }
 .style-groups button {
-  display: grid; place-items: center; position: relative; min-height: 42px;
-  color: light-dark(#636b79, #b2bac8); font-size: 14px; border-radius: 6px; text-align: center;
+  display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 9px 10px;
+  color: var(--muted); font-size: 13px; border-radius: 8px; white-space: nowrap;
 }
-.style-groups button:hover { color: var(--ink) }
-.style-groups button[aria-pressed=true] { color: var(--blue); font-weight: 600 }
-.style-groups button[aria-pressed=true]::after {
-  content: ''; position: absolute; bottom: -1px; width: 5em; height: 2px; background: currentColor; border-radius: 2px;
+.style-groups button:hover { color: var(--ink); background: var(--hover) }
+.style-groups button[aria-pressed=true] { color: var(--blue); font-weight: 600; background: color-mix(in srgb, var(--blue) 12%, transparent) }
+.style-groups small { color: inherit; opacity: .8 }
+.style-grid {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px 16px; align-content: start;
+  overflow: auto; padding: 5px; scrollbar-gutter: stable;
 }
-.style-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px 16px; margin-top: 20px }
+.style-grid p { grid-column: 1 / -1; color: var(--muted); text-align: center }
 .style-grid button { display: block; border-radius: 11px; color: var(--ink); padding: 0; background: transparent }
 .style-grid button img, .style-prompt img {
   display: block; width: 100%; aspect-ratio: 2; object-fit: cover; border-radius: 11px; background: var(--hover);
@@ -301,17 +332,18 @@ async function apply() {
 .actions .adjust { margin-right: auto }
 @media (max-width: 630px) {
   .mode-switch { order: 1; width: 100% }
-  /* Reserve the same rows for every category when the six samples wrap. */
-  .style-grid { grid-template: repeat(3, 1fr) / repeat(2, minmax(0, 1fr)); gap: 14px 12px }
-  .style-groups button { font-size: 13px }
+  .style-picker { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); height: min(548px, 92vh - 150px); gap: 8px }
+  .style-groups { display: flex; border: 0; padding: 0 }
+  .style-groups button { width: auto; flex: none }
+  .style-groups small { display: none }
+  .style-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 12px }
   .style-prompt { grid-template-columns: 1fr; gap: 10px }
   .style-prompt img { width: min(100%, 240px) }
   .richness, .advanced-art > div { grid-template-columns: repeat(2, minmax(0, 1fr)) }
   .richness > span { grid-column: 1 / -1 }
 }
 @media (max-width: 390px) {
-  .style-groups { grid-template-columns: repeat(2, minmax(0, 1fr)) }
-  .style-grid { grid-template: repeat(6, 1fr) / minmax(0, 1fr) }
+  .style-grid { grid-template-columns: minmax(0, 1fr) }
   .advanced-art > div { grid-template-columns: 1fr }
 }
 .cover-generator p { font-size: 13px; line-height: 1.65; margin: 12px 0 }
