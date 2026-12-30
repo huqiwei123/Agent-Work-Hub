@@ -266,7 +266,7 @@ async function readFirstStory(html) {
     const reader = BrowserWindow.getAllWindows()[0].contentView.children.find(v => v.getVisible())
     const ipc = reader.webContents.ipc
     const picture = (_, action, url) => {
-      if (action !== 'picture' || url !== 'https://example.org/cover.png') throw Error('配图请求不匹配')
+      if (action !== 'picture' || url.url !== 'https://example.org/cover.png' || url.article !== 'https://example.org') throw Error('配图请求不匹配')
       return image
     }
     if (!html) return ipc.handleOnce('builtin', picture)
@@ -276,8 +276,9 @@ async function readFirstStory(html) {
       return { url, text: html }
     })
   }, { image, html })
-  await el('.story').first().click()
+  await el('.story').filter({ hasText: '如何给自己的工作台做减法' }).click()
   assert.equal(await button('提取全文').count(), 0)
+  await el('.article-text .photo').first().scrollIntoViewIfNeeded()
   await el('.article-text .photo img').evaluate(img => img.decode())
   assert.equal(await el('dialog[open]').count(), 0)
 }

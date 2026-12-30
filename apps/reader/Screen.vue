@@ -16,7 +16,7 @@ import GlassTrack from '../../packages/ui/GlassTrack.vue'
 import ReadingPane from './ReadingPane.vue'
 import SourceBadge from './SourceBadge.vue'
 import { visibleStories } from './visible'
-import { cacheBytes, clearCache, discover, excerpt, feedUrl, mergeFeed, notesMarkdown, opml, parseFeed, parseOpml, recommendationByUrl, recommendationGroups, recommendations, relocateAnnotations, trimCache, type Feed, type Parsed, type Reader, type Story } from './feeds'
+import { appendVideos, cacheBytes, clearCache, discover, excerpt, feedUrl, mergeFeed, notesMarkdown, opml, parseFeed, parseOpml, recommendationByUrl, recommendationGroups, recommendations, relocateAnnotations, trimCache, type Feed, type Parsed, type Reader, type Story } from './feeds'
 
 const { data } = defineProps<{ data: Reader }>()
 const sections = { '全部文章': Inbox, '未读': Mail, '稍后阅读': CalendarClock, '我的收藏': Bookmark, '有批注': MessageSquareText }
@@ -234,30 +234,52 @@ onUnmounted(window.awh.listen(async ({ type, payload }) => {
       } catch (e) { window.awh.request('reader-export', messageOf(e)) }
   }
 }))
-async function read(story: Story) {
+function read(story: Story) {
   active.value = story.id
   story.read = true
+  if (!story.full) void loadArticle(story)
+}
+async function loadArticle(story: Story, refreshMedia = false) {
   const { id, url } = story
   const requests = loadingArticles.value
-  if (story.full || !url.startsWith('https://') || requests.has(id) || translations.has(id)) return
+  if (!url.startsWith('https://') || requests.has(id) || translations.has(id)) return
   requests.add(id)
   try {
     const raw = await window.awh.builtin('source', url)
     if (requests !== loadingArticles.value || story.url !== url) return
     const doc = new DOMParser().parseFromString(raw.text, 'text/html')
-    const blocks = extractArticle(doc, raw.url)
-    const length = (rows: Story['blocks']) => rows.reduce((n, b) => n + (b.src ? 0 : b.text.length), 0)
+    const blocks = extractArticle(doc, raw.url, true)
+    if (refreshMedia) {
+      const before = story.blocks.length
+      appendVideos(story.blocks, blocks)
+      if (blocks.length) story.videoChecked = true
+      notify(story.blocks.length > before ? '已补充原文视频' : '未发现新的视频')
+      return
+    }
+    const length = (rows: Story['blocks']) => rows.reduce((n, b) => n + (b.src || b.video ? 0 : b.text.length), 0)
     const size = length(blocks)
     const previous = length(story.blocks)
-    if (!blocks.length || size < previous) return
-    if (size > previous || blocks.filter(b => b.src).length > story.blocks.filter(b => b.src).length) {
+    if (blocks.length) story.videoChecked = true
+    const newVideos = blocks.some(b => b.video && !story.blocks.some(old => old.video === b.video))
+    if (!blocks.length || size < previous) {
+      if (newVideos) {
+        story.feedBlocks = story.blocks
+        story.blocks = [...story.blocks]
+        appendVideos(story.blocks, blocks)
+        story.full = true
+      }
+      return
+    }
+    if (size > previous || newVideos || blocks.filter(b => b.src).length > story.blocks.filter(b => b.src).length) {
+      appendVideos(blocks, story.blocks)
       story.feedBlocks = story.blocks
       story.blocks = blocks
       relocateAnnotations(story)
       story.chinese = undefined
       story.full = true
     } else story.full = 'feed'
-  } catch {
+  } catch (error) {
+    if (refreshMedia && requests === loadingArticles.value) fail(error)
     // Keep the feed content available offline and retry on the next open.
   } finally { requests.delete(id) }
 }
@@ -543,7 +565,7 @@ onWidget(({ action, id }) => {
                 <time>{{ time(s.time) }}</time>
               </div>
               <b>{{ s.title }}</b>
-              <p v-if="!data.compact && s.blocks.length">{{ s.blocks.find(b => b.kind !== 'image')?.text.slice(0, 160) }}</p>
+              <p v-if="!data.compact && s.blocks.length">{{ s.blocks.find(b => !b.src && !b.video)?.text.slice(0, 160) }}</p>
             </button>
             <button v-if="filtered.length > limit" class="rail-link" @click="limit += 80">查看更多</button>
             <div v-if="!filtered.length" class="blank-slate">
@@ -557,7 +579,7 @@ onWidget(({ action, id }) => {
         <ReadingPane v-if="selected" v-model:fullscreen="fullscreen" :data="data" :item="selected" :prev="index > 0" :next="index < filtered.length - 1"
           :loading="loadingArticles.has(selected.id)"
           :translating="translations.has(selected.id)" @translate="translate(selected, $event)" @stop="stopTranslation(selected)"
-          @step="step" @back="active = ''" />
+          @step="step" @back="active = ''" @refresh-media="loadArticle(selected, true)" />
         <div v-else class="blank-slate paper">
           <BookOpen /><h3>{{ pendingCount ? pendingCount + ' 篇未读文章' : '选择一篇文章开始阅读' }}</h3>
           <button v-if="filtered.length" class="action" @click="read(filtered.find(s => !s.read) || filtered[0])">开始阅读</button>

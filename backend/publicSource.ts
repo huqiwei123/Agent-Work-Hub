@@ -38,10 +38,21 @@ const pictureTypes = {
 }
 type Picture = false | keyof typeof pictureTypes
 
-// Resolve once per hop. The TLS connection uses only a verified address but still
-// authenticates the original domain. Never forward cookies, referrers or credentials.
+// Only the reader may send an origin to the article host or its own CDN.
+// Re-evaluate on redirects. Never forward the path, query, credentials or cookies.
+function mediaOrigin(target: URL, article?: string) {
+  if (!article) return
+  let page: URL
+  try { page = sourceUrl(article) } catch { return }
+  if (target.hostname === page.hostname || target.hostname.endsWith('.' + page.hostname))
+    return page.origin + '/'
+}
+
 type ApproveProxy = (hostname: string) => Promise<boolean>
-async function connect(url: URL, signal: AbortSignal, picture: Picture, approve?: ApproveProxy) {
+export async function connectSource(url: URL, signal: AbortSignal, picture: Picture | 'video', approve?: ApproveProxy,
+  article?: string, range?: string) {
+  sourceUrl(url.href)
+  const referer = picture === 'reader' || picture === 'video' ? mediaOrigin(url, article) : undefined
   const addresses = await lookup(url.hostname, { all: true, order: 'ipv4first' })
   signal.throwIfAborted()
   const target = addresses.find(a => publicAddress(a.address))
@@ -55,7 +66,9 @@ async function connect(url: URL, signal: AbortSignal, picture: Picture, approve?
     get(url, {
       agent: false, signal,
       headers: {
-        Accept: picture === 'icon' ? 'image/*' : picture ? pictureTypes[picture].join(', ') :
+        ...(referer && { Referer: referer }),
+        ...(range && { Range: range }),
+        Accept: picture === 'video' ? 'video/mp4, video/webm, video/ogg' : picture === 'icon' ? 'image/*' : picture ? pictureTypes[picture].join(', ') :
           'application/rss+xml, application/atom+xml, application/feed+json, application/xml, text/xml, application/json, text/html',
         'User-Agent': 'Agent-Work-Hub Reader/1.0',
       },
@@ -65,8 +78,8 @@ async function connect(url: URL, signal: AbortSignal, picture: Picture, approve?
   })
 }
 
-async function download(url: URL, signal: AbortSignal, picture: Picture, approve?: ApproveProxy) {
-  const response = await connect(url, signal, picture, approve)
+async function download(url: URL, signal: AbortSignal, picture: Picture, approve?: ApproveProxy, article?: string) {
+  const response = await connectSource(url, signal, picture, approve, article)
   const status = response.statusCode ?? 0
   if ([301, 302, 303, 307, 308].includes(status) && response.headers.location) {
     response.destroy()
@@ -96,13 +109,14 @@ async function download(url: URL, signal: AbortSignal, picture: Picture, approve
   return { url: url.href, text: new TextDecoder(charset || 'utf-8').decode(bytes) }
 }
 
-export async function readSource(value: string, abort: AbortSignal, approve?: ApproveProxy, picture: Picture = false): Promise<Source | string> {
+export async function readSource(value: string, abort: AbortSignal, approve?: ApproveProxy, picture: Picture = false,
+  article?: string): Promise<Source | string> {
   let url = sourceUrl(value)
   const signal = AbortSignal.any([abort, AbortSignal.timeout(30000)])
   let retries = 1
   for (let step = 0; step <= 4;) {
     try {
-      const result = await download(url, signal, picture, approve)
+      const result = await download(url, signal, picture, approve, article)
       if (!(result instanceof URL)) return result
       url = result
       step++

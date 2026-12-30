@@ -5,7 +5,19 @@ import { runs, type Block, type Highlight } from '../../packages/sdk/article'
 import { openLink } from '../../packages/sdk/desk'
 import ImagePreview from '../../packages/ui/ImagePreview.vue'
 
-const { blocks, highlights } = defineProps<{ blocks: Block[]; highlights?: Highlight[] }>()
+const { blocks, highlights, article } = defineProps<{ blocks: Block[]; highlights?: Highlight[]; article: string }>()
+const origin = computed(() => article?.startsWith('https://') && URL.canParse(article) ? new URL(article).origin : '')
+const failedVideos = ref(new Set<string>())
+const failures = ref<Record<string, string>>({})
+function videoSource(url: string) {
+  return 'awh://app/reader-video?' + new URLSearchParams({ url, article: origin.value })
+}
+function pauseVideos(except?: EventTarget | null) {
+  for (const video of element.value?.querySelectorAll('video') || []) if (video !== except) video.pause()
+}
+onUnmounted(window.awh.listen(({ type, payload }) => {
+  if (type === 'app-visibility' && !payload) pauseVideos()
+}))
 const emit = defineEmits<{ highlight: [items: Highlight[], write: boolean]; select: [text: string]; ask: [] }>()
 const element = ref<HTMLElement>()
 const selection = ref<Highlight[]>([])
@@ -27,16 +39,32 @@ watch([element, () => blocks], ([el], _, cleanup) => {
       if (!(src in images.value)) load(src)
     }
   }, { root: el.closest('.scroll'), rootMargin: '400px 0px' })
-  for (const photo of el.querySelectorAll('.photo')) observer.observe(photo)
+  for (const photo of el.querySelectorAll('[data-src]')) observer.observe(photo)
   cleanup(() => observer.disconnect())
 }, { flush: 'post' })
+const queue: (() => void)[] = []
+let running = 0
+async function fetchPicture(src: string) {
+  if (running >= 4) await new Promise<void>(resolve => queue.push(resolve))
+  running++
+  try {
+    if (!element.value) return
+    images.value[src] = await window.awh.builtin('picture', { url: src, article: origin.value })
+  } catch (error) {
+    const message = String(error)
+    failures.value[src] = message.match(/网站返回 \d{3}|网站响应超过 5 MB|不支持此图片类型|连接已取消或超时/)?.[0] || '图片加载失败'
+    images.value[src] = null
+  } finally {
+    running--
+    queue.shift()?.()
+  }
+}
 function load(src: string) {
   const pending = loading.get(src)
   if (pending) return pending
   images.value[src] = undefined
-  const request = window.awh.builtin('picture', src)
-    .then(data => { images.value[src] = data }, () => { images.value[src] = null })
-    .finally(() => loading.delete(src))
+  delete failures.value[src]
+  const request = fetchPicture(src).finally(() => loading.delete(src))
   loading.set(src, request)
   return request
 }
@@ -74,6 +102,7 @@ async function readingContent() {
   const numbers = new Map<string, number>()
   pictures.forEach((data, index) => numbers.set(photos[index], imagesInOrder.push(data)))
   const body = source.map(b => {
+    if (b.video) return '[视频未提供]'
     if (!b.src) return b.text
     const number = numbers.get(b.src)
     return (number ? '[配图 ' + number + ']' : '[配图未提供]') + b.text
@@ -133,10 +162,20 @@ onUnmounted(() => document.removeEventListener('selectionchange', select))
 <template>
   <div ref="element" class="article-text">
     <template v-for="(block, index) of paragraphs" :key="index">
-      <button v-if="block.src" class="photo" :data-src="block.src" :title="block.site"
+      <div v-if="block.video" :key="block.video" class="clip" :data-src="block.poster || undefined">
+        <video v-if="!failedVideos.has(block.video)" controls playsinline preload="none"
+          :src="videoSource(block.video)" :poster="block.poster ? images[block.poster] || undefined : undefined"
+          aria-label="文章视频" @play="pauseVideos($event.target)" @error="failedVideos.add(block.video)" />
+        <div v-else class="line wrap">
+          视频暂时无法播放
+          <button class="action" @click="failedVideos.delete(block.video)"><RefreshCw />重试</button>
+          <button v-if="article" class="action" @click="openLink(article)">打开原文</button>
+        </div>
+      </div>
+      <button v-else-if="block.src" class="photo" :data-src="block.src" :title="block.site"
         :disabled="images[block.src] === undefined" @click="show(block.src, block.text)">
         <img v-if="images[block.src]" :src="images[block.src]!" :alt="block.text" @load="sizePhoto" @error="images[block.src] = null" />
-        <span v-else-if="images[block.src] === null" class="line"><RefreshCw />图片加载失败，点击重试</span>
+        <span v-else-if="images[block.src] === null" class="line"><RefreshCw />{{ failures[block.src] || '图片加载失败' }}，点击重试</span>
         <span v-else class="line"><LoaderCircle class="spin" aria-label="图片加载中" /></span>
         <small v-if="block.text">{{ block.text }}</small>
       </button>
@@ -159,6 +198,9 @@ onUnmounted(() => document.removeEventListener('selectionchange', select))
 
 <style scoped>
 .article-text { line-height: 1.92; letter-spacing: .012em; user-select: text }
+.clip { margin-bottom: 1em; background: var(--chrome); border-radius: 12px; overflow: hidden }
+.clip video { display: block; width: 100%; max-height: 65vh; background: black }
+.clip .line { padding: 16px; justify-content: center; font-size: 14px; gap: 10px }
 p { margin: 0 0 1.05em }
 .h { font-size: 1.18em; font-weight: 650; margin: 1.8em 0 .6em }
 .li { margin-bottom: .45em; padding-left: 1.35em; position: relative }

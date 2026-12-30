@@ -41,7 +41,7 @@ export type BuiltinActions = {
   readerTranslate: { request: ReaderTranslation | { cancel: string }; result: string[] }
   whiteboards: { request: string[] | null; result: BoardReference[] }
   source: { request: string; result: Source }
-  picture: { request: string; result: string }
+  picture: { request: string | { url: string; article: string }; result: string }
   open: { request: string; result: void }
   export: { request: { name: string; content: string | Uint8Array }; result: boolean }
   image: { request: Uint8Array; result: string }
