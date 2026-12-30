@@ -19,6 +19,7 @@ export interface Story {
   later: boolean
   note: string
   full?: boolean | 'feed'
+  videoChecked?: boolean
   feedBlocks?: Block[]
   chinese?: string[]
   highlights?: Annotation[]
@@ -64,9 +65,18 @@ function content(node: Element, base: string) {
     const el = children(node, key)[0]
     if (!el) continue
     const text = el.children.length ? el.innerHTML : el.textContent
-    if (text?.trim()) return articleBlocks(text, el.getAttribute('type') === 'text', base)
+    if (text?.trim()) return articleBlocks(text, el.getAttribute('type') === 'text', base, true)
   }
   return []
+}
+function addVideo(blocks: Block[], src: unknown, mime: unknown, base: string) {
+  if (typeof src !== 'string' || blocks.length >= 900) return
+  const video = urlFor(src.trim(), base, true)
+  if (!video || blocks.some(b => b.video === video)) return
+  const path = new URL(video).pathname
+  if (/\.(m3u8|mpd)$/i.test(path)) return
+  if (/^video\/(mp4|webm|ogg|x-m4v)\b/i.test(String(mime)) || /\.(mp4|m4v|webm|ogv)$/i.test(path))
+    blocks.push({ kind: 'video', video, text: '视频' })
 }
 export function parseFeed(raw: string, base: string): Parsed {
   const text = raw.trim()
@@ -96,9 +106,12 @@ export function parseFeed(raw: string, base: string): Parsed {
     for (const i of feed.items.slice(0, 180)) {
       if (!i || typeof i !== 'object') continue
       const html = typeof i.content_html === 'string' && i.content_html
+      const link = String(i.url || i.external_url || '')
+      const blocks = articleBlocks(html || String(i.content_text || i.summary || ''), !html, urlFor(link, base) || base, true)
+      if (Array.isArray(i.attachments))
+        for (const file of i.attachments.slice(0, 32)) addVideo(blocks, file?.url, file?.mime_type, base)
       add(String(i.id ?? ''), String(i.title || ''), String(i.authors?.[0]?.name || i.author?.name || ''),
-        String(i.url || i.external_url || ''), String(i.date_published || i.date_modified || ''),
-        articleBlocks(html || String(i.content_text || i.summary || ''), !html, urlFor(String(i.url || i.external_url || ''), base) || base))
+        link, String(i.date_published || i.date_modified || ''), blocks)
     }
   } else {
     const root = xml(text).documentElement
@@ -113,13 +126,27 @@ export function parseFeed(raw: string, base: string): Parsed {
     for (const el of entries.slice(0, 180)) {
       const link = children(el, 'link').find(a => !a.getAttribute('rel') || a.getAttribute('rel') === 'alternate')
       const author = children(el, 'author')[0]
+      const page = link?.getAttribute('href') || link?.textContent?.trim() || ''
+      const blocks = content(el, urlFor(page, base) || base)
+      const enclosures = [...children(el, 'enclosure'), ...children(el, 'link').filter(a => a.getAttribute('rel') === 'enclosure'),
+        ...el.getElementsByTagNameNS('*', 'content')]
+      for (const file of enclosures.slice(0, 32))
+        addVideo(blocks, file.getAttribute('url') || file.getAttribute('href') || file.getAttribute('src'), file.getAttribute('type'), base)
       add(field(el, 'guid') || field(el, 'id'), field(el, 'title'), (author && field(author, 'name')) || field(el, 'creator') || field(el, 'author'),
-        link?.getAttribute('href') || link?.textContent?.trim() || '',
-        field(el, 'published') || field(el, 'pubDate') || field(el, 'date') || field(el, 'updated'),
-        content(el, urlFor(link?.getAttribute('href') || link?.textContent?.trim() || '', base) || base))
+        page, field(el, 'published') || field(el, 'pubDate') || field(el, 'date') || field(el, 'updated'), blocks)
     }
   }
   return { name: name.trim().slice(0, 80) || (base ? new URL(base).hostname : '本地订阅'), items, iconUrl: icon }
+}
+// Append without shifting existing annotation indices or replacing cached prose.
+export function appendVideos(blocks: Block[], source: Block[]) {
+  const known = new Set(blocks.map(b => b.video))
+  for (const block of source) {
+    if (blocks.length >= 900) break
+    if (!block.video || known.has(block.video)) continue
+    known.add(block.video)
+    blocks.push(block)
+  }
 }
 export function mergeFeed(data: Reader, feed: Feed, parsed: Parsed) {
   if (feed.iconUrl !== parsed.iconUrl) {
@@ -133,6 +160,7 @@ export function mergeFeed(data: Reader, feed: Feed, parsed: Parsed) {
     if (existing) {
       if (existing.title !== item.title) existing.chinese = undefined
       if (existing.full === true && item.blocks.length) existing.feedBlocks = item.blocks
+      if (existing.full === true || existing.highlights?.length) appendVideos(existing.blocks, item.blocks)
       if (existing.full !== true && !existing.highlights?.length && item.blocks.length &&
           JSON.stringify(existing.blocks) !== JSON.stringify(item.blocks)) {
         existing.blocks = item.blocks
@@ -166,6 +194,7 @@ export function clearCache(items: Story[]) {
     item.blocks = item.feedBlocks || []
     delete item.feedBlocks
     delete item.full
+    delete item.videoChecked
     relocateAnnotations(item)
   }
 }

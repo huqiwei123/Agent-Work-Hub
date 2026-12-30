@@ -18,6 +18,7 @@ import { writingPrompt } from './notebookAI'
 import { coverAction } from '../packages/shared/notebookAI'
 import { notebookMenu } from './notebookMenu'
 import { readSource, sourceUrl, webUrl } from './publicSource'
+import { readerVideo } from './readerVideo'
 import type { Connections } from './connections'
 import { translateArticle } from './readerTranslation'
 import { Browser, browserSession } from './browser'
@@ -716,7 +717,7 @@ export class AppViews {
     const { view, info } = entry
     if (view.getVisible() !== !!rect) {
       if (!rect && (info.id === 'vault' || info.id === 'notebook')) this.tell(info.id, 'lock', null)
-      if (isFeed(info) || info.permissions.includes('video.import'))
+      if (isFeed(info) || info.id === 'reader' || info.permissions.includes('video.import'))
         this.tell(info.id, 'app-visibility', !!rect)
       view.setVisible(!!rect)
     }
@@ -737,6 +738,8 @@ export class AppViews {
     bucket.on('will-download', (e) => e.preventDefault())
     const feed = isFeed(info)
     const videos = info.permissions.includes('video.import')
+    const reader = info.builtin && info.enabled && id === 'reader' && info.permissions.includes('source.read')
+    const lifetime = new AbortController()
     const media = usesImages(info)
     const whiteboard = media && id === 'whiteboard'
     const boardImages = info.builtin && info.enabled && id === 'notebook' && info.permissions.includes('storage.read')
@@ -749,9 +752,10 @@ export class AppViews {
     })
     const csp =
       "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:" + (media || boardImages ? " 'self'" : '') + (whiteboard ? " blob:; connect-src 'self' data: blob:" : media ? "; connect-src 'self'" : '') + (feed ? " https://pbs.twimg.com; media-src https://video.twimg.com" : "") + (videos ? "; media-src 'self'" : "") + "; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src " + worker
-      + (whiteboard ? "; font-src 'self' data:" : boardImages ? "; font-src data:; media-src 'self'" : '')
+      + (whiteboard ? "; font-src 'self' data:" : boardImages ? "; font-src data:; media-src 'self'" : reader ? "; media-src 'self'" : '')
     bucket.protocol.handle('awh', async (req) => {
       const path = new URL(req.url).pathname
+      if (reader && path === '/reader-video') return readerVideo(req, lifetime.signal)
       if (info.builtin && id === 'notebook' && /^\/[a-z]+\.webp$/.test(path)) {
         const body = await readFile(join(this.builtin, 'notebook', path)).catch(() => null)
         if (!body) return new Response(null, { status: 404 })
@@ -803,7 +807,7 @@ export class AppViews {
     const wc = view.webContents
     // A theme change can race the initial navigation, before the preload is listening.
     wc.on('dom-ready', () => wc.send('awh-theme', this.theme, this.reduce))
-    this.entries.set(id, { view, info, boardImages, ready: false, queue: [], lifetime: new AbortController() })
+    this.entries.set(id, { view, info, boardImages, ready: false, queue: [], lifetime })
     wc.setWindowOpenHandler(() => ({ action: 'deny' }))
     wc.on('will-navigate', (e) => e.preventDefault())
     wc.on('will-attach-webview', (e) => e.preventDefault())
