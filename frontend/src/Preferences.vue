@@ -39,6 +39,7 @@ const sharing = { name: '称呼', occupation: '职业', bio: '个人简介' }
 const page = computed(() => s.page!)
 const current = computed(() => pages[page.value])
 const returnLabel = computed(() => {
+  if (s.active === 'agentManager') return '返回智能体管理'
   if (s.active === 'bot') return '返回智能体'
   if (s.active === 'widgetBoard') return '返回组件台'
   if (s.active === 'market' && !s.modal) return '返回应用市场'
@@ -319,6 +320,10 @@ async function save(exit = false) {
                     role="switch"
                     v-model="d.general.assistant"
                 /></label>
+                <label class="setting">
+                  <span>悬浮对话框<small>在支持助手的应用中，收起右侧栏时显示，展开时隐藏。</small></span>
+                  <input type="checkbox" role="switch" aria-label="悬浮对话框" v-model="d.general.floatingAssistant" />
+                </label>
               </template>
               <template v-else-if="page === 'appearance'">
                 <h2>主题</h2>

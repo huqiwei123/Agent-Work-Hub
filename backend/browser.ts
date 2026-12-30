@@ -60,7 +60,7 @@ export class Browser {
   constructor(win: BrowserWindow, bucket: Electron.Session, update: (state: BrowserState) => void,
     offer: (login: Login) => void, private activate: () => void,
     private pages: (pages: BrowserPages) => void, private quote: (quote: BrowserQuote, open: boolean) => void,
-    private warn: (message: string) => void) {
+    private warn: (message: string) => void, private assistantEnabled: () => boolean) {
     this.window = win
     this.session = bucket
     this.sessionFile = join(bucket.storagePath!, 'awh-tabs.json')
@@ -177,6 +177,7 @@ export class Browser {
   }
 
   private async ask(id: string, image?: Electron.ContextMenuParams, open = true) {
+    if (!this.assistantEnabled()) return
     const wc = this.currentDocument(id)
     const content = image ? { image: await browserImage(wc, image) } : { selection: await browserText(wc, true) }
     this.currentDocument(id)
@@ -251,10 +252,14 @@ export class Browser {
           params.isEditable || params.frame !== wc.mainFrame) return
       const image = params.mediaType === 'image' && params.hasImageContents
       if (!image && !params.selectionText.trim()) return
-      const menu = Menu.buildFromTemplate([{
+      const options: Electron.MenuItemConstructorOptions[] = []
+      if (this.assistantEnabled()) options.push({
         label: image ? '向浏览器助手询问这张图片' : '向浏览器助手询问选文',
         click: () => void this.ask(id, image ? params : undefined).catch(e => this.warn(e.message)),
-      }, ...(params.selectionText ? [{ role: 'copy' as const }] : [])])
+      })
+      if (params.selectionText) options.push({ role: 'copy' })
+      if (!options.length) return
+      const menu = Menu.buildFromTemplate(options)
       menu.popup({ window: this.window })
     })
     let loginWindow: BrowserWindow | undefined

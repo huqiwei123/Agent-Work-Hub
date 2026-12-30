@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import appTheme from '../packages/ui/app-theme.css?raw'
 import dialogs from '../packages/ui/dialog.css?raw'
 import scrollbars from '../packages/ui/scrollbars.css?raw'
+import { assistantEnabled } from '../packages/shared/assistantPolicy'
 import type { AppCall, AppInfo, Bounds } from '../packages/shared/model'
 import { forTurn, titlePageSize, type Connection, type NotebookQuery, type ReadingContent, type ReadingPreview, type Turn } from '../packages/shared/agent'
 import type { CollaborationDraft } from '../packages/shared/collaboration'
@@ -69,6 +70,10 @@ export class AppViews {
   entries = new Map<string, Entry>()
   private window: BrowserWindow
   private primary?: Pane
+  private assistant?: WebContentsView
+  private assistantHeight = 0
+  private assistantOffset = { x: 0, y: 0 }
+  private assistantFolded = false
   private secondary?: Pane
   private preview?: WebContentsView
   private dragging?: AbortController
@@ -84,17 +89,20 @@ export class AppViews {
       state => this.tell('browser', 'browser-state', state),
       login => void this.reviewLogin(login).catch(() => emit('error', '无法打开密码箱，未保存此次登录')),
       () => this.activatePane('browser'),
-      pages => emit('browser-pages', pages),
+      pages => {
+        this.placeAssistant()
+        emit('browser-pages', pages)
+      },
       (quote, open) => {
         const entry = this.entries.get('browser')
-        if (!entry?.info.builtin || !entry.info.enabled || !entry.info.assistant || !entry.view.getVisible()) return
+        if (!entry?.info.builtin || !assistantEnabled(entry.info) || !entry.view.getVisible()) return
         if (!open) return emit('browser-selection', quote)
         entry.window?.close()
         this.activatePane('browser')
         emit('browser-quote', quote)
         emit('action', { id: 'browser', type: 'assistant' })
       },
-      message => emit('error', message))
+      message => emit('error', message), () => assistantEnabled(this.entries.get('browser')?.info))
     const lock = () => {
       this.tell('vault', 'lock', null)
       this.tell('notebook', 'lock', null)
@@ -372,7 +380,7 @@ export class AppViews {
       } else if (type === 'countdown' && entry.info.widget?.type === 'countdown') {
         const state = readCountdown(data)
         if (state) emit('countdown', { id: entry.info.id, hash: entry.info.hash, state })
-      } else if (entry.info.builtin || (type === 'assistant' && entry.info.enabled && entry.info.assistant && entry.view.getVisible())) {
+      } else if (entry.info.builtin || (type === 'assistant' && assistantEnabled(entry.info) && entry.view.getVisible())) {
         // Side panels live in the workspace renderer. Return the view before dispatching their action.
         if (entry.window && ['assistant', 'reader-show-notes', 'notebook-show-annotations', 'feed-panel', 'feed-connect', 'feed-ai'].includes(type))
           entry.window.close()
@@ -436,7 +444,7 @@ export class AppViews {
   }
   readArticle(id: string, hash: string, preview: ReadingPreview, app: 'reader' | 'pdf') {
     const entry = this.active(app, hash)
-    if (!entry.info.builtin || !entry.info.assistant || !preview?.version) throw Error(app === 'pdf' ? '请先打开 PDF。' : '请先打开文章。')
+    if (!entry.info.builtin || !assistantEnabled(entry.info) || !preview?.version) throw Error(app === 'pdf' ? '请先打开 PDF。' : '请先打开文章。')
     entry.question?.finish()
     return new Promise<ReadingContent>((resolve, reject) => {
       const timer = setTimeout(() => entry.question?.finish(), 60000)
@@ -454,7 +462,7 @@ export class AppViews {
   }
   readNotebook(turn: Turn, preview: ReadingPreview, connection: Connection) {
     const entry = this.active('notebook', turn.appHash!)
-    if (!entry.info.builtin || !entry.info.assistant || !entry.info.permissions.includes('storage.read') || !preview?.version)
+    if (!entry.info.builtin || !assistantEnabled(entry.info) || !entry.info.permissions.includes('storage.read') || !preview?.version)
       throw Error('请先打开笔记、文件夹或全部文档。')
     const model = forTurn(connection, turn.model, turn.effort, turn.fast)
     if (entry.retrieval) entry.modelTasks?.get(entry.retrieval.id)?.abort()
@@ -512,7 +520,7 @@ export class AppViews {
     }
     return reply
   }
-  async confirmCollaboration(source: string, ticket: string, data: any) {
+  async confirmCollaboration(source: string, ticket: string, data: any, auto?: { revision?: string }) {
     const entry = this.entries.get(source)
     const offer = entry?.offers?.get(ticket)
     if (!entry || !offer) throw Error('协作草稿已失效，请重新提问。')
@@ -526,15 +534,15 @@ export class AppViews {
       if (data.hash !== hash || (name !== tool &&
           !(tool === 'plan_cancel_task' && ['plan_delete_task', 'plan_reopen_task'].includes(name))))
         throw Error('协作任务已变化。')
-      const rows = await this.request(schedule ? 'confirmSchedule' : 'confirmTask', data)
+      const rows = await this.request(schedule ? 'confirmSchedule' : 'confirmTask', data, { delegated: true, requested: tool, auto })
       this.tell(id, 'refresh', rows)
       return rows
     }
     if (data.tool !== tool) throw Error('协作工具已变化。')
-    return this.confirmTool(id, hash, data, entry)
+    return this.confirmTool(id, hash, data, entry, auto)
   }
-  async confirmTool(id: string, hash: string, call: AppCall & { turnId?: string }, source?: Entry) {
-    const action: AppCall = await this.request('confirmAppTool', id, hash, call, !!source)
+  async confirmTool(id: string, hash: string, call: AppCall & { turnId?: string }, source?: Entry, auto?: { revision?: string }) {
+    const action: AppCall = await this.request('confirmAppTool', id, hash, call, !!source, auto)
     if (source) {
       await this.open(id)
       if (this.active(source.info.id, source.info.hash) !== source) throw Error('来源应用已变化。')
@@ -676,6 +684,17 @@ export class AppViews {
       wc.close({ waitForBeforeUnload: false })
     }
   }
+  updateAssistant(info: AppInfo) {
+    for (const entry of this.entries.values()) {
+      if (entry.info.id === info.id) {
+        entry.info = info
+        entry.view.webContents.send('awh-assistant', assistantEnabled(info))
+        entry.offers?.clear()
+      } else {
+        for (const [ticket, offer] of entry.offers ?? []) if (offer.id === info.id) entry.offers!.delete(ticket)
+      }
+    }
+  }
   sync(apps: AppInfo[]) {
     for (const [key, { info }] of this.entries) {
       if (!apps.some((a) => a.enabled && a.id === key && a.hash === info.hash)) this.close(key)
@@ -745,6 +764,58 @@ export class AppViews {
     if (this.secondary?.id !== id || this.reading || this.entries.get(id)?.window) return
     this.emit('pane-focus', id)
   }
+  // The host renders its existing chat into this same-origin, transparent child.
+  // Native app views remain live underneath, including their selection and tools.
+  createAssistant(options: Electron.BrowserWindowConstructorOptions) {
+    this.closeAssistant()
+    const view = new WebContentsView(options)
+    this.assistant = view
+    view.setBackgroundColor('#00000000')
+    view.setVisible(false)
+    const wc = view.webContents
+    wc.setWindowOpenHandler(() => ({ action: 'deny' }))
+    wc.on('will-navigate', e => e.preventDefault())
+    wc.once('destroyed', () => {
+      if (this.assistant === view) this.assistant = undefined
+    })
+    this.window.contentView.addChildView(view)
+    return wc
+  }
+  closeAssistant() {
+    if (!this.assistant) return
+    const view = this.assistant
+    this.assistant = undefined
+    this.assistantHeight = 0
+    this.window.contentView.removeChildView(view)
+    view.webContents.close()
+  }
+  placeAssistant(height = this.assistantHeight, offset = this.assistantOffset, folded = this.assistantFolded) {
+    const view = this.assistant
+    if (!view || ![height, offset?.x, offset?.y].every(Number.isFinite)) return
+    this.assistantHeight = height
+    this.assistantOffset = offset
+    this.assistantFolded = folded
+    const pane = this.primary
+    if (height <= 0 || this.reading || !pane || !this.entries.get(pane.id)?.info.assistant) {
+      view.setVisible(false)
+      return
+    }
+    const { x, y, width, height: available } = pane.rect
+    const scale = this.window.webContents.getZoomFactor()
+    const fullWidth = Math.min(width, Math.round(744 * scale))
+    const w = folded ? Math.min(width, Math.round(56 * scale)) : fullWidth
+    const h = Math.min(available, Math.ceil(height * scale))
+    const root = this.window.contentView
+    if (root.children.at(-1) !== view) root.addChildView(view)
+    if (view.webContents.getZoomFactor() !== scale) view.webContents.setZoomFactor(scale)
+    // Keep the compact button over the leftmost control; release the rest of the native hit area.
+    const origin = Math.round((width - fullWidth) / 2 + (folded ? 15 * scale : 0))
+    const left = Math.min(width - w, Math.max(0, origin + Math.round(offset.x)))
+    const top = Math.min(available - h, Math.max(0, available - h + Math.round(offset.y)))
+    view.setBounds({ x: x + left, y: y + top, width: w, height: h })
+    view.setVisible(true)
+    return { x: left - origin, y: top - (available - h) }
+  }
   place(id: string, rect?: Bounds, other?: Pane) {
     this.primary = rect ? { id, rect } : undefined
     this.secondary = rect ? other : undefined
@@ -759,6 +830,7 @@ export class AppViews {
       this.layout(entry, this.reading ? undefined : pane?.rect)
     }
     this.fitReader()
+    this.placeAssistant()
   }
   private layout(entry: Entry, rect?: Bounds) {
     const { view, info } = entry
@@ -840,7 +912,7 @@ export class AppViews {
       if (path === '/styles.css') return new Response(css, { headers: { 'Content-Type': 'text/css' } })
       if (path === '/')
         return new Response(
-          `<!doctype html><html lang="zh-CN" data-awh-theme="${this.themeFor(info)}"${this.reduce ? ' data-awh-reduce' : ''}><meta charset="UTF-8">
+          `<!doctype html><html lang="zh-CN"${info.policy?.enabled === false ? ' data-awh-assistant-off' : ''} data-awh-theme="${this.themeFor(info)}"${this.reduce ? ' data-awh-reduce' : ''}><meta charset="UTF-8">
           <meta name="color-scheme" content="${office ? 'light' : 'light dark'}">
           <link rel="stylesheet" href="/styles.css"><style>${appTheme}\n${scrollbars}\n${feed ? dialogs : ''}</style>
           <body><div id="app"></div><script type="module" src="/main.js"></script></body></html>`,
@@ -861,7 +933,10 @@ export class AppViews {
     })
     const wc = view.webContents
     // A theme change can race the initial navigation, before the preload is listening.
-    wc.on('dom-ready', () => wc.send('awh-theme', this.themeFor(info), this.reduce))
+    wc.on('dom-ready', () => {
+      wc.send('awh-theme', this.themeFor(info), this.reduce)
+      if (info.assistant) wc.send('awh-assistant', assistantEnabled(this.entries.get(id)?.info))
+    })
     this.entries.set(id, { view, info, boardImages, ready: false, queue: [], lifetime })
     wc.setWindowOpenHandler(() => ({ action: 'deny' }))
     wc.on('will-navigate', (e) => e.preventDefault())

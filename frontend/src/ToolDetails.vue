@@ -4,43 +4,21 @@ import type { AppInfo } from '../../packages/shared/model'
 import type { toolDefinition } from '../../packages/shared/planActions'
 import I from '../../packages/ui/Icon.vue'
 import AssistantBadge from './AssistantBadge.vue'
+import JsonCode from './JsonCode.vue'
+import { parameters } from './toolParameters'
 import { appSource } from './store'
 
 const props = defineProps<{
   app: AppInfo
   tool: ReturnType<typeof toolDefinition>
   label?: string
-  delegatedOnly: boolean
-  directOnly?: boolean
+  scope: string
 }>()
 const emit = defineEmits<{ close: [] }>()
 const dialog = ref<HTMLDialogElement>()
 onMounted(() => dialog.value?.showModal())
 
-type Field = {
-  type: string
-  description?: string
-  minLength?: number
-  maxLength?: number
-  pattern?: string
-  enum?: string[]
-  minItems?: number
-  items?: ParametersSchema
-}
-type ParametersSchema = { properties: Record<string, Field>; required?: string[] }
-
-const fields = computed(() => {
-  const rows: { name: string; field: Field; required: boolean }[] = []
-  function visit(schema: ParametersSchema, prefix = '') {
-    for (const [key, field] of Object.entries(schema.properties)) {
-      const name = prefix + key
-      rows.push({ name, field, required: schema.required?.includes(key) ?? false })
-      if (field.items) visit(field.items, name + '[].')
-    }
-  }
-  visit(props.tool.parameters)
-  return rows
-})
+const fields = computed(() => parameters(props.tool.parameters))
 </script>
 
 <template>
@@ -62,7 +40,7 @@ const fields = computed(() => {
         <dt>专属助手</dt>
         <dd><AssistantBadge :app="app" :size="18" /></dd>
         <dt>调用范围</dt>
-        <dd>{{ delegatedOnly ? '仅跨应用协作' : directOnly ? '仅应用侧栏' : '应用侧栏、跨应用协作' }}</dd>
+        <dd>{{ scope }}</dd>
         <template v-if="'preview' in tool && tool.preview">
           <dt>预览方式</dt>
           <dd>思维导图（{{ tool.preview }}）</dd>
@@ -89,18 +67,19 @@ const fields = computed(() => {
       <p v-else>无需参数</p>
       <details>
         <summary>原始工具定义</summary>
-        <pre>{{ JSON.stringify(tool, null, 2) }}</pre>
+        <JsonCode :text="JSON.stringify(tool, null, 2)" numbered />
       </details>
     </div>
   </dialog>
 </template>
 
 <style scoped>
-.tool-details[open] { display: flex; flex-direction: column; width: min(600px, 92vw); gap: 16px; overflow: hidden }
+.tool-details[open] { display: flex; flex-direction: column; width: min(600px, 92vw); padding: 24px; gap: 16px; overflow: hidden }
+.between { display: flex; align-items: center; justify-content: space-between }
 .tool-details h2 { margin: 0; font-size: 19px }
 button { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px }
 button:hover { background: var(--tint) }
-.scroll { min-height: 0; user-select: text; overflow-wrap: anywhere; font-size: 14px; line-height: 1.65 }
+.scroll { scrollbar-width: none; min-height: 0; user-select: text; overflow-wrap: anywhere; font-size: 14px; line-height: 1.65 }
 .identity, .parameters dt { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline }
 .identity strong { font-size: 16px }
 code { font-size: 13px }
@@ -113,5 +92,5 @@ p, .parameters dd { white-space: pre-wrap; font-size: 13px }
 .parameters .required { color: var(--blue) }
 .parameters dd span + span { margin-left: 12px }
 summary { cursor: pointer; padding: 12px 0 2px; font-weight: 500 }
-pre { margin: 10px 0 0; padding: 14px; background: var(--paper); border-radius: 10px; font-size: 12px; white-space: pre-wrap }
+.json-code { margin-top: 10px; max-height: 36vh; border-radius: 10px; background: var(--paper) }
 </style>

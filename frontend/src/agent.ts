@@ -4,11 +4,12 @@ import { call, useHub } from './store'
 import { shareDefaults } from './preferences'
 import { schedule } from '../../packages/shared/schedule'
 import { dayKey, type AppCall, type AppInfo, type Item } from '../../packages/shared/model'
+import { assistantEnabled, requiresApproval, toolName } from '../../packages/shared/assistantPolicy'
 import { mentions } from '../../packages/shared/collaboration'
 import type { BrowserPages, BrowserQuestion, BrowserQuote } from '../../packages/shared/browser'
 import { attachmentImageLimit, chatInput } from '../../packages/shared/agent'
 import { activeReferences } from './noteReferences'
-import type { CollaborationPreview } from './CollaborationCard.vue'
+import { prepareProposals, type CollaborationPreview } from './collaborationActions'
 import { localPlan } from '../../packages/shared/localPlan'
 import { toolCommand } from './toolCommands'
 import { finishSteps, savedSteps, proposalState, type ToolState } from '../../packages/shared/chatActivity'
@@ -54,6 +55,8 @@ type Message = SavedMessage & {
   noteReply?: { action: AppCall & { turnId: string }; hash: string; version: string; open: boolean; written?: boolean }
   blankNote?: boolean
   appHash?: string
+  requested?: string
+  query?: { date?: string; keyword?: string }
   draft?: Item[]
   snapshot?: string
   change?: TaskChange
@@ -123,6 +126,8 @@ export const useAgent = defineStore('agent', () => {
     return s.connections.find((c) => c.id === id)?.model ?? ''
   }
   function session(app: string, connection: string, data?: Conversation): Session {
+    const preset = data ? undefined : s.find(app)?.policy?.model
+    if (preset) connection = preset.connection
     return reactive({
       id: crypto.randomUUID(),
       title: '',
@@ -133,8 +138,9 @@ export const useAgent = defineStore('agent', () => {
       connection,
       messages: [],
       ...data,
-      model: data?.model ?? defaultModel(connection),
-      fast: data ? data.fast : s.connections.find(c => c.id === connection)?.defaultFast,
+      model: data?.model ?? preset?.model ?? defaultModel(connection),
+      fast: data ? data.fast : preset ? preset.fast : s.connections.find(c => c.id === connection)?.defaultFast,
+      effort: data?.effort ?? preset?.effort,
       followsDefault: !data,
       running: '',
       text: '',
@@ -152,7 +158,7 @@ export const useAgent = defineStore('agent', () => {
   const selected = computed(() => (s.activeApp ? (side[s.active] ?? page.value) : page.value))
   const sidebar = computed(() => {
     const app = s.activeApp
-    if (app?.assistant && s.rightOpen && !s.page && !s.modal && selected.value.app === app.id) return app
+    if (app && assistantEnabled(app) && (s.rightOpen || s.floatingAssistant) && !s.page && !s.modal && selected.value.app === app.id) return app
   })
   const connection = computed(() => s.connections.find((c) => c.id === selected.value.connection))
   const tools = computed(() => sidebar.value ? toolsForApp(sidebar.value) : [])
@@ -168,6 +174,10 @@ export const useAgent = defineStore('agent', () => {
   const scope = () => 'awh:conversation:' + s.root
   const snapshot = () => JSON.stringify([s.find('plan')?.hash, dayKey(), s.items.plan, s.habits])
   function enter(chat: Session) {
+    if (s.floatingAssistant && chat.app === s.active && !scoped(chat.app)) {
+      side[s.active] = chat
+      return
+    }
     if (scoped(chat.app)) {
       if (reader.value && chat.app === s.active && chat.article === reading.value?.id) {
         side[s.active] = chat
@@ -209,7 +219,7 @@ export const useAgent = defineStore('agent', () => {
     if (chat.web) return Promise.resolve()
     const { id, title, pinned, archived, updated, app, article, connection, model, effort, fast } = chat
     const messages = chat.messages.map(
-      ({ ask, answer, images, noteResult, status, time, files, date, tool, toolText, toolState, steps, model, effort, fast, change, draft, appCall, quote, skill, sources, noteReferences }) => ({
+      ({ ask, answer, images, noteResult, status, time, files, date, tool, toolText, toolState, steps, model, effort, fast, change, draft, appCall, query, quote, skill, sources, noteReferences }) => ({
         ask,
         images,
         noteResult,
@@ -228,7 +238,7 @@ export const useAgent = defineStore('agent', () => {
         toolState: toolState === 'waiting' || toolState === 'running' ? 'expired' : toolState,
         steps: savedSteps(steps),
         status,
-        answer: change || draft?.length || appCall ? '未确认的草稿已失效，请重新生成。' : answer,
+        answer: change || draft?.length || appCall || query ? '未确认的草稿已失效，请重新生成。' : answer,
       })
     )
     return call('saveChat', plain({ id, title, pinned, archived, updated, app, article, connection, model, effort, fast, messages }))
@@ -308,6 +318,8 @@ export const useAgent = defineStore('agent', () => {
           const m = msg as Message
           delete m.change
           delete m.draft
+          delete m.query
+          delete m.proposals
           delete m.appCall
           delete m.noteReply
           delete m.pendingLayout
@@ -338,11 +350,21 @@ export const useAgent = defineStore('agent', () => {
   watch([() => s.active, () => reading.value?.id], ensureSide, { flush: 'sync' })
   for (const app of ['reader', 'pdf', 'notebook'])
     watch(() => s.tabs.includes(app), open => { if (!open) delete previews[app] })
+  watch(() => s.loaded.map(app => app.policy?.model), () => {
+    for (const chat of new Set([...Object.values(side), ...browserChats.values()])) {
+      if (chat.messages.length || !chat.followsDefault || chat.running) continue
+      const preset = s.find(chat.app)?.policy?.model
+      changeConnection(chat, preset?.connection ?? s.model.id)
+      chat.model = preset?.model ?? s.model.model
+      chat.effort = preset?.effort
+      chat.fast = preset ? preset.fast : s.model.defaultFast
+    }
+  })
   watch([() => s.model.id, () => s.model.model, () => s.model.defaultFast], ([id], [old]) => {
     if (!loaded.value) return
     if (id !== old) s.share = { ...shareDefaults }
     for (const chat of new Set([page.value, ...Object.values(side)])) {
-      if (chat.connection !== old || chat.running) continue
+      if (chat.connection !== old || chat.running || s.find(chat.app)?.policy?.model) continue
       if (!chat.messages.length && chat.followsDefault) {
         changeConnection(chat, id)
         chat.model = defaultModel(id)
@@ -393,13 +415,17 @@ export const useAgent = defineStore('agent', () => {
     }
   )
   watch(
-    () => s.loaded.filter(app => app.assistant).map(app => app.hash),
-    hashes => {
+    () => s.loaded.map(app => [app.hash, app.policyRevision]),
+    () => {
       for (const chat of list.value) {
         if (chat.running === 'saving') continue
-        for (const msg of chat.messages)
-          if (msg.appHash && !hashes.includes(msg.appHash))
+        const app = s.find(chat.app)
+        const names = app ? toolsForApp(app).map(toolName) : []
+        for (const msg of chat.messages) {
+          if (msg.noteReply && !names.includes('notebook_edit')) msg.noteReply = undefined
+          if (msg.appHash && (app?.hash !== msg.appHash || !names.includes(msg.requested ?? '')))
             void cancel(chat, msg, '应用或接入设置已变化，草稿已失效。')
+        }
       }
     }
   )
@@ -429,8 +455,9 @@ export const useAgent = defineStore('agent', () => {
   })
   function prepare(chat: Session, msg: Message, action: PlanAction | AppCall, app?: AppInfo) {
     const current = app && s.find(app.id)
-    if (!app || !current?.enabled || !current.assistant || current.hash !== app.hash)
+    if (!app || !current || !assistantEnabled(current) || current.hash !== app.hash || current.policyRevision !== app.policyRevision)
       throw Error('应用或接入设置已变化，请重新提问。')
+    msg.requested = 'tool' in action ? action.tool : action.name
     if ('tool' in action) {
       if (!toolsForApp(current).some(t => typeof t !== 'string' && t.name === action.tool))
         throw Error('应用工具不可用。')
@@ -456,9 +483,7 @@ export const useAgent = defineStore('agent', () => {
     chat.lastTaskId = undefined
     switch (action.name) {
       case 'plan_find_tasks': {
-        const found = findTasks(s.items.plan, action.args)
-        msg.answer = found.text
-        chat.lastTaskId = found.taskId
+        msg.query = action.args
         break
       }
       case 'plan_schedule_today':
@@ -472,7 +497,7 @@ export const useAgent = defineStore('agent', () => {
         msg.change = proposeChange(s.items.plan, action, app.hash, new Date(msg.time), lastTaskId)
         if (msg.change.operation) msg.tool = msg.change.operation.name
     }
-    if (msg.change || msg.draft?.length) msg.appHash = app.hash
+    if (msg.query || msg.change || msg.draft?.length) msg.appHash = app.hash
     msg.toolState = msg.appHash ? 'waiting' : 'done'
   }
   async function send(chat: Session, scheduleLocal = false) {
@@ -495,12 +520,14 @@ export const useAgent = defineStore('agent', () => {
     let fallback: PlanAction | undefined
     let requestedTool: string | undefined
     try {
-      const command = app && useTools ? toolCommand(input, app, tools.value, skill) : undefined
+      const routes = app ? mentions(input, s.loaded, app.id, true) : []
+      const command = app && input.includes('/') ? toolCommand(input, app, toolsForApp({ ...app, policy: undefined }), skill) : undefined
       requestedTool = command?.name
-      if (command && app && mentions(input, s.loaded, app.id).length)
+      if (command && !tools.value.some(t => toolName(t) === command.name)) throw Error('指定工具已停用，请重新选择。')
+      if (command && routes.length)
         throw Error('请分开发送当前应用的工具指令和跨应用协作请求。')
       if (scheduleLocal) fallback = { name: 'plan_schedule_today', args: {} }
-      else if (!chat.connection && plan && !hasFiles && !mentions(input, s.loaded, 'plan').length) {
+      else if (!chat.connection && plan && !hasFiles && !routes.length) {
         const text = command?.rest ?? input
         if (requestedTool === 'plan_schedule_today' && !text) fallback = { name: requestedTool, args: {} }
         else if (requestedTool === 'plan_find_tasks' && !text) fallback = { name: requestedTool, args: { date: dayKey() } }
@@ -577,10 +604,11 @@ export const useAgent = defineStore('agent', () => {
       }
       if (reply.model) msg.model = reply.model
       if (reply.proposals && 'text' in reply) {
-        msg.proposals = reply.proposals
+        msg.status = 'chat'
         msg.answer = reply.text
         msg.sources = reply.sources
-        msg.status = 'chat'
+        await prepareProposals(chat.app, reply.proposals, msg.steps)
+        msg.proposals = reply.proposals
         return
       }
       if ('action' in reply) {
@@ -616,7 +644,7 @@ export const useAgent = defineStore('agent', () => {
         msg.status = 'chat'
         msg.answer = reply.text
         msg.sources = reply.sources
-        if (app?.builtin && app.id === 'notebook' && preview && preview.count === undefined && (reply.text || reply.images?.length)) {
+        if (app?.builtin && app.id === 'notebook' && toolsForApp(app).some(t => toolName(t) === 'notebook_edit') && preview && preview.count === undefined && (reply.text || reply.images?.length)) {
           msg.blankNote = preview.blankNote
           msg.noteReply = {
             action: { tool: 'notebook_edit', turnId: id, args: {
@@ -645,7 +673,10 @@ export const useAgent = defineStore('agent', () => {
       msg.totalSeconds ??= Math.max(0, Math.floor((Date.now() - msg.time) / 1000))
       if (msg.steps) finishSteps(msg.steps, msg.status === 'error' ? 'failed' : 'cancelled')
       chat.running = ''
-      await save(chat)
+      // Only the fresh reply is eligible. Changing preferences never submits pending cards.
+      if (msg.appHash && app && msg.requested && !requiresApproval(app, msg.requested, msg.tool) &&
+          sidebar.value === app && chat === selected.value) await confirm(chat, msg, undefined, true)
+      else await save(chat)
     }
   }
   function stop(chat: Session) {
@@ -657,7 +688,7 @@ export const useAgent = defineStore('agent', () => {
     return call('stopChat', chat.running)
   }
   function cancel(chat: Session, msg: Message, answer: string) {
-    msg.change = msg.draft = undefined
+    msg.query = msg.change = msg.draft = undefined
     msg.pendingLayout = undefined
     msg.appCall = msg.appHash = undefined
     msg.toolState = 'cancelled'
@@ -699,15 +730,23 @@ export const useAgent = defineStore('agent', () => {
     } catch (e) { s.toast(errorText(e)) }
     finally { chat.running = '' }
   }
-  async function confirm(chat: Session, msg: Message, body?: string) {
+  async function confirm(chat: Session, msg: Message, body?: string, automatic = false) {
     const app = sidebar.value
     if (chat.running || !app || app.id !== chat.app || app.hash !== msg.appHash) return
-    if (!msg.appCall && !msg.change && !msg.draft?.length) return
+    if (!msg.query && !msg.appCall && !msg.change && !msg.draft?.length) return
+    if (!toolsForApp(app).some(t => toolName(t) === msg.requested)) return cancel(chat, msg, '工具已停用。')
+    const auto = automatic ? { revision: app.policyRevision } : undefined
+    const execution = { requested: msg.requested, auto }
     chat.running = 'saving'
     msg.toolState = 'running'
     msg.error = ''
     try {
-      if (msg.appCall) {
+      if (msg.query) {
+        const found = findTasks(s.items.plan, msg.query)
+        msg.answer = found.text
+        chat.lastTaskId = found.taskId
+        msg.query = undefined
+      } else if (msg.appCall) {
         const action = msg.appCall
         const layout = msg.pendingLayout
         msg.pendingLayout = undefined
@@ -716,7 +755,7 @@ export const useAgent = defineStore('agent', () => {
         msg.appHash = undefined
         msg.answer = '正在等待应用返回结果…'
         try {
-          const status: string = await call('confirmAppTool', app.id, app.hash, plain(action))
+          const status: string = await call('confirmAppTool', app.id, app.hash, plain(action), auto)
           if (layout && app.builtin && app.id === 'notebook') {
             // Keep the rendered document, never the executable tool call or input attachments.
             const draft = noteCommand(action, msg.blankNote)
@@ -731,7 +770,7 @@ export const useAgent = defineStore('agent', () => {
         }
       } else if (msg.change) {
         const tasks = ('tasks' in msg.change ? msg.change.tasks : [msg.change.fields]).map(taskFields)
-        s.items.plan = await call('confirmTask', plain(msg.change))
+        s.items.plan = await call('confirmTask', plain(msg.change), execution)
         chat.lastTaskId = tasks.length > 1 || msg.change.operation?.name === 'plan_delete_task'
           ? undefined : msg.change.original?.id ?? s.items.plan.at(-1)?.id
         s.date = msg.date = tasks[0].date
@@ -746,7 +785,7 @@ export const useAgent = defineStore('agent', () => {
         if (snapshot() !== msg.snapshot || !availableTools(s.find('plan')).includes('plan_schedule_today'))
           return cancel(chat, msg, '任务已变化，请重新生成。')
         const change = { hash: s.find('plan')?.hash, day: s.today, before: s.items.plan, draft: msg.draft }
-        s.items.plan = await call('confirmSchedule', plain(change))
+        s.items.plan = await call('confirmSchedule', plain(change), execution)
         s.date = msg.date = s.today
         msg.answer = '已在工作规划中更新 ' + change.draft.length + ' 项任务的时间。'
         msg.draft = undefined
@@ -757,6 +796,12 @@ export const useAgent = defineStore('agent', () => {
     } catch (e) {
       if (msg.appHash) msg.toolState = 'failed'
       msg.error = errorText(e)
+      if (automatic) {
+        msg.status = 'error'
+        msg.answer = msg.error
+        msg.appHash = msg.query = msg.change = msg.draft = undefined
+        await save(chat)
+      }
     } finally {
       chat.running = ''
     }

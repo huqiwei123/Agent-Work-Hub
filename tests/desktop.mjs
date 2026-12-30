@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { createServer } from 'node:http'
 import { week } from '../packages/shared/model.ts'
+import { layoutInstruction } from '../packages/shared/chatLayout.ts'
 const require = createRequire(import.meta.url)
 const otherApps = ['灵感收集', '信息订阅', '灵感白板', '项目管理', '开发工具箱', '个人记账', 'X 订阅', '浏览器', '网页收藏', '密码箱',
   '每日周报', '健身计划', '番茄时钟', 'XMind', 'PDF', 'Word', 'Excel']
@@ -426,7 +427,7 @@ async function verifyModelPreferences() {
     await address.fill(url)
     await saveAndExit()
     const first = await send(1)
-    const role = JSON.parse(readFileSync('apps/plan/manifest.json', 'utf8')).assistantPrompt
+    const role = JSON.parse(readFileSync('apps/plan/manifest.json', 'utf8')).assistantPrompt + '\n' + layoutInstruction
     const context = first[0].content.split('\n').at(-1)
     assert.match(context, /^当前页面为工作规划，本地日期为\d{4}-\d\d-\d\d/)
     assert.deepEqual(first, [

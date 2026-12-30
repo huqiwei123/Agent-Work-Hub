@@ -64,7 +64,3 @@ figcaption[data-align=right], #notebook-print [data-align=right] figcaption { te
 .diagram-width output { min-width: 4ch; text-align: right }
 .source-preview { max-height: 32vh; overflow: auto; text-align: center; padding: 8px }
 .source-preview img { max-height: 30vh }
-@container (min-width: 603px) and (max-width: 760px) {
-  .format-bar button { width: 27px }
-  .format-bar i { display: none }
-}

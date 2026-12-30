@@ -434,6 +434,7 @@ async function runCli(
           const efforts = Array.isArray(levels) ? apiEfforts.filter(e => levels.some(l => l?.reasoningEffort === e)) : []
           models.push({
             id: row.model, label: row.displayName || row.model, isDefault: !!row.isDefault,
+            ...(typeof row.description === 'string' && { description: row.description }),
             ...(fast && { fast: true }),
             ...(efforts.length && { efforts }),
             ...(efforts.includes(row.defaultReasoningEffort) && { defaultEffort: row.defaultReasoningEffort }),
@@ -565,7 +566,8 @@ async function runCli(
           if (typeof row.value !== 'string' || !row.value || row.value === 'default') continue
           const levels = row.supportedEffortLevels
           const efforts = row.supportsEffort !== false && Array.isArray(levels) ? claudeEfforts.filter(e => levels.includes(e)) : []
-          models.push({ id: row.value, label: row.displayName || row.value, isDefault: false, ...(efforts.length && { efforts }) })
+          models.push({ id: row.value, label: row.displayName || row.value, isDefault: false,
+            ...(typeof row.description === 'string' && { description: row.description }), ...(efforts.length && { efforts }) })
         }
         return finish()
       }

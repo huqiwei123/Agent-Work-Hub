@@ -53,7 +53,7 @@ function apply(key: string, color?: string) {
 </template>
 
 <style scoped>
-.colors { position-area: top; position-try-fallbacks: flip-block; inset: auto; margin: 8px; padding: 12px; width: min(312px, 95vw) }
+.colors { position-area: left; position-try-fallbacks: flip-inline, top, bottom; inset: auto; margin: 8px; padding: 12px; width: min(312px, 95vw) }
 .colors > div + div { margin-top: 12px }
 .colors small { font-weight: 550; color: var(--muted) }
 .colors .r { gap: 2px; margin-top: 5px; justify-content: space-between; flex-wrap: wrap }

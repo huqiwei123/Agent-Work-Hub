@@ -1,17 +1,20 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useId, watch } from 'vue'
-import { Gauge, Zap } from 'lucide-vue-next'
+import { ChevronLeft, Gauge, Zap } from 'lucide-vue-next'
 import { apiEfforts, apiFastModel, apiModels, effortLabels, providerName, type CliModel, type Connection, type Effort } from '../../packages/shared/agent'
+import ProviderMark from './ProviderMark.vue'
 import I from '../../packages/ui/Icon.vue'
 import { useHub } from './store'
 import { errorText, useAgent } from './agent'
 
 const props = defineProps<{
   compact?: boolean
+  floating?: boolean
   session?: { connection: string; model: string; effort?: Effort; fast?: boolean; running: string | boolean; messages: unknown[] }
   config?: { connection: Connection; models: CliModel[]; loading: boolean; error: string }
 }>()
 const emit = defineEmits<{ choose: [id: string, model: string, effort?: Effort, fast?: boolean]; refresh: [] }>()
+const sheet = defineModel<string>('sheet')
 const a = useAgent()
 const s = useHub()
 const chat = computed(() => {
@@ -23,6 +26,7 @@ const started = computed(() => !!chat.value.messages.length)
 const current = computed(() => props.config?.connection ?? s.connections.find(c => c.id === chat.value.connection))
 const providers = computed(() => props.config || started.value ? (current.value ? [current.value] : []) : s.connections)
 const label = computed(() => {
+  if (props.floating && selected.value?.label) return selected.value.label
   if (props.config) return selected.value?.label && chat.value.model ? selected.value.label : chat.value.model || '自动选择'
   if (current.value && (props.compact || props.session)) return chat.value.model || '自动选择'
   if (!started.value && !chat.value.connection && !a.canSchedule) return '选择模型'
@@ -80,25 +84,38 @@ async function browse(c?: Connection, refresh = false) {
     if (version === request) loading.value = false
   }
 }
-const options = computed(() => {
+const options = computed<CliModel[]>(() => {
   const c = preview.value
   if (!c || c.kind === 'api') return models.value
-  const rows = [{ id: '', label: '自动选择' }, ...(props.config?.models ?? models.value)]
-  if (c.model && !rows.some((m) => m.id === c.model)) rows.push({ id: c.model, label: c.model })
+  const rows: CliModel[] = [{ id: '', label: '自动选择', isDefault: false }, ...(props.config?.models ?? models.value)]
+  if (c.model && !rows.some((m) => m.id === c.model)) rows.push({ id: c.model, label: c.model, isDefault: false })
   return rows
 })
-function open(event: ToggleEvent) {
-  if (event.newState !== 'open') return
+function open(event?: ToggleEvent) {
+  if (event && event.newState !== 'open') return
   const fallback = !started.value && s.model.id ? s.model : undefined
-  void browse(current.value ?? fallback)
+  void browse(current.value ?? fallback ?? (props.floating ? providers.value[0] : undefined))
   nextTick(() => {
     const active = panel.value?.querySelector<HTMLElement>(started.value ? '.models [aria-pressed="true"]' : '.providers [aria-pressed="true"]')
     const target = active ?? panel.value?.querySelector<HTMLElement>('button:enabled') ?? panel.value
     target?.focus()
   })
 }
+const levels = computed<(Effort | '')[]>(() => selected.value?.defaultEffort ? efforts.value : ['', ...efforts.value])
+const levelIndex = computed(() => Math.max(0, levels.value.indexOf(effort.value || selected.value?.defaultEffort || '')))
+const strength = computed(() => {
+  const name = effort.value || selected.value?.defaultEffort
+  return name ? name[0].toUpperCase() + name.slice(1) : '默认'
+})
+function toggleSheet() {
+  if (sheet.value === 'models' || sheet.value === 'effort') sheet.value = ''
+  else if (current.value && (efforts.value.length || supportsFast.value || chat.value.fast)) sheet.value = 'effort'
+  else sheet.value = 'models'
+}
+watch(sheet, value => { if (value === 'models') open() })
 function choose(connection: string, model: string, level?: Effort, fast?: boolean) {
-  panel.value?.hidePopover()
+  if (!props.floating) panel.value?.hidePopover()
+  else if (sheet.value === 'models') sheet.value = ''
   if (chat.value.running || (started.value && chat.value.connection !== connection)) return
   if (props.session || props.config) return emit('choose', connection, model, level, fast)
   return a.selectModel(connection, model, level, fast)
@@ -129,7 +146,29 @@ function move(event: KeyboardEvent) {
 }
 </script>
 <template>
+  <template v-if="floating">
+    <button type="button" class="float-model r" aria-label="选择提供商和模型" :title="a.modelLabel(chat)"
+      :disabled="!!chat.running || (started && !current)" :aria-expanded="sheet === 'models' || sheet === 'effort'" @click="toggleSheet">
+      <ProviderMark :connection="current" />
+      <span class="cut">{{ label }}</span>
+      <span v-if="efforts.length">{{ strength }}</span>
+      <Zap v-if="supportsFast || chat.fast" :size="12" :class="{ powered: chat.fast }" fill="currentColor" />
+    </button>
+    <div v-if="sheet === 'effort'" class="float-strength">
+      <div class="r">
+        <button type="button" title="选择模型" @click="sheet = 'models'"><ChevronLeft :size="17" /></button>
+        <div class="sp cut"><strong>{{ efforts.length ? strength : '快速模式' }}</strong><small class="cut">{{ label }}</small></div>
+        <button type="button" :title="speedTitle" :aria-pressed="!!chat.fast" :disabled="!supportsFast && !chat.fast" @click="toggleFast">
+          <Zap :size="16" :class="{ powered: chat.fast }" fill="currentColor" />
+        </button>
+      </div>
+      <input v-if="levels.length > 1" type="range" min="0" :max="levels.length - 1" :value="levelIndex"
+        aria-label="推理强度" :aria-valuetext="strength" :style="{ '--progress': 100 * levelIndex / (levels.length - 1) + '%', '--steps': levels.length }"
+        @input="effort = levels[($event.target as HTMLInputElement).valueAsNumber]" />
+    </div>
+  </template>
   <button
+    v-else
     class="picker r"
     type="button"
     :class="{ configured: config }"
@@ -142,19 +181,20 @@ function move(event: KeyboardEvent) {
     ><I name="down" :size="13" />
   </button>
   <div
+    v-if="!floating || sheet === 'models'"
     :id="id"
     ref="panel"
-    popover="auto"
+    :popover="floating ? undefined : 'auto'"
     tabindex="-1"
     class="menu-panel model-menu"
-    :class="{ compact, configured: config }"
+    :class="{ compact, configured: config, 'float-models': floating }"
     @toggle="open"
     @keydown="move"
-    @keydown.esc.stop
+    @keydown.esc.stop="floating && (sheet = '')"
   >
     <div class="columns">
       <div class="column providers scroll">
-        <div class="heading">提供商</div>
+        <div v-if="!floating" class="heading">提供商</div>
         <p v-if="compact && !s.connections.length && !a.canSchedule">请先在「设置 → 模型连接」中配置模型。</p>
         <button
           v-for="row in providers"
@@ -165,15 +205,16 @@ function move(event: KeyboardEvent) {
           :title="row.name || providerName[row.kind]"
           @click="browse(row)"
         >
-          <I :name="row.kind === 'claude' ? 'spark' : row.kind === 'codex' ? 'code' : 'device'" :size="17" />
-          <span class="sp cut">
+          <ProviderMark v-if="floating" :connection="row" />
+          <I v-else :name="row.kind === 'claude' ? 'spark' : row.kind === 'codex' ? 'code' : 'device'" :size="17" />
+          <span v-if="!floating" class="sp cut">
             <span>{{ row.name || providerName[row.kind] }}</span>
             <small v-if="row.name && row.name !== providerName[row.kind]" class="cut">{{ providerName[row.kind] }}</small>
           </span>
-          <I v-if="preview?.id === row.id" name="right" :size="15" />
+          <I v-if="!floating && preview?.id === row.id" name="right" :size="15" />
         </button>
-        <p v-if="started && current" class="muted">新建对话可更换提供商</p>
-        <button v-if="!config && !session && !started && a.canSchedule" type="button" class="option r" @click="choose('', '')">
+        <p v-if="!floating && started && current" class="muted">新建对话可更换提供商</p>
+        <button v-if="!config && !session && !started && a.canSchedule" type="button" class="option r" :title="floating ? '本地助手' : undefined" @click="choose('', '')">
           <I name="bot" :size="17" />本地助手<I
             v-if="!chat.connection"
             name="check"
@@ -204,8 +245,8 @@ function move(event: KeyboardEvent) {
           :aria-pressed="chat.connection === preview.id && chat.model === m.id"
           @click="pickModel(preview.id, m.id)"
         >
-          <span class="sp cut">{{ m.label }}</span>
-          <small v-if="m.id === preview.model">默认</small>
+          <span class="sp cut">{{ m.label }}<small v-if="floating" class="cut">{{ m.description || (m.id && m.id !== m.label ? m.id : preview.name) }}{{ m.id === preview.model ? ' · 默认' : '' }}</small></span>
+          <small v-if="!floating && m.id === preview.model">默认</small>
           <I
             v-if="chat.connection === preview.id && chat.model === m.id"
             name="check"
@@ -220,11 +261,11 @@ function move(event: KeyboardEvent) {
     </div>
     <button v-if="!compact && !config" type="button" class="r" @click="s.show('model')"><I name="settings" :size="16" />管理连接</button>
   </div>
-  <button v-if="current && (supportsFast || chat.fast)" type="button" class="quick r"
+  <button v-if="!floating && current && (supportsFast || chat.fast)" type="button" class="quick r"
     :title="speedTitle" :aria-pressed="!!chat.fast" :disabled="!!chat.running" @click="toggleFast">
     <Zap :size="16" aria-hidden="true" />{{ config ? '新对话快速模式' : '快速模式' }}
   </button>
-  <label v-if="!config && current && (efforts.length || effort)" class="effort r"
+  <label v-if="!floating && !config && current && (efforts.length || effort)" class="effort r"
     :title="current.kind === 'api' ? '推理强度 · 需接口支持 reasoning_effort' : '推理强度'">
     <Gauge v-if="compact || session" :size="15" aria-hidden="true" />
     <span v-else>强度</span>

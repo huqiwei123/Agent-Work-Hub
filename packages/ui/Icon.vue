@@ -29,6 +29,7 @@ const icons: Record<string, string> = {
   panel: '<rect x="2.7" y="4" width="18.6" height="16" rx="2.5"/><path d="M9 4v16"/>',
   calendar:
     '<rect x="3" y="4.5" width="18" height="16.5" rx="2.5"/><path d="M3 9.5h18M7.5 3v3.5m9-3.5V3M8 14h.1M12 14h.1M16 14h.1M8 17.5h.1M12 17.5h.1"/>',
+  agents: '<rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/><path d="M7 11v4q0 2 2 2h4"/>',
   bot: '<rect x="3" y="6.8" width="18" height="13.5" rx="4.5"/><path d="M12 6.5V3M10 3h2m-4 9v2m8-2v2M1 12v3m22-3v3"/>',
   folder:
     '<path d="M2.3 6a2 2 0 0 1 2-2h5l2.3 2.7h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H4.3a2 2 0 0 1-2-2Z"/><path d="M2.4 10h19.1"/>',

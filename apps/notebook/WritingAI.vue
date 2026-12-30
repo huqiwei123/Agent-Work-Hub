@@ -6,7 +6,7 @@ import { Plugin, TextSelection, type Transaction } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { closeHistory } from '@tiptap/pm/history'
 import {
-  ArrowDownToLine, ChevronDown, ChevronRight, Copy, Languages, LoaderCircle, MessageCircle,
+  ArrowDownToLine, ChevronLeft, Copy, Languages, LoaderCircle, MessageCircle,
   LayoutTemplate, PenLine, RefreshCw, Sparkles, Square, TextCursorInput, WandSparkles, Workflow, X,
 } from 'lucide-vue-next'
 import { writeClipboard } from '../../packages/sdk/clipboard'
@@ -260,7 +260,7 @@ async function apply(replace: boolean) {
     :aria-label="pending ? '停止补全' : 'AI 写作'"
     :title="pending ? '停止补全' : 'AI 写作'" @click="toggle">
     <template v-if="pending"><LoaderCircle class="spinning" :size="16" /><Square :size="11" /></template>
-    <template v-else><Sparkles :size="16" />AI<ChevronDown :size="12" /></template>
+    <Sparkles v-else :size="18" />
   </button>
   <button :title="smartLayout" :aria-label="smartLayout" aria-haspopup="dialog" @click="start(smartLayout)">
     <LayoutTemplate :size="17" />
@@ -273,7 +273,7 @@ async function apply(replace: boolean) {
         :aria-haspopup="name in writingGroups ? 'menu' : undefined" @mouseenter="select(i)" @click="choose(i)">
         <component :is="icons[i]" :size="16" /><span class="sp">{{ name }}</span>
         <small v-if="name === complete" aria-hidden="true">{{ shortcut }}</small>
-        <ChevronRight v-if="name in writingGroups" :size="14" />
+        <ChevronLeft v-if="name in writingGroups" :size="14" />
       </button>
       <div v-if="group" class="ai-sub menu-panel" role="menu" :aria-label="actions[row]">
         <button v-for="(name, i) in group" :key="name" role="menuitem" :class="{ current: child === i }"
@@ -332,10 +332,11 @@ async function apply(replace: boolean) {
 
 <style>
 .format-bar .ai-trigger {
-  display: flex; justify-content: center; align-items: center; width: 68px; gap: 4px;
-  color: light-dark(#6653cd, #c1b3ff); font: 650 14px system-ui; anchor-name: --writing-ai;
+  position: relative;
+  color: light-dark(#6653cd, #c1b3ff); anchor-name: --writing-ai;
   background: linear-gradient(115deg, #8872fa20, #539aff12);
 }
+.ai-trigger .spinning { position: absolute }
 .format-bar .ai-trigger:is(:hover,[aria-expanded=true]) { background: #907aea30; color: light-dark(#5642cc, #dacfff) }
 .ai-menu, .ai-sub {
   background: color-mix(in srgb, var(--paper) 94%, transparent);
@@ -344,9 +345,10 @@ async function apply(replace: boolean) {
 }
 .ai-menu {
   position: fixed; z-index: 20; width: 226px; position-anchor: --writing-ai;
-  left: clamp(8px, anchor(left), max(8px, 100vw - 424px)); bottom: calc(anchor(top) + 12px);
+  right: clamp(8px, 100vw - anchor(left) + 14px, max(8px, 100vw - 424px));
+  top: clamp(8px, anchor(top) - 7px, max(8px, 100vh - 400px));
 }
-.ai-menu::after { content: ''; position: absolute; left: 100%; top: 0; bottom: 0; width: 6px }
+.ai-menu::after { content: ''; position: absolute; right: 100%; top: 0; bottom: 0; width: 6px }
 .ai-menu .current { background: var(--menu-hover) }
 .ai-menu svg { color: var(--muted) }
 .ai-menu > button:first-child svg, .ai-menu .current svg, .ai-heading > svg { color: light-dark(#7157d9, #b8a6ff) }
@@ -354,10 +356,9 @@ async function apply(replace: boolean) {
 .ai-menu > button:is(:first-child,:nth-child(5))::after {
   content: ''; position: absolute; height: 1px; bottom: -5px; left: 8px; right: 8px; background: var(--border);
 }
-.ai-menu > button:nth-child(2).current ~ .ai-sub { bottom: 45px }
 .ai-menu small { font-size: 11px }
 .ai-sub {
-  position: absolute; width: min(182px, 100vw - 248px); left: calc(100% + 5px); bottom: -1px;
+  position: absolute; width: min(182px, 100vw - 248px); right: calc(100% + 5px); top: -1px;
   background: var(--paper);
   max-height: min(389px, 100vh - 96px); overflow-y: auto; overscroll-behavior: contain;
 }

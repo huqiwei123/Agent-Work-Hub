@@ -141,21 +141,26 @@ async function reply(c: Connection, text: string, options: {
     // A one-turn tool selection must not change the conversation's normal CLI role.
     const normalProtocol = !requested ? protocol : planMode ? planInstructions(available) : appInstructions(available)
     const signature = createHash('sha256').update(JSON.stringify([
-      c.id, instructions, ...(appRole ? [turn?.active, turn?.appHash, appRole, normalProtocol] : []),
+      c.id, instructions, ...(appRole ? [turn?.active, turn?.appHash, appRole, normalProtocol, available] : []),
     ])).digest('hex')
     const source = turn?.active ?? (feedHash ? feedId : 'bot')
     const question = turn?.input ?? options.feedQuestion ?? ''
     const history = turn?.history ?? options.feedHistory ?? []
     if (report && source !== 'bot' && question.includes('@')) {
-      const routes = mentions(question, [...ws.bundles.values()].map(b => b.info), source)
+      const routes = mentions(question, [...ws.bundles.values()].map(b => b.info), source, true)
       if (routes.length) {
         if (requested) throw Error('请分开发送当前应用的工具指令和跨应用协作请求。')
+        const origin = ws.app(source).info
+        const revision = origin.policyRevision
         const result = await collaborate({
-          connection: c, source: ws.app(source).info, routes, input: question, prompt, images,
+          connection: c, source: origin, routes, input: question, prompt, images,
           history, cwd: cliFolder, signal: controller.signal, report, skill,
           context: app => app.id === source ? ws.assistantContext(source, turn?.appHash ?? feedHash)
             : ws.assistantContext(app.id, app.hash, true),
         })
+        const active = ws.app(source).info
+        if (active.hash !== origin.hash || active.policyRevision !== revision)
+          throw Error('发起协作的应用或助手设置已变化，请重新提问。')
         // The next regular turn resumes from saved Q&A, never from the last guest's CLI role.
         for (const proposal of result.proposals)
           if (proposal.id === 'notebook' && 'tool' in proposal.action) bindNotePictures(proposal.action, images)
@@ -185,7 +190,7 @@ async function reply(c: Connection, text: string, options: {
     const noteTools = notebook && tools.length > 0
     const cliRole = noteTools ? [
       role,
-      '笔记工具由 AWH 在用户确认后执行。你只以纯文本 JSON 提交草稿，不调用 CLI 工具。正文内的换行需按 JSON 字符串规则转义。',
+      '笔记工具由 AWH 按用户的审批设置执行。你只以纯文本 JSON 提交草稿，不调用 CLI 工具。正文内的换行需按 JSON 字符串规则转义。',
       protocol,
     ].join('\n') : role
     const mode = noteTools ? '请按笔记助手约定处理本轮请求。' :
@@ -395,6 +400,8 @@ function handle(action: string, args: any[]) {
       return studio.publish(id, data, extra)
     case 'workshopRestore':
       return studio.restore(id, data)
+    case 'saveAssistant':
+      return ws.saveAssistant(id, data, extra, args[3])
     case 'localOptions':
       return ws.localOptions(id, data, extra)
     case 'importApp':
@@ -424,11 +431,15 @@ function handle(action: string, args: any[]) {
     case 'put':
       return ws.storage(id, true, data)
     case 'confirmAppTool':
+      ws.checkExecution(id, extra.tool, extra.tool, args[3] === true, args[4])
       return ws.confirmAppTool(id, data, extra, args[3] === true)
     case 'confirmTask':
-      return ws.confirmTask(id)
-    case 'confirmSchedule':
-      return ws.confirmSchedule(id)
+    case 'confirmSchedule': {
+      const tool = action === 'confirmSchedule' ? 'plan_schedule_today' : id.tasks ? 'plan_create_tasks' :
+        id.operation?.name ?? (id.original ? 'plan_update_task' : 'plan_create_task')
+      ws.checkExecution('plan', data?.requested ?? tool, tool, !!data?.delegated, data?.auto)
+      return action === 'confirmTask' ? ws.confirmTask(id, !!data?.delegated) : ws.confirmSchedule(id, !!data?.delegated)
+    }
     case 'settings':
       return ws.settings(id)
     case 'widgets':

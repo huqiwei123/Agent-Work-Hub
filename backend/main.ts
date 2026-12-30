@@ -189,7 +189,10 @@ async function start() {
     feed.reset()
     void request('cancelAll').catch(() => {}).finally(() => setTimeout(() => service.kill(), 600))
   })
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  win.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    if (url !== 'about:blank' || frameName !== 'awh-assistant') return { action: 'deny' }
+    return { action: 'allow', createWindow: options => views.createAssistant(options) }
+  })
   win.webContents.on('will-navigate', (e) => {
     if (!devURL || e.url !== new URL(devURL).href) e.preventDefault()
   })
@@ -197,6 +200,7 @@ async function start() {
   win.webContents.on('did-start-navigation', (event) => {
     if (!event.isMainFrame || event.isSameDocument) return
     backup = undefined
+    views.closeAssistant()
     views.tabDrag(false)
     feed.reset()
     connections.reset()
@@ -329,6 +333,8 @@ async function start() {
         return
       case 'place':
         return views.place(id, data, value)
+      case 'floatingAssistant':
+        return views.placeAssistant(id, data, value)
       case 'tabDrag':
         return views.tabDrag(id === true)
       case 'splitPreview':
@@ -348,11 +354,11 @@ async function start() {
       case 'close':
         return views.close(id)
       case 'tell':
-        if (data === 'assistant-tool') throw Error('应用工具需要用户确认。')
+        if (data === 'assistant-tool') throw Error('应用工具须经宿主校验。')
         return views.tell(id, data, value)
       case 'feedChat': {
         const info = views.entries.get(feedId)?.info
-        if (!info?.assistant || !isFeed(info)) throw Error('X 订阅助手已停用')
+        if (!info?.assistant || info.policy?.enabled === false || !isFeed(info)) throw Error('X 订阅助手已停用')
         return views.offer(feedId, info.hash, await request(action, connections.resolve(id), data, info.hash, value))
       }
       case 'feedTranslate':
@@ -453,6 +459,11 @@ async function start() {
         syncViews(result.catalog.apps)
         return result
       }
+      case 'saveAssistant': {
+        const info = await request(action, ...args)
+        views.updateAssistant(info)
+        return info
+      }
       case 'localOptions': {
         const values = await request(action, ...args)
         if (value) views.tell(id, 'app-settings', values)
@@ -468,7 +479,7 @@ async function start() {
         if (typeof id !== 'string') throw Error('请选择已保存的连接')
         if (action === 'assistant' && data.active === 'browser') {
           const { info } = views.active('browser', data.appHash)
-          if (!info.builtin || !info.enabled || !info.assistant) throw Error('浏览器助手已停用')
+          if (!info.builtin || !info.enabled || !info.assistant || info.policy?.enabled === false) throw Error('浏览器助手已停用')
           data.reading = await views.browser.read(value)
         }
         if (action === 'assistant' && data.active === 'notebook') {
@@ -515,13 +526,13 @@ async function start() {
       case 'deleteChat':
         return request(action, ...args)
       case 'confirmCollaboration':
-        return views.confirmCollaboration(id, data, value)
+        return views.confirmCollaboration(id, data, value, args[3])
       case 'confirmAppTool':
-        return views.confirmTool(id, data, value)
+        return views.confirmTool(id, data, value, undefined, args[3])
       case 'confirmSchedule':
       case 'confirmTask': {
         views.active('plan', id.hash)
-        const rows = await request(action, id)
+        const rows = await request(action, id, { requested: data?.requested, auto: data?.auto })
         views.tell('plan', 'refresh', rows)
         views.tell('plan', 'show-date', action === 'confirmTask' ? (id.tasks?.[0] ?? id.fields).date : id.day)
         return rows

@@ -332,14 +332,14 @@ async function documentFind() {
   await reopened.press('Escape')
 
   // Read further down without moving the caret in the first paragraph.
-  await body().locator('p:first-child').click()
-  await view.keyboard.press('Home')
+  const start = () => body().locator('p:first-child').click({ position: { x: 1, y: 10 } })
+  await start()
   const timestamp = await currentEditTime()
-  await view.keyboard.press('Shift+End')
-  assert.equal(await view.evaluate(() => getSelection().toString().length), 5)
+  for (const _ of '第一座航标') await view.keyboard.press('Shift+ArrowRight')
+  assert.equal(await view.evaluate(() => getSelection().toString()), '第一座航标')
   assert.equal(await view.locator('.note-stats').count(), 0)
   assert.equal(await currentEditTime(), timestamp)
-  await view.keyboard.press('Home')
+  await start()
   assert.ok(await view.evaluate(() => getSelection().isCollapsed))
   await view.keyboard.press('ArrowRight')
   await view.locator('.page-scroll').evaluate(el => { el.scrollTop = 420 })
@@ -350,6 +350,7 @@ async function documentFind() {
       && selection.isCollapsed && selection.focusOffset === 1
       && document.querySelector('.tiptap p').contains(selection.focusNode)
   })
+  await checkPosition()
   await button(view.locator('.library'), '全部文档').click()
   await view.locator('.preview').filter({ hasText: '灯塔手记' }).click()
   await checkPosition()
@@ -402,7 +403,9 @@ async function splitReading() {
   const outline = page.getByRole('tabpanel', { name: '大纲' })
   await page.getByRole('tab', { name: '大纲' }).click()
   await outline.getByText('海边散步').waitFor()
+  await click('展开侧栏')
   assert.equal(await view.locator('.recent button').first().innerText(), '海边散步')
+  await click('收起侧栏')
   assert.equal(await title().count(), 2)
   assert.equal(await title().first().inputValue(), '山间漫步')
   const divider = view.getByRole('separator', { name: '调整并排宽度' })
@@ -673,6 +676,8 @@ async function nestedFolders() {
   await view.mouse.move(last.x + 64, last.y + 16, { steps: 6 })
   await view.mouse.up()
   assert.equal(await tree().locator('.note-picked').count(), 2)
+  // Keep the drop target away from the sidebar's auto-scroll area.
+  await folder('其他').evaluate(el => el.scrollIntoView({ block: 'center' }))
   await novels.last().dragTo(folder('其他'))
   assert.equal(await novels.count(), 0)
   assert.equal(await title().inputValue(), '小说草稿')
@@ -1178,6 +1183,16 @@ async function writingAI() {
   const option = name => view.getByRole('menuitem', { name, exact: true })
   const result = view.getByLabel('AI 结果')
   const ghost = view.locator('.ai-ghost')
+  const toolbar = view.getByRole('toolbar', { name: '格式' })
+  const first = await ai.boundingBox()
+  const last = await toolbar.getByTitle('重做').boundingBox()
+  assert.ok(first.x === last.x && first.y < last.y && first.x > await view.evaluate(() => innerWidth / 2))
+  await view.keyboard.press('Shift+ArrowLeft')
+  await click('收起格式工具条')
+  assert.ok(await ai.isHidden())
+  await click('展开格式工具条')
+  assert.equal(await view.evaluate(() => getSelection().toString()), source.at(-1))
+  await view.keyboard.press('ArrowRight')
   await ai.click()
   await option('编辑').hover()
   await shot('ai-menu')
@@ -1911,8 +1926,9 @@ async function noteCalendar() {
   await view.evaluate(async () => {
     const notes = [
       { id: 'daily-1', title: '闰日', day: '2024-02-29', createdDay: '2024-02-29', editDays: ['2024-03-03'] },
-      { id: 'old-1', title: '旧笔记' },
-      { id: 'trash-1', title: '丢弃', deleted: true },
+      { id: 'old-1', title: '旧笔记', createdDay: '2024-02-29' },
+      { id: 'legacy-1', title: '无创建日期' },
+      { id: 'trash-1', title: '丢弃', createdDay: '2024-02-29', deleted: true },
     ].map(n => ({ ...n, changed: new Date('2024-02-29T12:00:00').getTime(), folder: '',
       body: { type: 'doc', content: [{ type: 'paragraph' }] } }))
     await window.awh.save([{ folders: [], notes, current: 'daily-1' }])
@@ -1926,7 +1942,7 @@ async function noteCalendar() {
   await click('周历')
   assert.equal(await view.locator('.calendar-grid button').count(), 7)
   await view.locator('[data-date="2024-03-03"]').click()
-  assert.equal(await entries().count(), 1)
+  await view.getByText('这一天没有新建笔记').waitFor()
   await click('年度热力图')
   assert.equal(await view.locator('.heat-grid button').count(), 366)
   await view.locator('[data-date="2024-02-29"]').click()
@@ -1937,7 +1953,7 @@ async function noteCalendar() {
   assert.equal(await selected(), '2024-02-29')
   await entries().filter({ hasText: '旧笔记已更新' }).waitFor()
   await click('今天')
-  await entries().filter({ hasText: '旧笔记已更新' }).waitFor()
+  await view.getByText('这一天没有新建笔记').waitFor()
   await view.getByTitle('后退').click()
 }
 

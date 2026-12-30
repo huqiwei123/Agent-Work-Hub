@@ -33,6 +33,7 @@ export const deviceDefaults = {
   startup: '工作台首页',
   collapsed: false,
   assistant: false,
+  floatingAssistant: false,
   clock12: false,
   rememberSize: false,
 }

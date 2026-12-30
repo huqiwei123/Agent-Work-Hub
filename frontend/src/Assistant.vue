@@ -30,7 +30,7 @@ import { slashToken, toolOptions } from './toolCommands'
 import ModelPicker from './ModelPicker.vue'
 import VoiceInput from './VoiceInput.vue'
 
-const props = defineProps<{ compact?: boolean }>()
+const props = defineProps<{ compact?: boolean; floating?: boolean }>()
 const s = useHub(),
   a = useAgent()
 const chat = computed(() => a.selected)
@@ -91,8 +91,13 @@ const cli = computed(() => !reader.value && a.connection?.kind !== 'api' ? a.con
 const commands = computed(() => props.compact ? a.tools : [])
 const options = computed(() => s.activeApp ? toolOptions(s.activeApp, commands.value) : [])
 const placeholder = computed(() => {
+  if (props.floating) {
+    if (reader.value && !a.reading) return browser.value ? '打开网页后即可提问' : pdf.value ? '打开 PDF 后即可提问'
+      : notebook.value ? '打开普通笔记或文件夹后即可提问' : '打开文章后即可提问'
+    return commands.value.length || cli.value ? '提出修改要求、@ 提及文件、输入 / 运行命令' : '提出问题、@ 提及文件'
+  }
   if (browser.value) return '划选网页文字自动引用，右键引用图片，$ 引用文件'
-  if (notebook.value) return '输入消息，$ 引用笔记或文件，@ 助手，/ 工具'
+  if (notebook.value) return '输入消息，$ 引用笔记或文件，@ 助手' + (commands.value.length ? '，/ 工具' : '')
   if (commands.value.length) return '输入消息，$ 文件，@ 助手，/ 工具' + (cli.value ? '或技能' : '')
   if (reader.value) return '向' + assistantName.value + '提问，$ 引用文件'
   if (props.compact) return '输入消息，$ 引用文件，@ 选择助手'
@@ -120,7 +125,7 @@ watch(
     following = true
     nextTick(() => {
       scroll()
-      if (!props.compact || !s.pair || document.hasFocus()) input.value?.focus()
+      if (!props.floating && (!props.compact || !s.pair || document.hasFocus())) input.value?.focus()
     })
   },
   { immediate: true }
@@ -269,7 +274,7 @@ function retry(index: number) {
       @rename="editing = true"
     />
     <div class="chat" :class="{ welcome }" :key="chat.id" @keydown.esc="closeSideHistory">
-      <div v-if="compact" class="chat-tools r">
+      <div v-if="compact && !floating" class="chat-tools r">
         <button class="sm" title="新对话" @click="a.start()"><I name="edit" :size="16" />新对话</button>
         <template v-if="reader">
           <button ref="historyToggle" class="sm" :title="browser ? '离开此网页后清除对话' : notebook ? '当前范围的对话' : '本文对话'"
@@ -293,7 +298,7 @@ function retry(index: number) {
           </template>
         </template>
       </div>
-      <div v-if="!compact || chat.messages.length" class="toolbar r">
+      <div v-if="!floating && (!compact || chat.messages.length)" class="toolbar r">
         <button v-if="!compact" title="切换会话列表" @click="history = !history"><I name="panel" /></button>
         <ChatTitleEditor v-if="editing" :chat="chat" @close="editing = false" />
         <button v-else-if="chat.messages.length" class="r chat-title" title="重命名当前对话" @click="editing = true">
@@ -307,7 +312,7 @@ function retry(index: number) {
           <button class="chat-options" title="对话选项" @click="chatHistory?.showMenu($event)"><I name="more" /></button>
         </template>
       </div>
-      <template v-if="reader">
+      <template v-if="reader && !floating">
         <div class="history-anchor"></div>
         <div id="side-history" ref="sideHistory" popover="auto" @beforetoggle="historyVisibility">
           <ChatHistory v-if="history" open reader @choose="collapseHistory" />
@@ -320,7 +325,7 @@ function retry(index: number) {
           :focus="focus"
           @close="closePicker()"
         />
-        <div v-else-if="welcome" class="greeting">
+        <div v-else-if="welcome" v-show="!floating" class="greeting">
           <AssistantBadge v-if="compact && s.activeApp" :app="s.activeApp" :size="42" icon-only />
           <I v-else name="spark" class="blue" :size="48" />
           <h2 v-if="browser">{{ !a.reading ? '打开网页后即可提问' : chat.web?.selection ? '想了解这段话的什么？' : '想了解这个网页的什么？' }}</h2>
@@ -411,7 +416,7 @@ function retry(index: number) {
               <div v-if="msg.toolText">{{ msg.toolText }}</div>
               <ChatTool v-if="msg.tool" :name="msg.tool" :detail="msg.normalized || appName" :state="msg.toolState">
                 <div v-if="msg.status === 'error'">处理失败</div>
-                <div v-else-if="msg.tool === 'plan_find_tasks'">已在本机查询，结果未发送给模型。</div>
+                <div v-else-if="msg.tool === 'plan_find_tasks' && msg.toolState === 'done'">已在本机查询，结果未发送给模型。</div>
                 <div v-else-if="msg.date">{{ msg.tool === 'plan_delete_task' ? '已删除' : '已写入' }} {{ msg.date }}</div>
                 <div v-else-if="msg.change || msg.draft?.length">尚未写入工作规划</div>
               </ChatTool>
@@ -452,6 +457,12 @@ function retry(index: number) {
               @confirm="a.confirm(chat, msg, $event)"
               @cancel="a.cancel(chat, msg, '已取消，笔记未更改。')"
             />
+            <div v-else-if="msg.query" class="chatcard app-call">
+              <b>查询任务</b>
+              <div>{{ msg.query.date || '全部日期' }} · {{ msg.query.keyword || '全部标题' }}</div>
+              <button class="btn primary" :disabled="!!chat.running" @click="a.confirm(chat, msg)">确认查询</button>
+              <button class="btn" :disabled="!!chat.running" @click="a.cancel(chat, msg, '已取消查询。')">取消</button>
+            </div>
             <div v-else-if="msg.appCall" class="chatcard app-call">
               <b>{{ appName }} · {{ toolDescription(msg.appCall.tool) }}</b>
               <div v-for="(value, key) in msg.appCall.args" :key="key">{{ key }}　{{ value }}</div>
@@ -522,9 +533,9 @@ function retry(index: number) {
             </div>
           </div>
         </div>
-        <form v-if="!reader || a.reading" class="compose" @submit.prevent="submit">
+        <form v-if="floating || !reader || a.reading" class="compose" @submit.prevent="submit">
           <ComposerMenu v-if="match && !dictating" ref="menu" :key="match.token[0] + chat.connection"
-            :source="compact ? s.active : undefined" :assistants-only="reader"
+            :source="compact ? s.active : undefined" :assistants-only="reader && !floating"
             :token="match.token" :files="chat.files" :references="chat.noteReferences" :tools="commands" :cli="match.start === 0 ? cli : undefined"
             @choose="choose" @dismiss="match = undefined" />
           <ChatAttachments :key="chat.id" ref="drops" v-model="chat.attachments" @update:model-value="chat.warning = ''"
@@ -584,10 +595,12 @@ function retry(index: number) {
               </template>
             </div>
           </ChatAttachments>
+          <slot name="floating-tools" />
           <ComposerText draft :text="chat.text" :source="compact ? s.active : undefined" :options="options" :skill="chat.skill" :references="chat.noteReferences">
             <textarea
               ref="input"
-              rows="2"
+              :rows="floating ? 1 : 2"
+              :disabled="floating && reader && !a.reading"
               v-model="chat.text"
               :readonly="dictating || attaching"
               aria-label="输入消息"
@@ -597,11 +610,11 @@ function retry(index: number) {
               :placeholder="placeholder"
               @input="changeText"
               @keydown="keyDown"
-              @blur="match = undefined"
+              @blur="menu?.leave($event)"
               @click="match = undefined"
             />
           </ComposerText>
-          <div class="r choices" :class="{ dictating }">
+          <div v-if="!floating" class="r choices" :class="{ dictating }">
             <div class="r model-options">
               <ModelPicker :compact="compact" />
             </div>

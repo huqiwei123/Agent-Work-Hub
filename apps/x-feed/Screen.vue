@@ -589,7 +589,7 @@ onUnmounted(() => {
             </button>
             <button
               v-if="page !== 'recent'"
-              class="r blue x-summary"
+              data-assistant-entry class="r blue x-summary"
               :title="page === 'group' ? '分组摘要' : '今日摘要'"
               @click="ai(page === 'group' ? '分组摘要' : '今日摘要')"
             >

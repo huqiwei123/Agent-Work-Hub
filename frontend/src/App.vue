@@ -9,6 +9,8 @@ import WidgetBoard from './WidgetBoard.vue'
 import Market from './Market.vue'
 import Modal from './Modal.vue'
 import Assistant from './Assistant.vue'
+import FloatingAssistant from './FloatingAssistant.vue'
+import AgentManager from './AgentManager.vue'
 import FileCenter from './FileCenter.vue'
 import { useAgent } from './agent'
 import SidebarApps from './SidebarApps.vue'
@@ -82,6 +84,7 @@ const nav = [
   ['market', 'store', '应用市场'],
   ['bot', 'bot', '智能体'],
   ['folder', 'folder', '文件中心'],
+  ['agentManager', 'agents', '智能体管理'],
 ]
 const title = (id: string) => s.find(id)?.name
 function go(id: string) {
@@ -89,13 +92,14 @@ function go(id: string) {
 }
 function sendNotebookSettings() {
   return call('tell', 'notebook', 'notebook-settings', {
+    floatingAssistant: s.floatingAssistant && s.active === 'notebook',
     autoComplete: s.notebookAutoComplete, spellcheck: s.notebookSpellcheck, outlineRuler: s.notebookOutlineRuler,
     font: s.notebookFont, fontSize: s.notebookFontSize,
     callouts: s.notebookCallouts, cover: s.notebookCover, sidebarWidth: Number(localStorage.getItem('awh:notebookSidebarWidth')),
   })
 }
 watch([() => s.notebookFont, () => s.notebookFontSize, () => s.notebookAutoComplete, () => s.notebookSpellcheck,
-  () => s.notebookOutlineRuler, () => s.notebookCallouts, () => s.notebookCover], () => {
+  () => s.notebookOutlineRuler, () => s.notebookCallouts, () => s.notebookCover, () => s.floatingAssistant && s.active === 'notebook'], () => {
   if (s.tabs.includes('notebook') && s.find('notebook')?.builtin) void sendNotebookSettings().catch(s.fail)
 })
 async function openApp(id: string) {
@@ -527,7 +531,7 @@ onMounted(async () => {
           aria-controls="right-sidebar"
           :aria-expanded="s.rightOpen"
           :title="s.rightOpen ? '收起右侧栏' : '展开右侧栏'"
-          @click="s.rightOpen = !s.rightOpen"
+          @click="rightSidebar.toggle()"
         >
           <I name="panel" :size="20" />
         </button>
@@ -541,6 +545,7 @@ onMounted(async () => {
         <Market v-else-if="s.active === 'market'" />
         <Assistant v-else-if="s.active === 'bot' && agent.loaded" />
         <FileCenter v-else-if="s.active === 'folder'" />
+        <AgentManager v-else-if="s.active === 'agentManager'" />
         <div v-else-if="s.activeApp" ref="host" class="surface app-view" :data-split="s.pair?.axis">
           <template v-if="s.pair">
             <div class="split-pane" :style="{ flexGrow: s.pair.ratio }">
@@ -567,6 +572,7 @@ onMounted(async () => {
           <img v-else-if="backdrop[s.active]" :src="backdrop[s.active]" alt="" draggable="false" />
         </div>
         <RightSidebar ref="rightSidebar" />
+        <FloatingAssistant v-if="s.floatingAssistant && agent.loaded && !menuOverApp" />
       </div>
     </main>
     <Modal v-if="s.modal" :key="s.modal" />
