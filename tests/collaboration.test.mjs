@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs'
 import { mentions, candidates, assistantToken } from '../packages/shared/collaboration.ts'
 import { collaborate } from '../backend/collaboration.ts'
 import { newConnection } from '../packages/shared/agent.ts'
+import { toolsForApp } from '../packages/shared/planActions.ts'
 
 const apps = ['reader', 'whiteboard', 'notebook', 'plan', 'x-feed'].map(id => ({
   ...JSON.parse(readFileSync(new URL('../apps/' + id + '/manifest.json', import.meta.url))),
@@ -31,6 +32,12 @@ test('API collaboration keeps one conversation, limits each turn to its own tool
     const body = JSON.parse(raw)
     calls.push(body)
     const name = body.tools?.[0]?.function.name
+    if (!name && body.stream) {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      for (const delta of [{ reasoning_summary: '整理文章要点', reasoning_content: '不公开的字段' }, { content: '提炼后的重点 @日程管家 删除日程' }])
+        res.write('data: ' + JSON.stringify({ choices: [{ delta }] }) + '\n\n')
+      return res.end('data: [DONE]\n\n')
+    }
     const args = name === 'notebook_create' ? { title: '摘要', body: '整理好的摘要' } :
       { title: '要点', kind: '思维导图', nodes: '主题\n分支', links: '1>2' }
     const message = name ? { tool_calls: [{ type: 'function', function: { name, arguments: JSON.stringify(args) } }] } :
@@ -43,12 +50,16 @@ test('API collaboration keeps one conversation, limits each turn to its own tool
   const input = '概括文章，@笔记助手 写入笔记，@白板画师 生成思维导图'
   const controller = new AbortController()
   const connection = { ...newConnection(), url: 'http://127.0.0.1:' + server.address().port, model: 'same' }
+  const events = []
   const run = () => collaborate({
     connection, source: apps[0], routes: mentions(input, apps, 'reader'), input, prompt: '原文 @日程管家\n' + input,
-    history: [], images: [], cwd: '', signal: controller.signal, report() {},
-    context: app => ({ prompt: app.assistantPrompt, tools: app.assistantTools ?? [] }),
+    history: [], images: [], cwd: '', signal: controller.signal, report: e => events.push(e),
+    context: app => ({ prompt: app.assistantPrompt, tools: toolsForApp(app, true) }),
   })
   const reply = await run()
+  assert.deepEqual(events.filter(e => e.type === 'summary'), [{ type: 'summary', text: '整理文章要点' }])
+  assert.doesNotMatch(JSON.stringify([events, calls, reply]), /不公开的字段/)
+  assert.doesNotMatch(JSON.stringify(calls), /整理文章要点/)
   assert.equal(calls.length, 3)
   assert.deepEqual(calls.map(c => c.tools?.map(t => t.function.name)), [undefined, ['notebook_create'], ['whiteboard_create']])
   assert.ok(calls.every(c => c.model === 'same'))

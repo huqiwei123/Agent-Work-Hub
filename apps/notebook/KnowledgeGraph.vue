@@ -73,21 +73,23 @@ const nodes = computed(() => {
   const result = new Map<string, {
     x: number; y: number; depth: number; note: Note; color: string; size: number; caption: boolean; current: boolean
   }>()
-  // Reserve space for every node, then for high-degree titles first.
+  // A selected file has a separate, stable label layout while the graph rotates.
+  const selected = selectedFile.value?.id
   const occupied = new Set<string>()
   for (const [id, pos] of layout.value) {
     const note = notes.get(id)
     if (!note) continue
     const { x, y, depth, scale } = project.value(pos)
-    const current = id === selectedFile.value?.id
+    const current = id === selected
     const size = current ? 16 : Math.min(15, 7 + Math.sqrt(graph.value.neighbors.get(id)!.size) * 2) * scale
-    for (const key of cells(x, y, 10)) occupied.add(key)
+    if (!selected) for (const key of cells(x, y, 10)) occupied.add(key)
     result.set(id, { x, y, depth, note, current, caption: false, color: colors.value.get(group(note))!, size })
   }
+  if (selected) return result
   for (const p of [...result.values()].sort((a, b) => b.depth - a.depth)) {
     const half = Math.min(72, label(p.note).length * 7)
-    const box = cells(p.x, p.y + (p.current ? 38 : 29), half + 5)
-    p.caption = p.current || !box.some(key => occupied.has(key))
+    const box = cells(p.x, p.y + 29, half + 5)
+    p.caption = !box.some(key => occupied.has(key))
     if (p.caption) for (const key of box) occupied.add(key)
   }
   return result
@@ -122,14 +124,44 @@ const placement = computed(() => {
   const { left, top } = placePreview(point, { width: width.value, height: height.value }, cardSize.value)
   return { left: left + 'px', top: top + 'px' }
 })
-// Reserve label space for the focused neighborhood independently of depth.
-// Only run this extra layout while hovering or focusing a node.
+// Keep the selected file first, then its neighbors in link order. Changing that
+// order with depth would make overlapping titles trade places as the view turns.
+function frontLabels(nearby: string[]) {
+  const result = new Map<string, { top: string; opacity: number }>()
+  // Reserve the highlighted node itself, even when its title is behind the midplane.
+  const center = nodes.value.get(nearby[0])
+  if (!center) return result
+  const placed = [{ x: center.x, y: center.y, half: 16, opacity: 1 }]
+  for (const key of nearby) {
+    const p = nodes.value.get(key)!
+    if (p.depth <= 0) continue
+    const gap = p.current ? 38 : 26
+    const y = p.y + gap
+    const half = Math.min(71, label(p.note).length * 7 + 6)
+    // Fade in across the front edge and fade out near an occupied label.
+    // The offset stays fixed instead of jumping between candidate positions.
+    let opacity = Math.min(1, p.depth / .1)
+    for (const other of placed) {
+      if (Math.abs(y - other.y) >= 34) continue
+      const space = Math.max(Math.abs(p.x - other.x) - half - other.half, Math.abs(y - other.y) - 22, 0)
+      opacity = Math.min(opacity, 1 - other.opacity + space / 12)
+      if (!opacity) break
+    }
+    if (!opacity) continue
+    placed.push({ x: p.x, y, half, opacity })
+    result.set(key, { top: `calc(50% + ${gap}px)`, opacity })
+  }
+  return result
+}
+
 const focusLabels = computed(() => {
   const result = new Map<string, { left: string; top: string }>()
   const id = focusId.value
   if (!id) return result
-  const occupied = new Map<string, number>()
   const nearby = [id, ...(graph.value.neighbors.get(id) ?? [])].filter(key => !excluded(key) && nodes.value.has(key))
+  if (selectedFile.value) return frontLabels(nearby)
+  // Hover pauses rotation, so the full neighborhood can be laid out at any depth.
+  const occupied = new Map<string, number>()
   for (const key of nearby) {
     const { x, y } = nodes.value.get(key)!
     for (const cell of cells(x, y, 9)) occupied.set(cell, 1)
@@ -137,7 +169,7 @@ const focusLabels = computed(() => {
   for (const key of nearby) {
     const p = nodes.value.get(key)!
     const half = Math.min(71, label(p.note).length * 7 + 6)
-    const gap = p.current ? 38 : 26
+    const gap = 26
     const side = half + 16
     const positions = [[0, gap], [0, -gap], [side, 0], [-side, 0]]
     for (const dy of [gap, -gap, gap + 30, -gap - 30, gap + 60, -gap - 60]) {
@@ -302,7 +334,7 @@ onBeforeUnmount(() => {
             @mouseenter="hovered = id" @mouseleave="hovered = ''" @focus="hovered = id" @blur="hovered = ''"
             @click="emit('open', id)">
             <i></i>
-            <span v-if="point.caption || hovered === id || focusLabels.has(id)" class="cut"
+            <span v-if="point.caption || (!selectedFile && hovered === id) || focusLabels.has(id)" class="cut"
               :style="focusLabels.get(id)">{{ label(point.note) }}</span>
           </button>
       </div>

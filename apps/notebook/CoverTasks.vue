@@ -93,7 +93,8 @@ watchEffect(() => {
         </div>
         <button v-for="task in covers" :key="task.note.id" :title="label(task.note)"
           aria-haspopup="dialog" @click="restore(task.note)">
-          <img :src="task.thumbnail" alt="" loading="lazy" />
+          <img v-if="task.thumbnail" :src="task.thumbnail" alt="" loading="lazy" />
+          <Sparkles v-else class="blue" :size="17" />
           <span class="details">
             <strong class="cut">{{ label(task.note) }}</strong>
             <small class="cut">{{ task.style }} · {{ task.mode === 'code' ? '代码生图' : '模型生图' }}</small>

@@ -9,7 +9,7 @@ import { WorkspaceSync } from './sync'
 import { AgentData } from './agentData'
 import { appendAttachments, FileCenter } from './fileCenter'
 import { cliChat, cliModels, cliSkills, codexPrograms, detect } from './agentCli'
-import { chat, planInstructions } from './assistant'
+import { chat, planInstructions, toolsForTurn } from './assistant'
 import { codexOutput, generateNotebookImage, inlineImage } from './coverImage'
 import { ChatImages } from './chatImages'
 import { readSource } from './publicSource'
@@ -62,9 +62,13 @@ async function reply(c: Connection, text: string, options: {
   const { steps, send } = chatStream(id, controller.signal, 'delta')
   runs.set(id, controller)
   try {
-    const { prompt: role, tools } = ws.assistantContext(
+    const { prompt: appRole, tools: available } = ws.assistantContext(
       turn?.active ?? (feedHash ? feedId : 'bot'), turn?.appHash ?? feedHash
     )
+    const requested = turn?.requestedTool
+    const tools = toolsForTurn(available, requested)
+    const role = requested ? appRole + '\n用户已指定本轮使用 ' + requested +
+      '。按该工具的协议处理，不得改用其他工具。缺少必要信息时先追问，不得猜测或声称已执行。' : appRole
     const planMode = turn?.active === 'plan' && tools.length ? planInstructions(tools) : ''
     const now = new Date()
     const today = dayKey(now)
@@ -93,7 +97,7 @@ async function reply(c: Connection, text: string, options: {
       if (c.kind === 'claude') text = text.slice(marker.length).trimStart()
     }
     const attachments = turn?.attachments ?? options.attachments
-    const temporary = !!attachments?.length || notebook || browser || !!articleId?.startsWith('notebook:')
+    const temporary = !!requested || !!attachments?.length || notebook || browser || !!articleId?.startsWith('notebook:')
     const content = reading ? readingInput(turn) : turn
       ? await library.attach(text, turn.files, c.kind === 'api')
       : { text, images: [] }
@@ -102,8 +106,11 @@ async function reply(c: Connection, text: string, options: {
     controller.signal.throwIfAborted()
     if (reading && turn.reading) {
       const count = turn.reading.sources?.length
-      report?.({ type: 'tool', id: 'reading', name: count ? 'Search' : 'Read',
-        detail: browser ? '网页引用' : count ? count + ' 篇笔记' : turn.reading.title, state: 'done' })
+      const scope = turn.reading.referenceScope
+      const detail = browser ? '网页引用' : scope
+        ? (scope === 'note' ? turn.reading.title + ' 和 ' : '') + count + ' 篇引用笔记'
+        : count ? count + ' 篇笔记' : turn.reading.title
+      report?.({ type: 'tool', id: 'reading', name: count && !scope ? 'Search' : 'Read', detail, state: 'done' })
     }
     for (const file of turn?.files ?? [])
       report?.({ type: 'tool', id: 'file:' + file.id, name: 'Read', detail: file.path, state: 'done' })
@@ -111,14 +118,17 @@ async function reply(c: Connection, text: string, options: {
       report?.({ type: 'tool', id: 'attachments', name: 'Read', detail: attachments.length + ' 个临时附件', state: 'done' })
     const key = 'thread:' + turn?.thread
     const protocol = planMode || (tools.length ? appInstructions(tools) : '')
+    // A one-turn tool selection must not change the conversation's normal CLI role.
+    const normalProtocol = !requested ? protocol : planMode ? planInstructions(available) : appInstructions(available)
     const signature = createHash('sha256').update(JSON.stringify([
-      c.id, instructions, ...(role ? [turn?.active, turn?.appHash, role, protocol] : []),
+      c.id, instructions, ...(appRole ? [turn?.active, turn?.appHash, appRole, normalProtocol] : []),
     ])).digest('hex')
     const source = turn?.active ?? (feedHash ? feedId : 'bot')
     const question = turn?.input ?? options.feedQuestion ?? ''
     if (report && source !== 'bot' && question.includes('@')) {
       const routes = mentions(question, [...ws.bundles.values()].map(b => b.info), source)
       if (routes.length) {
+        if (requested) throw Error('请分开发送当前应用的工具指令和跨应用协作请求。')
         const result = await collaborate({
           connection: c, source: ws.app(source).info, routes, input: question, prompt, images,
           history: turn?.history ?? [], cwd: cliFolder, signal: controller.signal, report, skill,
@@ -134,7 +144,7 @@ async function reply(c: Connection, text: string, options: {
     if (c.kind === 'api') {
       const system = [role, instructions].filter(Boolean).join('\n')
       const result = await chat({ ...c, url: endpoint(c), fullArticle: !!articleId || reading }, prompt, system, turn ? {
-        active: turn.active, tools, history: turn.history, images, planMode: planContext, today,
+        active: turn.active, tools, history: turn.history, images, planMode: planContext, today, requestedTool: requested,
         delta: emit, report,
       } : feedHash ? { active: feedId, tools: [], images, delta: emit, report } : undefined, controller.signal)
       if (planMode && 'text' in result && !result.images?.length)
@@ -156,13 +166,21 @@ async function reply(c: Connection, text: string, options: {
       }
     }
     const acceptImages = !!(turn || options.feedRequest)
-    const mode = planContext || protocol || (acceptImages ? '可以回复文字或图片，不能执行其他任务。' : '仅提供文字回复，不能执行任务。')
+    // A notebook proposal is a text response to AWH, not a request to run a CLI tool.
+    const noteTools = notebook && tools.length > 0
+    const cliRole = noteTools ? [
+      role,
+      '笔记工具由 AWH 在用户确认后执行。你只以纯文本 JSON 提交草稿，不调用 CLI 工具。正文内的换行需按 JSON 字符串规则转义。',
+      protocol,
+    ].join('\n') : role
+    const mode = noteTools ? '请按笔记助手约定处理本轮请求。' :
+      planContext || protocol || (acceptImages ? '可以回复文字或图片，不能执行其他任务。' : '仅提供文字回复，不能执行任务。')
     const input = [
       instructions, turn && '本地日期：' + today + '。' + mode,
       history.length && '此前问答（仅作参考）\n' + JSON.stringify(history), prompt,
     ].filter(Boolean).join('\n')
     const result = await cliChat({ ...c, report, acceptImages }, input, cliFolder, session,
-      AbortSignal.any([controller.signal, AbortSignal.timeout(articleId || reading || acceptImages ? 600000 : 120000)]), emit, images, skill, role, temporary)
+      AbortSignal.any([controller.signal, AbortSignal.timeout(articleId || reading || acceptImages ? 600000 : 120000)]), emit, images, skill, cliRole, temporary)
     controller.signal.throwIfAborted()
     if (testing) return { model: result.model }
     if (!acceptImages) return result.text

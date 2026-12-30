@@ -22,7 +22,7 @@ import {
 } from '../packages/shared/model.ts'
 import { cleanVideos, importVideo, videoTable } from './appVideo.ts'
 import { appHash } from './appHash.ts'
-import { appToolSchema, validateAppCall } from './appTools.ts'
+import { appToolSchema, modelAppTool, validateAppCall } from './appTools.ts'
 import { creativeApps, isCreativeApp, mediaKey, mediaPrefix, noteImagePrefix, usesImages, type BoardReference } from '../packages/shared/creative.ts'
 import type { Boards } from '../apps/whiteboard/scene.ts'
 import { feedId } from '../packages/shared/feed.ts'
@@ -442,8 +442,7 @@ export class Workspace {
     if (info.hash !== hash || !info.assistant)
       throw Error('应用或智能体接入设置已变化，请重新打开助手。')
     const prompt = info.assistantPrompt?.trim() || '你是「' + info.name + '」的专属助手。围绕这个应用回答问题，仅使用本轮提供的工具。'
-    const tools = toolsForApp(info, delegated).map(tool => typeof tool === 'string' ? tool :
-      { name: tool.name, description: tool.description, parameters: tool.parameters })
+    const tools = toolsForApp(info, delegated).map(tool => typeof tool === 'string' ? tool : modelAppTool(info, tool))
     return { prompt, tools }
   }
   assistantTools(id: string, hash?: string) {

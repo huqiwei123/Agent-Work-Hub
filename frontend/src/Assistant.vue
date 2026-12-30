@@ -11,10 +11,12 @@ import { confirmReference, errorText, useAgent } from './agent'
 import ChatHistory from './ChatHistory.vue'
 import ChatTitleEditor from './ChatTitleEditor.vue'
 import AssistantBadge from './AssistantBadge.vue'
-import { type LibraryFile, type Source, chatInput, contextLimit, selectionLines, sourceName } from '../../packages/shared/agent'
+import { type LibraryFile, type NoteChoice, type Source, chatInput, contextLimit, selectionLines, sourceName } from '../../packages/shared/agent'
+import { activeReferences, noteReference, noteToken } from './noteReferences'
 import TaskProposal from './TaskProposal.vue'
 import RoutineProposal from './RoutineProposal.vue'
 import BoardProposal from './BoardProposal.vue'
+import NotebookProposal from './NotebookProposal.vue'
 import MapProposal from './MapProposal.vue'
 import { createBoardTool } from '../../apps/whiteboard/draft'
 import { createHabitTool } from '../../packages/shared/routineDraft'
@@ -23,6 +25,8 @@ import ChatAttachments from './ChatAttachments.vue'
 import ChatImageTag from './ChatImageTag.vue'
 import FileCenter from './FileCenter.vue'
 import ComposerMenu from './ComposerMenu.vue'
+import ComposerText from './ComposerText.vue'
+import { slashToken, toolOptions } from './toolCommands'
 import ModelPicker from './ModelPicker.vue'
 import VoiceInput from './VoiceInput.vue'
 
@@ -83,6 +87,16 @@ const match = ref<{ token: string; start: number }>()
 const attaching = ref(false)
 const drops = ref<InstanceType<typeof ChatAttachments>>()
 const cli = computed(() => !reader.value && a.connection?.kind !== 'api' ? a.connection : undefined)
+const commands = computed(() => props.compact ? a.tools : [])
+const options = computed(() => s.activeApp ? toolOptions(s.activeApp, commands.value) : [])
+const placeholder = computed(() => {
+  if (browser.value) return '划选网页文字自动引用，右键引用图片'
+  if (notebook.value) return '输入消息，$ 引用笔记，@ 助手，/ 工具'
+  if (commands.value.length) return '输入消息，@ 引用，/ 选择工具' + (cli.value ? '或技能' : '')
+  if (reader.value) return '向' + assistantName.value + '提问'
+  if (routine.value) return '描述想养成的习惯，例如每天睡前阅读'
+  return cli.value ? '输入消息，使用 @ 引用文件，/ 引用技能' : '输入消息，使用 @ 引用文件'
+})
 watch(cli, () => { match.value = undefined })
 const welcome = computed(() => !chat.value.messages.length && !picking.value)
 const fileSize = computed(() => chat.value.files.reduce((size, f) => size + f.end - f.start, 0))
@@ -133,18 +147,27 @@ function changeText(event: Event) {
   if (chat.value.skill && field.value.split(/\s/, 1)[0] !== chat.value.skill) chat.value.skill = undefined
   const end = field.selectionStart
   const prefix = field.value.slice(0, end)
-  const token = assistantToken(prefix, s.loaded, props.compact ? s.active : undefined) ||
-    (cli.value && prefix.match(/^\/[^\s/]*$/)?.[0])
+  const slash = slashToken(prefix)
+  if (notebook.value && chat.value.noteReferences.length)
+    chat.value.noteReferences = activeReferences(field.value, chat.value.noteReferences)
+  const token = slash && (commands.value.length || (cli.value && slash === prefix))
+    ? slash : (notebook.value && noteToken(prefix)) || assistantToken(prefix, s.loaded, props.compact ? s.active : undefined)
   match.value = !picking.value && token ? { token, start: end - token.length } : undefined
 }
 function keyDown(event: KeyboardEvent) {
   if (event.isComposing || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return
+  const field = input.value
+  if (notebook.value && event.key === 'Backspace' && field && field.selectionStart === field.selectionEnd) {
+    const prefix = field.value.slice(0, field.selectionStart)
+    const row = chat.value.noteReferences.find(ref => prefix.endsWith(ref.token) || prefix.endsWith(ref.token + ' '))
+    if (row) field.setSelectionRange(prefix.lastIndexOf(row.token), field.selectionEnd)
+  }
   if (!menu.value?.handleKey(event) && event.key === 'Enter') {
     event.preventDefault()
     submit()
   }
 }
-async function choose(name: string, file?: LibraryFile) {
+async function choose(name: string, file?: LibraryFile, tool?: string, note?: NoteChoice) {
   if (!match.value || attaching.value) return
   const { start, token } = match.value
   match.value = undefined
@@ -167,8 +190,17 @@ async function choose(name: string, file?: LibraryFile) {
       attaching.value = false
     }
   }
+  if (note) {
+    if (!notebook.value || !token.startsWith('$') || target.noteReferences.some(n => n.id === note.id)) return
+    const ref = noteReference(note, target.noteReferences)
+    target.noteReferences.push(ref)
+    name = ref.token
+  }
   const insert = file ? '' : name + ' '
-  if (!file && !name.startsWith('@')) target.skill = name
+  if (!file && !note && !name.startsWith('@')) {
+    if (!tool) target.skill = name
+    else if (start === 0) target.skill = undefined
+  }
   target.text = original.slice(0, start) + insert + original.slice(start + token.length)
   const cursor = start + insert.length
   nextTick(() => input.value?.setSelectionRange(cursor, cursor))
@@ -214,6 +246,7 @@ function retry(index: number) {
   chat.value.text = row.ask
   chat.value.skill = row.skill
   chat.value.files = row.files.map((f) => ({ ...f }))
+  chat.value.noteReferences = row.noteReferences?.slice() ?? []
   if (chat.value.web) chat.value.web.selection = row.quote ?? ''
   if (!row.files.length) submit()
 }
@@ -292,12 +325,13 @@ function retry(index: number) {
           <AssistantBadge v-if="compact && s.activeApp" :app="s.activeApp" :size="42" icon-only />
           <I v-else name="spark" class="blue" :size="48" />
           <h2 v-if="browser">{{ !a.reading ? '打开网页后即可提问' : chat.web?.selection ? '想了解这段话的什么？' : '想了解这个网页的什么？' }}</h2>
-          <h2 v-else-if="notebook">{{ !a.reading ? '打开普通笔记或有文档的文件夹' : a.reading.count ? '想从笔记中找什么？' : a.reading.selection ? '想了解选中的内容？' : '想了解这篇笔记的什么？' }}</h2>
+          <h2 v-else-if="notebook">{{ !a.reading ? '打开普通笔记、文件夹或全部文档' : a.reading.count === 0 ? '想写一篇什么笔记？' : a.reading.count ? '想从笔记中找什么？' : a.reading.selection ? '想怎么处理选中的内容？' : '想怎样处理这篇笔记？' }}</h2>
           <h2 v-else-if="reader">{{ !a.reading ? '打开一篇文章开始提问' : a.reading.selection ? '想了解这段话的什么？' : '想了解这篇文章的什么？' }}</h2>
           <h2 v-else-if="whiteboard">想画点什么？</h2>
           <h2 v-else-if="mapTools.length">想把什么画成导图？</h2>
           <h2 v-else>{{ routine ? '想养成什么习惯？' : '今天想做点什么？' }}</h2>
           <div class="r shortcuts" :inert="dictating">
+            <button v-if="notebook && a.reading && !chat.text" class="btn" @click="fillExample('帮我新建一篇笔记，内容是')">新建笔记</button>
             <template v-if="notebook && a.reading?.count && !chat.text">
               <button class="btn" @click="fillExample('帮我找出提到以下内容的笔记：')">查找笔记</button>
               <button class="btn" @click="askExample('这些笔记主要涉及哪些主题？按主题归纳并标注来源。')">归纳主题</button>
@@ -307,7 +341,9 @@ function retry(index: number) {
               <button v-if="chat.web?.selection" class="btn" @click="askExample('解释选中的文字')">解释选文</button>
               <button v-if="chat.attachments.some(file => file.image)" class="btn" @click="askExample('解读我选中的图片')">解读图片</button>
             </template>
-            <template v-else-if="reader && a.reading && !chat.text">
+            <template v-else-if="reader && a.reading && a.reading.count !== 0 && !chat.text">
+              <button v-if="notebook" class="btn" @click="fillExample('在这篇笔记末尾追加以下内容')">追加内容</button>
+              <button v-if="notebook" class="btn" @click="fillExample(a.reading.selection ? '把选中的文字改为' : '将这篇笔记中的「」替换为「」')">修改文字</button>
               <button v-if="a.reading.selection" type="button" class="btn" @click="askExample('结合上下文解释选中的文字')">解释选文</button>
               <button class="btn" @click="askExample('概括全文的核心观点和依据')">概括全文</button>
               <button v-if="a.reading.pictures" class="btn" @click="askExample('按顺序解读文章配图，说明它们与正文的关系')">解读配图</button>
@@ -355,12 +391,14 @@ function retry(index: number) {
                   <span v-if="f.selectedLines">已选 {{ f.selectedLines }} 行</span>
                 </button>
               </div>
-              {{ msg.ask }}
+              <ComposerText :text="msg.ask" :source="compact ? s.active : undefined" :options="options" :skill="msg.skill" :references="msg.noteReferences" />
             </div>
             <ChatReply
               :images="msg.images" @image-load="scroll"
               :steps="msg.steps"
-              :text="msg.answer || (msg.status === 'pending' ? msg.progress || (!msg.steps?.length ? '正在处理…' : '') : '')"
+              :pending-since="msg.status === 'pending' && chat.running ? msg.time : undefined"
+              :total="msg.totalSeconds"
+              :text="msg.answer || (msg.status === 'pending' ? msg.progress || '' : '')"
               :plain="!msg.answer || msg.status === 'local' || msg.status === 'error'"
             >
               <ChatTool v-if="msg.tool" :name="msg.tool" :detail="msg.normalized || appName" :state="msg.toolState">
@@ -394,6 +432,14 @@ function retry(index: number) {
               :busy="!!chat.running"
               @confirm="a.confirm(chat, msg)"
               @cancel="a.cancel(chat, msg, '已取消，未创建白板。')"
+            />
+            <NotebookProposal
+              v-else-if="notebook && msg.appCall"
+              :action="msg.appCall"
+              :blank-note="msg.blankNote"
+              :busy="!!chat.running"
+              @confirm="a.confirm(chat, msg)"
+              @cancel="a.cancel(chat, msg, '已取消，笔记未更改。')"
             />
             <div v-else-if="msg.appCall" class="chatcard app-call">
               <b>{{ appName }} · {{ toolDescription(msg.appCall.tool) }}</b>
@@ -459,7 +505,8 @@ function retry(index: number) {
         <form v-if="!reader || a.reading" class="compose" @submit.prevent="submit">
           <ComposerMenu v-if="match && !dictating" ref="menu" :key="match.token[0] + chat.connection"
             :source="compact ? s.active : undefined" :assistants-only="reader"
-            :token="match.token" :files="chat.files" :cli="cli" @choose="choose" @dismiss="match = undefined" />
+            :token="match.token" :files="chat.files" :references="chat.noteReferences" :tools="commands" :cli="match.start === 0 ? cli : undefined"
+            @choose="choose" @dismiss="match = undefined" />
           <ChatAttachments :key="chat.id" ref="drops" v-model="chat.attachments" @update:model-value="chat.warning = ''"
             @ready="input?.focus()">
             <div v-if="browser && chat.web && a.reading" class="reading-context">
@@ -480,9 +527,9 @@ function retry(index: number) {
             </div>
             <div v-else-if="reader && a.reading" class="reading-context">
               <span class="chat-reference" :title="a.reading.title">
-                <I :name="a.reading.count ? 'folder' : 'file'" :size="15" />
+                <I :name="a.reading.count !== undefined ? 'folder' : 'file'" :size="15" />
                 <span class="cut">{{ a.reading.title }}</span>
-                <span v-if="a.reading.count">· {{ a.reading.count }} 篇</span>
+                <span v-if="a.reading.count !== undefined">· {{ a.reading.count }} 篇</span>
               </span>
               <span v-if="a.reading.selection" class="chat-reference article-quote" :title="a.reading.selection">
                 <TextSelect :size="15" aria-hidden="true" />
@@ -517,21 +564,23 @@ function retry(index: number) {
               </template>
             </div>
           </ChatAttachments>
-          <textarea
-            ref="input"
-            rows="2"
-            v-model="chat.text"
-            :readonly="dictating || attaching"
-            aria-label="输入消息"
-            aria-autocomplete="list"
-            :aria-controls="menu?.id"
-            :aria-activedescendant="menu?.activeId"
-            :placeholder="browser ? '划选网页文字自动引用，右键引用图片' : reader ? '向' + assistantName + '提问' : routine ? '描述想养成的习惯，例如每天睡前阅读' : cli ? '输入消息，使用 @ 引用文件，/ 引用技能' : '输入消息，使用 @ 引用文件'"
-            @input="changeText"
-            @keydown="keyDown"
-            @blur="match = undefined"
-            @click="match = undefined"
-          />
+          <ComposerText draft :text="chat.text" :source="compact ? s.active : undefined" :options="options" :skill="chat.skill" :references="chat.noteReferences">
+            <textarea
+              ref="input"
+              rows="2"
+              v-model="chat.text"
+              :readonly="dictating || attaching"
+              aria-label="输入消息"
+              aria-autocomplete="list"
+              :aria-controls="menu?.id"
+              :aria-activedescendant="menu?.activeId"
+              :placeholder="placeholder"
+              @input="changeText"
+              @keydown="keyDown"
+              @blur="match = undefined"
+              @click="match = undefined"
+            />
+          </ComposerText>
           <div class="r choices" :class="{ dictating }">
             <div class="r model-options">
               <ModelPicker :compact="compact" />
@@ -717,13 +766,19 @@ h2 {
   padding: 12px 14px;
   box-shadow: 0 4px 16px #2850ac0c;
 }
-.compose textarea {
+.compose .draft {
+  flex: none;
   font-size: 15px;
   line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+.compose textarea {
+  display: block;
+  position: relative;
   min-height: 64px;
   field-sizing: content;
   max-height: 125px;
-  flex: none;
 }
 .compose .choices {
   color: var(--secondary);
@@ -919,7 +974,7 @@ h2 {
   margin: auto;
 }
 .small .message,
-.small textarea {
+.small .draft {
   font-size: 14px;
 }
 .small .shortcuts {

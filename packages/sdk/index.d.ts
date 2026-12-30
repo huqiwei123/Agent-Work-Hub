@@ -1,10 +1,11 @@
 import type { BuiltinActions as CreativeActions, Source } from '../shared/creative'
 import type { BrowserCommand } from '../shared/browser'
-import type { WritingRequest } from '../shared/notebookAI'
+import type { AutoCoverRequest, WritingRequest } from '../shared/notebookAI'
 type BuiltinActions = CreativeActions & {
   copyNoteImage: { request: { png: string; html: string }; result: void }
   noteFiles: { request: 'list' | 'upload'; result: import('../shared/agent').LibraryFile[] }
   notebookAI: { request: WritingRequest | { cancel: string }; result: string }
+  notebookAutoCover: { request: AutoCoverRequest; result: { style: string; raw: string; notice?: string } }
   notebookCanvas: { request: string; result: boolean }
   browse: { request: BrowserCommand; result: void }
   bookmarkSite: { request: string; result: Source | null }

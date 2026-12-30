@@ -10,7 +10,7 @@ export function feedSession(connections: Ref<Connection[]>, primary: Ref<Connect
   const connection = ref<FeedSource | 'import'>()
   const prompt = ref<FeedAI>()
   const panel = ref<'profile' | 'assistant'>()
-  const conversation = ref<{ question: string; reply: string; images?: string[]; posts: FeedAI['posts']; steps?: ChatStep[]; proposals?: CollaborationPreview[] }[]>([])
+  const conversation = ref<{ question: string; reply: string; images?: string[]; posts: FeedAI['posts']; steps?: ChatStep[]; pendingSince?: number; proposals?: CollaborationPreview[] }[]>([])
   const working = ref(false)
   const draft = ref('')
   const attachments = ref<ChatAttachment[]>([])
@@ -31,6 +31,7 @@ export function feedSession(connections: Ref<Connection[]>, primary: Ref<Connect
     choice.value ??= { id: provider.id, model: provider.model, fast: provider.defaultFast }
     const id = crypto.randomUUID()
     const row = conversation.value.at(-1)!
+    row.pendingSince = Date.now()
     row.steps = []
     const unlisten = window.desktop.listen(({ type, payload }) => {
       if (type !== 'delta' || payload.id !== id) return
@@ -45,6 +46,7 @@ export function feedSession(connections: Ref<Connection[]>, primary: Ref<Connect
       return result.text
     } finally {
       unlisten()
+      row.pendingSince = undefined
       if (row.steps) finishSteps(row.steps)
     }
   }

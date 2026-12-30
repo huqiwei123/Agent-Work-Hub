@@ -1,5 +1,5 @@
 import type { JSONContent } from '@tiptap/core'
-import { attachmentImageLimit, type NotebookQuery, type ReadingContent } from '../../packages/shared/agent.ts'
+import { attachmentImageLimit, type NotebookQuery, type NoteReference, type ReadingContent } from '../../packages/shared/agent.ts'
 import { label, plain, type Note } from './book.ts'
 import { isNoteImage } from '../../packages/shared/creative.ts'
 
@@ -86,22 +86,34 @@ function excerpt(text: string, limit: number, terms: string[]) {
   return '（节选）\n' + best
 }
 
+export function referencedNotes(available: Note[], references: NoteReference[], currentId?: string) {
+  const lookup = new Map(available.filter(n => !n.deleted && n.id !== currentId).map(n => [n.id, n]))
+  return references.map(({ id, title }) => {
+    const note = lookup.get(id)
+    if (!note || label(note) !== title) throw Error('引用的笔记已变化，请重新选择。')
+    lookup.delete(id)
+    return note
+  })
+}
+
 export async function notebookContent(
   title: string, selection: string, notes: Note[], links: Map<string, string>, search: Search | undefined,
-  image: (key: string) => Promise<string>, current: () => boolean,
+  image: (key: string) => Promise<string>, current: () => boolean, references?: NoteReference[],
 ): Promise<ReadingContent> {
   const terms = search ? keywords(search) : []
   const rows = search ? await retrieve(notes, search, terms, current) : notes
+  const offset = references ? rows.length - references.length : 0
   const limit = Math.floor(64000 / Math.max(1, rows.length))
   const parts: string[] = []
   const images: string[] = []
   let size = 0
   for (const [i, note] of rows.entries()) {
     if (!current()) throw Error('笔记范围已变化')
+    const reference = references?.[i - offset]
     const pictures: string[] = []
     let text = noteText(note.body, pictures, links)
     if (search) text = excerpt(text, limit, terms)
-    else if (customCover(note.cover)) text += '\n封面【图' + pictures.push(note.cover) + '】'
+    else if (!reference && customCover(note.cover)) text += '\n封面【图' + pictures.push(note.cover) + '】'
     const numbers = new Map<number, number>()
     for (const [index, key] of pictures.entries()) {
       if (!current()) throw Error('笔记范围已变化')
@@ -118,9 +130,15 @@ export async function notebookContent(
         return number ? '【图' + number + '】' : '【图片未提供】'
       })
       text = numberImages(text)
-      if (!search) selection = numberImages(selection)
+      if (!search && !reference) selection = numberImages(selection)
     }
-    parts.push(search ? '[' + (i + 1) + '] ' + label(note) + '\n' + text : text)
+    if (reference) parts.push('[' + (i - offset + 1) + '] ' + reference.token + '\n' + text)
+    else if (search) parts.push('[' + (i + 1) + '] ' + label(note) + '\n' + text)
+    else parts.push(text)
+  }
+  if (references) {
+    const sources = references.map(({ id, title }) => ({ id, title }))
+    return { title, selection, body: parts.join('\n\n'), images, sources, referenceScope: offset ? 'note' : 'collection' }
   }
   const sources = search ? rows.map(note => ({ id: note.id, title: label(note) })) : undefined
   const body = search ? '范围内共 ' + notes.length + ' 篇。\n' + (parts.join('\n\n') || '未检索到相关笔记。') : parts[0]

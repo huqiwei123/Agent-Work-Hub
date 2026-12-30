@@ -15,6 +15,7 @@ import { isCreativeApp, mediaKey, mediaPrefix, noteImagePrefix, usesImages, type
 import { videoResponse, videoTypes } from './appVideo'
 import { creativeAction, saveAs, saveNotebookCanvas } from './creative'
 import { writingPrompt } from './notebookAI'
+import { generateAutoCover } from './autoCover'
 import { coverAction } from '../packages/shared/notebookAI'
 import { notebookMenu } from './notebookMenu'
 import { readSource, sourceUrl, webUrl } from './publicSource'
@@ -121,7 +122,8 @@ export class AppViews {
       }
       if (info.id === 'notebook' && usesImages(info) && action === 'image' && !lifetime.signal.aborted)
         return request('addImage', info.id, value)
-      if (info.builtin && info.enabled && info.id === 'notebook' && (action === 'notebookAI' || action === 'notebookCanvas')) {
+      if (info.builtin && info.enabled && info.id === 'notebook' &&
+          (action === 'notebookAI' || action === 'notebookCanvas' || action === 'notebookAutoCover')) {
         if (action === 'notebookAI' && typeof value?.cancel === 'string') {
           entry.modelTasks?.get(value.cancel)?.abort()
           return ''
@@ -129,10 +131,16 @@ export class AppViews {
         if (!view.getVisible() || lifetime.signal.aborted) throw Error('请在当前笔记中使用 AI。')
         if (action === 'notebookCanvas') return saveNotebookCanvas(entry.window ?? win, value)
         if (!value || entry.modelTasks?.has(value.id)) throw Error('无效的笔记编辑请求。')
-        const { prompt, instructions } = writingPrompt(value)
         const primary = connections.list().find(c => c.primary)
         if (!primary) throw Error('请先在设置中添加智能体模型连接。')
         const model = connections.resolve(primary.id)
+        // Both steps belong to one authorized task, even if the user switches tabs.
+        if (action === 'notebookAutoCover') {
+          return this.runModelTask(entry, value.id, (signal, id) => generateAutoCover(value, signal,
+            (method, prompt, instructions) => request(method, model, prompt, instructions, id),
+            (style, searching) => this.tell('notebook', 'cover-style', { id: value.id, style, searching })))
+        }
+        const { prompt, instructions } = writingPrompt(value)
         return this.runModelTask(entry, value.id, async (signal, id) => {
           if (value.action === coverAction) {
             const image = await request('notebookImage', model, prompt, instructions, id)
@@ -428,22 +436,24 @@ export class AppViews {
           signal.removeEventListener('abort', stop)
           job.receive = undefined
           if (data) resolve(data)
-          else reject(Error('笔记已切换或读取失败，请重新提问。'))
+          else reject(Error('references' in query ? '引用的笔记已变化或无法读取，请重新选择。' : '笔记已切换或读取失败，请重新提问。'))
         }
         signal.addEventListener('abort', stop, { once: true })
         job.receive = (key, data) => { if (id === key) finish(data as T) }
-        this.tell('notebook', 'notebook-question', { id, version: preview.version, query })
+        this.tell('notebook', 'notebook-question', { id, turnId: turn.id, version: preview.version, query })
       })
       try {
         const count = preview.count ?? 0
-        const query = await notebookQuery(turn, count, offset => {
+        const references = turn.noteReferences
+        const query = references?.length ? { references } : await notebookQuery(turn, count, offset => {
           progress('正在筛选标题 · ' + Math.min(count, offset + titlePageSize) + ' / ' + count)
           return read<string[]>({ offset })
         }, prompt => {
           signal.throwIfAborted()
           return this.request('model', model, prompt, titleInstructions, requestId)
         })
-        progress(count ? '正在检索相关笔记…' : '正在读取当前笔记…')
+        progress(references?.length ? '正在读取 ' + references.length + ' 篇引用笔记…' :
+          count ? '正在检索相关笔记…' : '正在读取当前笔记…')
         const result = await read<ReadingContent>(query)
         signal.throwIfAborted()
         progress(count ? '已读取 ' + result.sources?.length + ' 篇笔记，正在回答…' : '正在回答…')
@@ -486,7 +496,7 @@ export class AppViews {
     if (data.tool !== tool) throw Error('协作工具已变化。')
     return this.confirmTool(id, hash, data, entry)
   }
-  async confirmTool(id: string, hash: string, call: AppCall, source?: Entry) {
+  async confirmTool(id: string, hash: string, call: AppCall & { turnId?: string }, source?: Entry) {
     const action: AppCall = await this.request('confirmAppTool', id, hash, call, !!source)
     if (source) {
       await this.open(id)
@@ -508,7 +518,8 @@ export class AppViews {
           else reject(Error('未收到应用的执行结果，请先在应用中核对。'))
         },
       }
-      this.tell(id, 'assistant-tool', { id: key, ...action })
+      const directNote = !source && id === 'notebook' && entry.info.builtin
+      this.tell(id, 'assistant-tool', { id: key, ...action, ...(directNote && { turnId: call.turnId ?? '' }) })
     })
   }
   navigate(id: string, step: number) {

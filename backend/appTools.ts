@@ -1,4 +1,24 @@
-import type { AppCall, AppTool, AssistantTool } from '../packages/shared/model.ts'
+import type { AppCall, AppInfo, AppTool, AssistantTool } from '../packages/shared/model.ts'
+
+// Only the host can mark a built-in definition. A local app may reuse the same tool name.
+const noteText = Symbol('notebook text')
+export const toolArgsLimit = 4096
+
+export function modelAppTool(app: AppInfo, { name, description, parameters }: AppTool): AppTool {
+  const writing = app.builtin && app.id === 'notebook' && (name === 'notebook_create' || name === 'notebook_edit')
+  return { name, description, parameters, ...(writing && { [noteText]: true }) }
+}
+
+export function acceptsNoteText(tool: AssistantTool) {
+  return typeof tool !== 'string' && noteText in tool
+}
+
+function argumentSize(tool: AppTool, args: object) {
+  if (!acceptsNoteText(tool)) return JSON.stringify(args).length
+  // Size only the control fields. The full body and original still undergo schema validation.
+  const { body, original, ...metadata } = args as Record<string, unknown>
+  return JSON.stringify(metadata).length
+}
 
 const identifier = {
   type: 'string', pattern: '^[a-zA-Z][a-zA-Z0-9_]{0,63}$',
@@ -42,7 +62,7 @@ export function validateAppCall(tools: AssistantTool[], name: string, args: unkn
   const tool = tools.find((t): t is AppTool => typeof t !== 'string' && t.name === name)
   if (!tool) throw Error('助手请求的工具不可用。')
   const { properties, required } = tool.parameters
-  if (!args || typeof args !== 'object' || Array.isArray(args) || JSON.stringify(args).length > 4096 ||
+  if (!args || typeof args !== 'object' || Array.isArray(args) || argumentSize(tool, args) > toolArgsLimit ||
       required?.some(key => !Object.hasOwn(args, key)) ||
       Object.entries(args).some(([key, value]) => {
         if (!Object.hasOwn(properties, key)) return true

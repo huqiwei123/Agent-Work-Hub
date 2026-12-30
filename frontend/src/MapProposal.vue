@@ -3,13 +3,14 @@ import { computed, ref } from 'vue'
 import { mapFromArgs, palettes, structures } from '../../packages/mindmap/map'
 import { layout } from '../../packages/mindmap/layout'
 import Drawing from '../../packages/mindmap/Drawing.vue'
+import DiagramPreview from './DiagramPreview.vue'
 import type { AppCall } from '../../packages/shared/model'
 import I from '../../packages/ui/Icon.vue'
 
 defineProps<{ busy: boolean }>()
 const args = defineModel<AppCall['args']>('args', { required: true })
 const emit = defineEmits<{ confirm: []; cancel: [] }>()
-const enlarged = ref(false)
+const dialog = ref<InstanceType<typeof DiagramPreview>>()
 const editing = ref(false)
 const preview = computed(() => {
   try {
@@ -27,12 +28,14 @@ const preview = computed(() => {
     <div class="r">
       <strong class="sp cut">{{ args.title }}</strong>
       <small v-if="preview.drawing" class="muted">{{ preview.drawing.boxes.length }} 个主题</small>
-      <button class="zoom" :title="enlarged ? '查看全图' : '放大预览'" @click="enlarged = !enlarged">
-        <I :name="enlarged ? 'min' : 'expand'" :size="16" />
+      <button v-if="preview.drawing" class="zoom" title="放大预览" aria-haspopup="dialog" @click="dialog?.open()">
+        <I name="expand" :size="16" />
       </button>
     </div>
     <div v-if="preview.drawing" class="picture">
-      <Drawing :drawing="preview.drawing" :style="enlarged ? { minWidth: preview.drawing.w + 'px', maxHeight: 'none' } : {}" />
+      <DiagramPreview ref="dialog" :title="String(args.title)" :width="preview.drawing.w" :height="preview.drawing.h">
+        <Drawing :drawing="preview.drawing" />
+      </DiagramPreview>
     </div>
     <p v-else role="alert">{{ preview.error }}</p>
     <div class="r">

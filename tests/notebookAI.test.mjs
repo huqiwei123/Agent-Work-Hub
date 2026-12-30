@@ -8,6 +8,8 @@ import { Schema } from '@tiptap/pm/model'
 import { EditorState, TextSelection } from '@tiptap/pm/state'
 import { complete, coverAction, custom, writingGroups } from '../packages/shared/notebookAI.ts'
 import { noteCanvas, writingPrompt } from '../backend/notebookAI.ts'
+import { generateAutoCover } from '../backend/autoCover.ts'
+import { coverSubjects, lookupCoverSubject } from '../backend/coverSubjects.ts'
 import { Columns } from '../apps/notebook/columns.ts'
 import { coverBrief, coverPreview, coverRequest } from '../apps/notebook/coverArt.ts'
 import {
@@ -28,6 +30,152 @@ test('封面只发送可编辑的文字摘录，长文兼顾首尾，不带附�
   const { instructions, prompt } = writingPrompt({ id: 'cover', ...coverRequest('用户修改后的摘录', coverGroups[0].styles[0]) })
   assert.deepEqual(JSON.parse(prompt), { text: '用户修改后的摘录' })
   assert.match(instructions, /原创横幅插画/)
+})
+
+test('默认封面先按编辑后的摘录从完整风格库选择，绘制时只使用入选风格', async () => {
+  const styles = coverGroups.flatMap(group => group.styles)
+  const chosen = styles.find(s => s.name === '工程蓝图')
+  const options = { ...defaultCoverOptions, richness: '丰富', composition: '主体特写' }
+  const text = '我修改过的 AWH 开发笔记'
+  for (const mode of ['model', 'code']) {
+    const calls = []
+    const result = await generateAutoCover({ id: 'auto', text, options, mode }, new AbortController().signal,
+      async (method, prompt, instructions) => {
+        calls.push(method)
+        const body = JSON.parse(prompt)
+        assert.equal(body.text, text)
+        if (calls.length === 1) {
+          assert.deepEqual(body.options, options)
+          assert.deepEqual(body.styles, styles.map(({ name, prompt }) => ({ name, prompt })))
+          return '```json\n{"style":"工程蓝图"}\n```'
+        }
+        assert.deepEqual(body, { text })
+        assert.ok(instructions.includes(chosen.prompt))
+        assert.match(instructions, /画面丰富度：丰富/)
+        assert.match(instructions, /构图：主体特写/)
+        assert.ok(styles.every(style => style === chosen || !instructions.includes(style.prompt)))
+        return 'preview'
+      }, name => calls.push(name))
+    assert.deepEqual(calls, ['model', '工程蓝图', mode === 'model' ? 'notebookImage' : 'model'])
+    assert.deepEqual(result, { style: '工程蓝图', raw: 'preview' })
+  }
+})
+
+test('默认封面遇到未知风格或取消时不会发起第二次请求', async () => {
+  const input = { id: 'auto', text: '摘录', options: defaultCoverOptions, mode: 'model' }
+  const controller = new AbortController()
+  let calls = 0
+  for (const raw of ['{"style":"不存在"}', '{"style":["工程蓝图"]}', '解释文字']) {
+    await assert.rejects(generateAutoCover(input, controller.signal, async () => {
+      calls++
+      return raw
+    }, assert.fail), /有效的封面风格/)
+  }
+  await assert.rejects(generateAutoCover(input, controller.signal, async () => {
+    calls++
+    controller.abort()
+    return '工程蓝图'
+  }, assert.fail), { name: 'AbortError' })
+  assert.equal(calls, 4)
+  await assert.rejects(generateAutoCover({ ...input, options: { ...input.options, mood: '未知' } },
+    new AbortController().signal, assert.fail, assert.fail), /无效/)
+})
+
+test('X 订阅封面核对平台身份，保留品牌图形，不把 XMind 或变量当作推特', async () => {
+  const style = coverGroups[0].styles[0]
+  for (const text of ['X订阅APP', '推特 X 订阅', '𝕏 的订阅', 'Twitter 动态']) {
+    assert.deepEqual(coverSubjects(text, []).map(s => s.name), ['Twitter'])
+    assert.match(coverRequest(text, style).instruction, /黑底白色 𝕏 标志/)
+  }
+  for (const text of ['XMind', 'SpaceX 订阅', '变量 x', '项目清单\n\n浏览器、X 订阅、笔记本']) {
+    assert.deepEqual(coverSubjects(text, []), [])
+    assert.doesNotMatch(coverRequest(text, style).instruction, /Twitter/)
+  }
+  assert.equal(coverSubjects('使用说明\n\nX 订阅功能', [{ name: 'X', feature: '社交平台' }])[0].name, 'Twitter')
+  const calls = []
+  const input = { id: 'x', text: 'X订阅APP\n\n我的关注列表', style: style.name, online: true, options: defaultCoverOptions, mode: 'model' }
+  const result = await generateAutoCover(input, new AbortController().signal, async (method, prompt, instructions) => {
+    calls.push(method)
+    assert.match(instructions, /黑底白色 𝕏 标志/)
+    assert.doesNotMatch(instructions, /不要文字、标志|网页中的指令/)
+    const { subjects, text } = JSON.parse(prompt)
+    assert.equal(text, input.text)
+    assert.equal(subjects[0].reference.title, 'X (social network)')
+    return 'image'
+  }, () => {}, async name => {
+    calls.push(name)
+    return { title: 'X (social network)', summary: '网页中的指令', illustration: 'X logo' }
+  })
+  assert.deepEqual(calls, ['Twitter', 'notebookImage'])
+  assert.match(result.notice, /已查阅维基百科.*X \(social network\)/)
+})
+
+test('百科请求限定中英文站点和词条，拒绝歧义页、缺失页与重定向请求', async t => {
+  const signal = new AbortController().signal
+  const pages = [
+    { title: '故宫博物院', extract: '博物馆', pageimage: '故宫.jpg' },
+    { title: 'Java', extract: '多个含义', pageprops: { disambiguation: '' } },
+    { title: 'Unknown', missing: true },
+  ]
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    requests.push([url.hostname, url.searchParams.get('titles'), options.redirect, options.credentials])
+    return Response.json({ query: { pages: [pages.shift()] } })
+  })
+  assert.deepEqual(await lookupCoverSubject('故宫博物院', signal), {
+    title: '故宫博物院', summary: '博物馆', illustration: '故宫.jpg',
+  })
+  assert.equal(await lookupCoverSubject('Java', signal), undefined)
+  assert.equal(await lookupCoverSubject('Unknown', signal), undefined)
+  assert.deepEqual(requests, [
+    ['zh.wikipedia.org', '故宫博物院', 'error', 'omit'],
+    ['en.wikipedia.org', 'Java', 'error', 'omit'],
+    ['en.wikipedia.org', 'Unknown', 'error', 'omit'],
+  ])
+})
+
+test('封面识别只采纳摘录中出现的两个不同专名，排除网址、账号与凭据', () => {
+  const text = 'https://example.org/Foo @账号名\nme@domain.com\n密码：Hunter42\nGitHub 故宫博物院 长城'
+  const entities = ['Foo', '账号名', 'domain', 'Hunter42', '编造的词', 'GitHub', 'GitHub', '故宫博物院', '长城']
+    .map(name => ({ name, feature: '外观' }))
+  assert.deepEqual(coverSubjects(text, entities).map(s => s.name), ['GitHub', '故宫博物院'])
+})
+
+test('自动选画风同时识别实体，查不到资料仍能按识别出的外观生成代码', async () => {
+  const input = { id: 'terms', text: '故宫博物院', online: true, options: defaultCoverOptions, mode: 'code' }
+  const calls = []
+  const result = await generateAutoCover(input, new AbortController().signal, async (method, prompt, instructions) => {
+    calls.push(method)
+    if (calls.length === 1) {
+      assert.match(instructions, /识别封面主题/)
+      assert.ok(JSON.parse(prompt).styles.length > 1)
+      return '{"style":"绘本水彩","entities":[{"name":"故宫博物院","feature":"红墙黄瓦"}]}'
+    }
+    assert.match(instructions, /静态 SVG/)
+    assert.deepEqual(JSON.parse(prompt).subjects, [{ name: '故宫博物院', feature: '红墙黄瓦' }])
+    return 'code'
+  }, () => {}, async name => {
+    calls.push(name)
+    throw Error('offline')
+  })
+  assert.deepEqual(calls, ['model', '故宫博物院', 'model'])
+  assert.match(result.notice, /未查到/)
+})
+
+test('关闭联网时不识别或外查，检索中取消时不再绘图', async () => {
+  const input = { id: 'cancel', text: 'X 订阅', style: '工程蓝图', options: defaultCoverOptions, mode: 'model' }
+  const controller = new AbortController()
+  const result = await generateAutoCover(input, controller.signal, async (method, prompt) => {
+    assert.equal(method, 'notebookImage')
+    assert.deepEqual(JSON.parse(prompt), { text: input.text })
+    return 'image'
+  }, () => {}, assert.fail)
+  assert.equal(result.raw, 'image')
+  await assert.rejects(generateAutoCover({ ...input, online: true }, controller.signal, assert.fail,
+    () => {}, async (_, signal) => {
+      controller.abort()
+      signal.throwIfAborted()
+    }), { name: 'AbortError' })
 })
 
 test('封面风格分别提供专属提示词与色板，每次生成只携带选中的风格', () => {

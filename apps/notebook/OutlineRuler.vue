@@ -2,27 +2,18 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { clamp, rulerLabels, type Mark } from './ruler'
 
-const props = defineProps<{ scroll: HTMLElement; title: string }>()
+const props = defineProps<{ scroll: HTMLElement; content: HTMLElement; title: string }>()
 const emit = defineEmits<{ activate: [] }>()
 const rail = ref<HTMLElement>()
+const fullLabel = ref<HTMLElement>()
+const previewBounds = shallowRef<{ top: number; bottom: number }>()
 const marks = shallowRef<Mark[]>([])
 const height = ref(0)
 const top = ref(0)
 const total = ref(0)
 const zoom = ref(0)
 const hover = ref(-1)
-const font = '14px "Arial Black", "Microsoft YaHei", sans-serif'
-const pen = document.createElement('canvas').getContext('2d')!
-pen.font = '750 ' + font
-const panelWidth = computed(() => {
-  if (!overview.value || marks.value.length < 2) return 60
-  let size = 224
-  for (const mark of labels.value) {
-    const text = mark.text.toUpperCase()
-    size = Math.max(size, Math.ceil(pen.measureText(text).width + text.length * .36) + 80)
-  }
-  return size
-})
+const font = ref('')
 const dragging = ref(false)
 const overview = ref(false)
 const max = computed(() => Math.max(0, total.value - height.value))
@@ -32,6 +23,19 @@ const active = computed(() => progress.value >= .999 ? marks.value.length - 1 :
   Math.max(0, marks.value.findLastIndex(mark => mark.top <= top.value + 34)))
 const labels = computed(() => rulerLabels(marks.value, active.value, height.value, total.value))
 const hovered = computed(() => labels.value.find(m => m.index === hover.value))
+// A wrapped title can span several ticks. Keep the other labels at their scroll positions.
+watch(hovered, () => {
+  if (!fullLabel.value || !rail.value) {
+    previewBounds.value = undefined
+    return
+  }
+  const rect = fullLabel.value.getBoundingClientRect()
+  const top = rect.top - rail.value.getBoundingClientRect().top
+  previewBounds.value = { top: top - 10, bottom: top + rect.height + 10 }
+}, { flush: 'post' })
+function covered(y: number) {
+  return previewBounds.value && y >= previewBounds.value.top && y <= previewBounds.value.bottom
+}
 const span = computed(() => height.value - 20)
 const thumb = computed(() => Math.max(12, span.value * height.value / total.value))
 const tickSpan = computed(() => (1 - zoom.value) * total.value + zoom.value * span.value)
@@ -67,6 +71,7 @@ function measure() {
   measureFrame = 0
   const el = props.scroll
   if (!el.clientHeight) return
+  font.value = '400 13px ' + getComputedStyle(props.content).fontFamily
   height.value = el.clientHeight
   total.value = el.scrollHeight
   scrolled()
@@ -86,6 +91,7 @@ onMounted(() => {
   const el = props.scroll
   resize.observe(el)
   resize.observe(el.querySelector('article')!)
+  mutations.observe(props.content, { attributeFilter: ['data-font', 'style'] })
   mutations.observe(el.querySelector('article')!, {
     subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'open', 'hidden'],
   })
@@ -178,7 +184,7 @@ function key(e: KeyboardEvent) {
 
 <template>
   <nav v-if="max > 1 && height > 64" class="outline-ruler" aria-label="文档大纲尺"
-    :class="{ overview, dragging }" :style="{ height: height + 'px', '--zoom': zoom, '--panel': panelWidth + 'px' }"
+    :class="{ overview, dragging, 'has-headings': marks.length > 1 }" :style="{ height: height + 'px', '--zoom': zoom }"
     @wheel="wheel" @pointerleave="leave" @focusout="blur">
     <div ref="rail" class="ruler-track" role="scrollbar" tabindex="0" aria-label="阅读进度"
       aria-orientation="vertical" :aria-controls="scroll.id" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="percent"
@@ -204,9 +210,9 @@ function key(e: KeyboardEvent) {
         :style="{ top: mark.y + 'px' }" @mousedown.prevent @click="jump(mark.index)"
         @pointerenter="preview($event, mark.index)" @pointerleave="hover = -1"
         @focus="preview($event, mark.index)" @blur="hover = -1">
-        <span :style="{ visibility: hover === mark.index ? 'hidden' : undefined }">{{ mark.text }}</span>
+        <span :style="{ visibility: hover === mark.index || covered(mark.y) ? 'hidden' : undefined }">{{ mark.text }}</span>
       </button>
-      <div v-if="hovered" aria-hidden="true" class="ruler-full" :style="{
+      <div v-if="hovered" ref="fullLabel" aria-hidden="true" class="ruler-full" :style="{
         top: hovered.y + 'px', transform: hovered.y > height / 2 ? 'translateY(calc(-100% + 12px))' : 'translateY(-12px)',
       }">{{ hovered.text }}</div>
     </div>
@@ -217,12 +223,11 @@ function key(e: KeyboardEvent) {
 .outline-ruler {
   --accent: light-dark(#2d81ff, #80afff);
   --narrow: clamp(24px, 4cqw, 38px);
-  --track: calc(var(--narrow) + (60px - var(--narrow)) * var(--zoom));
-  --space: min(80cqw, 520px, var(--panel));
+  --track: calc(var(--narrow) + (var(--ruler-rail) - var(--narrow)) * var(--zoom));
   position: absolute;
   top: var(--ribbon-height);
   right: 0;
-  width: var(--space);
+  width: var(--ruler-width);
   pointer-events: none;
   z-index: 3;
   user-select: none;
@@ -270,39 +275,38 @@ function key(e: KeyboardEvent) {
 .readout.above { top: auto; bottom: 4px }
 .readout > span { transition: transform .24s cubic-bezier(.22,.75,.35,1) }
 .readout span { display: block; height: 1em }
-.ruler-label {
+.ruler-label, .ruler-full {
   position: absolute;
-  right: 60px;
+  right: var(--ruler-rail);
+  box-sizing: border-box;
+  max-width: calc(100% - var(--ruler-rail) - 6px);
+  color: var(--muted);
+  font: v-bind(font);
+  text-shadow: 0 0 2px var(--paper), 0 0 5px var(--paper), 0 0 9px var(--paper);
+}
+.ruler-label {
   transform: translate(calc(10px * (1 - var(--zoom))), -50%);
   opacity: var(--zoom);
   padding: 2px 4px;
-  max-width: calc(var(--space) - 68px);
-  color: var(--ink);
-  font: 750 14px/1.1 'Arial Black', 'Microsoft YaHei', sans-serif;
+  line-height: 1.1;
   transition: none;
   letter-spacing: .025em;
   text-transform: uppercase;
   background: transparent;
-  text-shadow: 0 0 2px var(--paper), 0 0 5px var(--paper), 0 0 9px var(--paper);
   cursor: pointer;
   pointer-events: auto;
   white-space: nowrap;
 }
 .ruler-label span { display: block; overflow: hidden; text-overflow: ellipsis }
 .ruler-full {
-  position: absolute;
-  right: 56px;
   width: max-content;
-  max-width: min(72cqw, 540px, 100cqw - 60px);
-  padding: 7px 10px;
-  text-shadow: 0 0 2px var(--paper), 0 0 5px var(--paper), 0 0 9px var(--paper);
-  color: var(--ink);
-  font-size: 14px;
-  font-weight: 650;
+  padding: 3px 4px;
+  text-align: right;
   line-height: 1.5;
   overflow-wrap: anywhere;
   pointer-events: none;
 }
+.ruler-label:is(:hover, :focus-visible), .ruler-full { color: color-mix(in srgb, var(--muted) 65%, var(--ink)) }
 .ruler-label:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px }
 .ruler-label:hover { background: transparent; outline: none; box-shadow: none }
 .dragging .ruler-label { pointer-events: none }

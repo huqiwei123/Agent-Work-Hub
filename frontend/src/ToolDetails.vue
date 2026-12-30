@@ -11,6 +11,7 @@ const props = defineProps<{
   tool: ReturnType<typeof toolDefinition>
   label?: string
   delegatedOnly: boolean
+  directOnly?: boolean
 }>()
 const emit = defineEmits<{ close: [] }>()
 const dialog = ref<HTMLDialogElement>()
@@ -61,7 +62,7 @@ const fields = computed(() => {
         <dt>专属助手</dt>
         <dd><AssistantBadge :app="app" :size="18" /></dd>
         <dt>调用范围</dt>
-        <dd>{{ delegatedOnly ? '仅跨应用协作' : '应用侧栏、跨应用协作' }}</dd>
+        <dd>{{ delegatedOnly ? '仅跨应用协作' : directOnly ? '仅应用侧栏' : '应用侧栏、跨应用协作' }}</dd>
         <template v-if="'preview' in tool && tool.preview">
           <dt>预览方式</dt>
           <dd>思维导图（{{ tool.preview }}）</dd>

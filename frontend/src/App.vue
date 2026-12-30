@@ -245,9 +245,11 @@ function moveDivider(e: PointerEvent) {
   const { x, y, width, height } = host.value.getBoundingClientRect()
   resizePair(s.pair.axis === 'x' ? (e.clientX - x) / width : (e.clientY - y) / height)
 }
+// Previewing a draft must keep its app assistant and tool definitions mounted.
+const hostOverlay = computed(() => s.modal || (s.diagramId ? 'diagram' : ''))
 function place() {
   const el = host.value
-  if (!el || s.page || s.modal || (menuOverApp.value && backdrop.value[s.active])) return call('place', '')
+  if (!el || s.page || hostOverlay.value || (menuOverApp.value && backdrop.value[s.active])) return call('place', '')
   // Keep protected views live beside the menu when no frame is available.
   const menuRight = menuOverApp.value ? userMenu.value!.getBoundingClientRect().right + 6 : 0
   function measure(pane: Element) {
@@ -273,7 +275,7 @@ watch(
     () => s.find(s.active)?.hash,
     () => s.pair?.ids,
     () => s.companion && s.find(s.companion)?.hash,
-    () => s.modal,
+    hostOverlay,
     menuOverApp,
     () => s.mini,
     () => s.rightOpen,
@@ -288,11 +290,11 @@ watch(
     document.querySelector('.tab.live')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     const ids: string[] = s.pair?.ids ?? (s.activeApp ? [s.active] : [])
     counted = counted.filter(id => ids.includes(id))
-    if (!host.value || s.modal || s.page || menuOverApp.value) {
+    if (!host.value || hostOverlay.value || s.page || menuOverApp.value) {
       // Native app views sit above the host's dialogs and account menu.
       const planDialog = s.active === 'plan' && ['edit', 'timelineTask', 'newTodo'].includes(s.modal)
       const feedDialog = s.active === feedId && s.modal === 'feed'
-      if (host.value && !s.page && (s.modal === 'search' || planDialog || feedDialog || menuOverApp.value)) {
+      if (host.value && !s.page && (s.modal === 'search' || s.diagramId || planDialog || feedDialog || menuOverApp.value)) {
         const frames = await Promise.all(ids.map(id => call('appBackdrop', id).catch(() => '')))
         if (stale) return
         backdrop.value = {}

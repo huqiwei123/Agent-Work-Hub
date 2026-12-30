@@ -1597,6 +1597,15 @@ async function firstBulletIndent() {
   assert.equal(await blank.count(), 0)
   assert.equal(await nested.textContent(), '嵌套项')
 }
+async function checkBlockSelection(block) {
+  const style = await block.evaluate(el => {
+    const overlay = getComputedStyle(el, '::after')
+    return [getComputedStyle(el).outlineStyle, overlay.backgroundColor, overlay.pointerEvents]
+  })
+  assert.equal(style[0], 'none')
+  assert.notEqual(style[1], 'rgba(0, 0, 0, 0)')
+  assert.equal(style[2], 'none')
+}
 async function reorderListItems() {
   await resize([1440, 960])
   await click('新建文档')
@@ -1664,6 +1673,7 @@ async function reorderListItems() {
   await grip().click({ modifiers: ['Shift'] })
   const selectedTasks = body().locator('li.ProseMirror-selectednoderange')
   assert.equal(await selectedTasks.count(), 2)
+  await checkBlockSelection(selectedTasks.first())
   assert.equal(await selectedTasks.first().evaluate(el => getComputedStyle(el).boxShadow), 'none')
   await drag('关灯', '备水', false)
   assert.deepEqual(await body().locator('ul[data-type=taskList] p').allTextContents(), ['关灯', '充电', '备水'])
@@ -1679,6 +1689,7 @@ async function reorderListItems() {
     await view.mouse.move((await body().boundingBox()).x - 13, box.y + 12)
     await grip().click()
     assert.ok(await item.evaluate(el => el.classList.contains('ProseMirror-selectednode')))
+    await checkBlockSelection(item)
   }
   await selectFromGutter(body().locator('ol > li').nth(1))
   await key('Delete')
@@ -1756,12 +1767,12 @@ async function noteTags() {
 }
 async function outlineRuler() {
   await click('新建文档')
-  await title().fill('大纲尺测试')
+  await title().fill('大纲尺测试，沿湖徒步的路线规划、装备清单和注意事项')
   await title().press('Enter')
   await body().evaluate(el => {
     const clipboardData = new DataTransfer()
     const paragraph = '沿着湖畔走过长长的木栈道。'.repeat(220)
-    clipboardData.setData('text/plain', ['## 出发前', paragraph, '## 沿途停靠', paragraph].join('\n\n'))
+    clipboardData.setData('text/plain', ['## 出发前，整理登山装备并核对沿途的交通与住宿安排', paragraph, '## 沿途停靠', paragraph].join('\n\n'))
     el.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
   })
   const track = view.getByRole('scrollbar', { name: '阅读进度' })
@@ -1784,6 +1795,11 @@ async function outlineRuler() {
   await track.waitFor()
   await view.locator('.page-scroll').evaluate(el => { el.scrollTop = 0 })
   const width = (await body().boundingBox()).width
+  const outline = await view.locator('.outline-ruler').boundingBox()
+  for (const element of [title(), body()]) {
+    const box = await element.boundingBox()
+    assert.ok(box.x + box.width <= outline.x - 10)
+  }
   assert.equal(await view.locator('.ruler-label').count(), 0)
   await track.hover()
   await view.waitForFunction(() => document.querySelector('.outline-ruler')?.style.getPropertyValue('--zoom') === '1')
@@ -1797,6 +1813,18 @@ async function outlineRuler() {
   }))
   assert.equal(styles.length, 3)
   assert.equal(new Set(styles).size, 1)
+  await view.locator('.ruler-label').first().hover()
+  const expanded = view.locator('.ruler-full')
+  await expanded.waitFor()
+  assert.ok((await expanded.boundingBox()).x >= outline.x)
+  assert.ok(await view.locator('.ruler-label span:visible').evaluateAll(items => {
+    const preview = document.querySelector('.ruler-full').getBoundingClientRect()
+    return items.every(item => {
+      const label = item.getBoundingClientRect()
+      return label.bottom <= preview.top || label.top >= preview.bottom
+    })
+  }))
+  assert.equal((await body().boundingBox()).width, width)
   assert.ok(await view.locator('.ruler-thumb').evaluate(el => {
     const style = getComputedStyle(el)
     return style.backgroundColor !== 'rgba(0, 0, 0, 0)' && style.borderTopStyle === 'solid' &&
@@ -1804,6 +1832,7 @@ async function outlineRuler() {
   }))
   const chapter = button(view, '跳转到「沿途停靠」')
   await chapter.hover()
+  await view.locator('.ruler-label span').first().waitFor()
   assert.equal(await chapter.evaluate(el => getComputedStyle(el).outlineStyle), 'none')
   await click('跳转到「沿途停靠」')
   await view.waitForFunction(() => document.querySelector('.page-scroll').scrollTop > 300)
@@ -2035,6 +2064,7 @@ async function copyMixedBlocks() {
     await from.click()
     await drag(from, image)
     await body().locator('.block-in-selection img.photo').waitFor()
+    await checkBlockSelection(body().locator('.block-in-selection[data-node=photo]'))
     const { html, text } = await copy()
     assert.match(html, /data-photo/)
     assert.equal(text.includes('标题示例'), from === end)
@@ -2073,9 +2103,58 @@ async function copyMixedBlocks() {
   assert.doesNotMatch(await body().innerText(), /一二三四五六七八九|ABCDE|不应包含这里/)
 }
 
+async function trashSelection() {
+  await resize([1420, 920])
+  await view.evaluate(async () => {
+    const notes = ['保留的笔记', '第一篇游记', '设计草稿', '川西徒步记', '软件规划', '旅行清单'].map((title, i) => ({
+      title, deleted: i > 0, id: crypto.randomUUID(), folder: '出行', changed: Date.now(),
+      body: { type: 'doc', content: [{ type: 'paragraph' }] },
+    }))
+    await window.awh.save([{ current: notes[0].id, folders: ['出行'], notes }])
+  })
+  await reopen()
+  await click('最近删除')
+  const list = () => view.locator('.trash-list')
+  const checkbox = name => list().getByRole('checkbox', { name, exact: true })
+  const dialog = () => view.locator('dialog[open]')
+  await checkbox('全选').check()
+  assert.equal(await list().locator('.removed input:checked').count(), 5)
+  await click('取消选择')
+  await checkbox('设计草稿').check()
+  await checkbox('软件规划').click({ modifiers: ['Shift'] })
+  assert.equal(await list().locator('.removed input:checked').count(), 3)
+  await checkbox('川西徒步记').uncheck()
+  assert.ok(await checkbox('全选').evaluate(el => el.indeterminate))
+  await shot('trash-selection')
+  await click('永久删除所选')
+  assert.match(await dialog().innerText(), /2 篇文档.*无法恢复/)
+  assert.deepEqual(await dialog().locator('li').allTextContents(), ['设计草稿', '软件规划'])
+  await button(dialog(), '取消').click()
+  assert.equal(await list().locator('.removed').count(), 5)
+  await click('永久删除所选')
+  await button(dialog(), '确认删除').click()
+  await dialog().waitFor({ state: 'detached' })
+  assert.equal(await list().locator('.removed').count(), 3)
+  assert.equal(await list().locator('.removed input:checked').count(), 0)
+  await reopen()
+  await click('最近删除')
+  await list().waitFor()
+  assert.deepEqual(await list().locator('.removed label').allTextContents(), ['第一篇游记', '川西徒步记', '旅行清单'])
+  await button(list().locator('.removed').last(), '永久删除').click()
+  assert.match(await dialog().innerText(), /旅行清单/)
+  await button(dialog(), '确认删除').click()
+  await dialog().waitFor({ state: 'detached' })
+  assert.equal(await list().locator('.removed').count(), 2)
+  await button(list().locator('.removed').first(), '恢复').click()
+  await body().waitFor()
+  assert.equal(await title().inputValue(), '第一篇游记')
+}
+
 async function notebookAssistant() {
   const calls = []
+  let proposedNote
   const coverReady = Promise.withResolvers()
+  const styleReady = Promise.withResolvers()
   const secondCoverReady = Promise.withResolvers()
   const codeReady = Promise.withResolvers()
   let imageUnavailable = false
@@ -2086,7 +2165,18 @@ async function notebookAssistant() {
     calls.push(request)
     const prompt = request.messages.at(-1).content
     let content = '建议带上相机和咖啡。'
-    if (request.messages[0].content.includes('原创横幅插画') && !imageUnavailable) {
+    if (proposedNote && request.tools) {
+      const [name, args] = proposedNote
+      proposedNote = undefined
+      const message = { tool_calls: [{ type: 'function', function: { name, arguments: JSON.stringify(args) } }] }
+      res.end(JSON.stringify({ choices: [{ message }] }))
+      return
+    }
+    if (request.messages[0].content.includes('为笔记封面选择画风')) {
+      content = await styleReady.promise
+    } else if (request.messages[0].content.includes('识别封面主题')) {
+      content = '{"entities":[]}'
+    } else if (request.messages[0].content.includes('原创横幅插画') && !imageUnavailable) {
       const second = JSON.parse(prompt).text === '行前清单和相机'
       await (second ? secondCoverReady : coverReady).promise
       const sample = second ? 'samplewatercolor' : 'sampleblueprint'
@@ -2153,7 +2243,7 @@ async function notebookAssistant() {
     assert.match(prompt.text, /集合地点.*南门.*python.*print\(42\).*【图1】.*"selection":"给相机充电，带一壶咖啡。"/)
     assert.match(image.image_url.url, /^data:image\/jpeg;base64,/)
     assert.doesNotMatch(prompt.text, /日出计划|备用物品/)
-    assert.equal(calls[0].tools, undefined)
+    assert.deepEqual(calls[0].tools.map(tool => tool.function.name), ['notebook_create', 'notebook_edit', 'notebook_delete'])
     await panel.getByTitle('清除选文').click()
     await context.locator('.article-quote').waitFor({ state: 'detached' })
     await ask('还有呢？')
@@ -2288,7 +2378,17 @@ async function notebookAssistant() {
     assert.match(await edges.getAttribute('d'), / C.* S/)
     assert.equal(await graph.locator('.graph-lines polyline').count(), 0)
     await preparation.hover()
-    assert.equal(await graph.locator('.graph-node.related span').count(), 2)
+    const fileLabels = await nodes.evaluateAll(items => items.map(node => ({
+      depth: Number(node.style.getPropertyValue('--depth')),
+      selected: node.classList.contains('active'),
+      dimmed: node.classList.contains('dimmed'),
+      caption: !!node.querySelector('span'),
+    })))
+    // CSS depth is rounded, with the camera's midplane at 100.
+    for (const item of fileLabels) {
+      if (item.depth < 100 || item.dimmed) assert.equal(item.caption, false)
+      if (item.depth > 100 && item.selected) assert.equal(item.caption, true)
+    }
     await previews.click()
     assert.equal(await graph.locator('.graph-preview').count(), 0)
     const positions = () => nodes.evaluateAll(items => Object.fromEntries(items.map(item => {
@@ -2299,6 +2399,8 @@ async function notebookAssistant() {
     const globalPositions = await positions()
     await chooseGroup('全部文件')
     assert.deepEqual(await positions(), globalPositions)
+    await preparation.hover()
+    assert.equal(await graph.locator('.graph-node.related span').count(), 2)
     await button(graph, '文件夹').click()
     await chooseGroup('生活')
     await preparation.hover()
@@ -2398,6 +2500,7 @@ async function notebookAssistant() {
     await picker.getByRole('combobox', { name: '色彩强度' }).selectOption({ label: '柔和' })
     await picker.getByRole('combobox', { name: '构图' }).selectOption({ label: '主体特写' })
     await view.getByLabel('封面生成素材').fill('清晨登山看日出')
+    assert.equal(await picker.getByLabel('联网核对专有名词').isChecked(), true)
     assert.equal(coverCalls().length, 0)
     await click('生成预览')
     await click('后台运行')
@@ -2417,9 +2520,14 @@ async function notebookAssistant() {
     await view.locator('main .preview').getByText('行前准备', { exact: true }).click()
     await click('文档样式')
     await click('AI 生成')
-    await click('绘本水彩')
+    await picker.getByLabel('搜索封面风格').fill('工程蓝图')
+    const beforeStyle = calls.length
+    await button(picker, '默认').click()
+    assert.match(await view.getByLabel('封面生成素材').inputValue(), /给相机充电/)
+    assert.equal(calls.length, beforeStyle)
     await view.getByLabel('封面生成素材').fill('行前清单和相机')
     await click('生成预览')
+    await picker.getByText('正在选择风格…').waitFor()
     await click('后台运行')
     await click('文档样式')
     await click('查看任务')
@@ -2431,7 +2539,13 @@ async function notebookAssistant() {
     assert.equal(await list.getByText('生成中', { exact: true }).count(), 2)
     const bounds = await list.boundingBox()
     assert.ok(bounds.y + bounds.height < (await badge.boundingBox()).y)
-    // The second model call must complete while the first is still blocked.
+    const selection = JSON.parse(calls[beforeStyle].messages.at(-1).content)
+    assert.match(calls[beforeStyle].messages[0].content, /识别封面主题/)
+    assert.equal(selection.text, '行前清单和相机')
+    assert.equal(selection.styles.length, total)
+    styleReady.resolve('{"style":"绘本水彩","entities":[]}')
+    await task('行前准备').getByText('绘本水彩 · 模型生图').waitFor()
+    // The second cover must complete while the first is still blocked.
     secondCoverReady.resolve()
     await task('行前准备').getByText('已完成').waitFor()
     await task(destination).getByText('生成中').waitFor()
@@ -2480,6 +2594,7 @@ async function notebookAssistant() {
     assert.equal(await button(view, '模型生图').getAttribute('aria-pressed'), 'true')
     await click('绘本水彩')
     await click('丰富')
+    await view.getByLabel('联网核对专有名词').uncheck()
     await view.getByLabel('封面生成素材').fill('湖面上的朝阳')
     await click('生成预览')
     await click('切换到代码生图')
@@ -2507,6 +2622,116 @@ async function notebookAssistant() {
     await rendered.waitFor({ state: 'detached' })
     await reopen()
     await checkCover(codeArt)
+
+    await page.getByRole('tab', { name: '笔记助手' }).click()
+    const proposal = panel.locator('.note-proposal')
+    const proposeNote = async (question, name, args, confirm) => {
+      proposedNote = [name, args]
+      await ask(question)
+      await button(proposal, confirm).click()
+      await proposal.waitFor({ state: 'detached' })
+    }
+    const target = { title: '露营清单' }
+    await proposeNote('把防晒霜记到新的露营清单里', 'notebook_create', { ...target, body: '- 防晒霜' }, '确认新建笔记')
+    await panel.getByText('已新建笔记「露营清单」', { exact: true }).waitFor()
+    await button(view.locator('.library'), '全部文档').click()
+    await view.locator('main .preview').getByText(target.title, { exact: true }).click()
+    await body().getByText('防晒霜').waitFor()
+    await proposeNote('将防晒霜改为雨衣', 'notebook_edit',
+      { ...target, operation: 'replace', original: '防晒霜', body: '雨衣' }, '确认修改')
+    await body().locator('li').getByText('雨衣').waitFor()
+    const writing = '帮我写一篇文章，字数在600-1000字，描述去川西徒步的记事'
+    const beforeWriting = calls.length
+    proposedNote = ['notebook_edit', { ...target, operation: 'append', body: '# 川西徒步记\n\n十月的川西，我们背起行囊。' }]
+    await ask(writing)
+    await button(proposal, '确认写入').waitFor()
+    assert.equal(calls.length, beforeWriting + 1)
+    const request = calls.at(-1)
+    assert.equal(request.tool_choice, 'auto')
+    assert.ok(request.tools.some(t => t.function.name === 'notebook_edit'))
+    assert.match(request.messages[0].content, /创作成稿.*notebook_edit.*append/)
+    assert.ok(request.messages.at(-1).content.endsWith(writing))
+    assert.doesNotMatch(await body().innerText(), /川西徒步记/)
+    await button(proposal, '确认写入').click()
+    await body().getByText('川西徒步记', { exact: true }).waitFor()
+    assert.equal(await title().inputValue(), target.title)
+    assert.match(await body().innerText(), /雨衣[\s\S]*川西徒步记[\s\S]*十月的川西/)
+    assert.equal(calls.length, beforeWriting + 1)
+    const written = await body().innerText()
+    await ask('帮我写一篇登山游记前，该带什么？只在聊天里回答。')
+    await panel.getByText('建议带上相机和咖啡。', { exact: true }).waitFor()
+    assert.equal(await proposal.count(), 0)
+    assert.equal(await body().innerText(), written)
+    await proposeNote('删除这篇笔记', 'notebook_delete', target, '取消')
+    assert.equal(await title().inputValue(), target.title)
+    await proposeNote('删除这篇笔记', 'notebook_delete', target, '移到最近删除')
+    await body().waitFor({ state: 'detached' })
+    await button(view.locator('.library'), '最近删除').click()
+    await view.locator('main').getByText(target.title, { exact: true }).waitFor()
+
+    await click('新建文档')
+    await panel.locator('.reading-context').getByText('无标题文档').waitFor()
+    const longText = '在木栈道上走了一段，雪山倒映在湖里。'.repeat(600) + '我们终于抵达了营地。'
+    const article = { title: '无标题文档', operation: 'append', documentTitle: '川西徒步记',
+      body: '十月的川西。\n\n## 出发\n我们背起行囊。\n\n' + longText }
+    proposedNote = ['notebook_edit', article]
+    await ask(writing)
+    await proposal.locator('strong').filter({ hasText: article.documentTitle }).waitFor()
+    assert.ok((await proposal.textContent()).includes(longText))
+    assert.equal(await title().inputValue(), '')
+    await button(proposal, '确认写入').click()
+    await panel.getByText('已更新笔记「川西徒步记」', { exact: true }).waitFor()
+    await reopen()
+    await body().getByText('十月的川西。').waitFor()
+    assert.equal(await title().inputValue(), article.documentTitle)
+    assert.ok((await body().innerText()).includes(longText))
+    assert.doesNotMatch(await body().innerText(), /川西徒步记/)
+    await body().getByRole('heading', { name: '出发', level: 2 }).waitFor()
+
+    await page.getByRole('tab', { name: '笔记助手' }).click()
+    await context.getByText(article.documentTitle).waitFor()
+    const field = panel.getByLabel('输入消息')
+    const menu = page.getByRole('listbox', { name: '引用笔记' })
+    const callsBefore = calls.length
+    await field.fill('对比$')
+    await menu.getByRole('option').first().waitFor()
+    assert.doesNotMatch(await menu.innerText(), /川西徒步记|过期清单|露营清单/)
+    await field.fill('对比$日出')
+    await field.press('Enter')
+    assert.equal(await field.inputValue(), '对比$「日出计划」 ')
+    await field.press('Backspace')
+    assert.equal(await field.inputValue(), '对比')
+    await page.keyboard.insertText('$山行')
+    await menu.getByRole('option', { name: /日出计划/ }).click()
+    await page.keyboard.insertText('和$')
+    await menu.getByRole('option', { name: /备用物品/ }).waitFor()
+    assert.doesNotMatch(await menu.innerText(), /日出计划/)
+    await page.keyboard.insertText('备用')
+    await field.press('Tab')
+    assert.equal(await panel.locator('.note-mention').count(), 2)
+    assert.equal(calls.length, callsBefore)
+    await field.press('Enter')
+    await sources.nth(1).waitFor()
+    assert.equal(await sources.count(), 2)
+    assert.equal(calls.length, callsBefore + 1)
+    const cited = JSON.stringify(calls.at(-1).messages.at(-1).content)
+    assert.match(cited, /十月的川西.*日出前出发.*备用相机放在车里/)
+    assert.doesNotMatch(cited, /无关的正文|相机旧电池/)
+    await sources.last().click()
+    await body().getByText('备用相机放在车里').waitFor()
+
+    await button(view.locator('.library'), '生活').click()
+    await context.getByText('生活').waitFor()
+    await field.fill('请总结$日出')
+    await menu.getByRole('option', { name: /日出计划/ }).click()
+    await field.press('Enter')
+    await sources.first().waitFor()
+    assert.equal(calls.length, callsBefore + 2)
+    const fromFolder = JSON.stringify(calls.at(-1).messages.at(-1).content)
+    assert.match(fromFolder, /日出前出发/)
+    assert.doesNotMatch(fromFolder, /无关的正文|备用相机放在车里|十月的川西/)
+    await sources.first().click()
+    await body().getByText('日出前出发').waitFor()
   } finally {
     server.closeAllConnections()
     server.close()
@@ -2903,6 +3128,7 @@ try {
   await copyMixedBlocks()
   await notebookAssistant()
   await dropPhotos()
+  await trashSelection()
   assert.deepEqual(errors, [])
   console.log('Notebook assistant, editing, references, tasks, search, side-by-side reading, recovery, daily notes and appearance passed')
 } catch (error) {

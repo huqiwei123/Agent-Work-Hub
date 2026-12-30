@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import ComposerMenu from './ComposerMenu.vue'
+import ComposerText from './ComposerText.vue'
 import CollaborationCard from './CollaborationCard.vue'
 import { assistantToken } from '../../packages/shared/collaboration'
 import { computed, nextTick, ref, toRef } from 'vue'
@@ -101,8 +102,8 @@ async function send() {
       </div>
       <section v-for="(msg, index) in s.feed.conversation" :key="index">
         <strong v-if="!index && s.activeApp"><AssistantBadge :app="s.activeApp" /></strong>
-        <div class="chat-question">{{ msg.question }}</div>
-        <ChatReply :images="msg.images" :steps="msg.steps" :text="msg.reply || (msg.images?.length || msg.steps?.length ? '' : '正在生成…')" />
+        <div class="chat-question"><ComposerText :text="msg.question" source="x-feed" /></div>
+        <ChatReply :images="msg.images" :steps="msg.steps" :pending-since="msg.pendingSince" :text="msg.reply" />
         <CollaborationCard v-for="p in msg.proposals" :key="p.ticket" :proposal="p" />
         <button
           class="src"
@@ -119,8 +120,10 @@ async function send() {
       <ComposerMenu v-if="token && !dictating" ref="menu" source="x-feed" :files="[]" assistants-only :token="token" @choose="choose" @dismiss="token = undefined" />
       <ChatAttachments ref="drops" v-model="attachments" @ready="field?.focus()" />
       <div class="r fields">
-        <input v-show="!dictating" ref="field" @input="change" @keydown="menu?.handleKey($event)" @blur="token = undefined" @click="token = undefined"
-          aria-autocomplete="list" :aria-controls="menu?.id" :aria-activedescendant="menu?.activeId" class="sp" v-model="input" placeholder="继续提问…" aria-label="继续提问" />
+        <ComposerText v-show="!dictating" draft single-line class="sp" :text="input" source="x-feed">
+          <input ref="field" @input="change" @keydown="menu?.handleKey($event)" @blur="token = undefined" @click="token = undefined"
+            aria-autocomplete="list" :aria-controls="menu?.id" :aria-activedescendant="menu?.activeId" v-model="input" placeholder="继续提问…" aria-label="继续提问" />
+        </ComposerText>
         <VoiceInput v-if="!s.feed.working" v-model="dictating" :field="field" />
         <button v-show="!dictating" class="btn primary" :disabled="!s.feed.model?.id || s.feed.working || drops?.busy || !chatInput(input, attachments)" title="发送">
           <I name="arrow" />
@@ -172,7 +175,10 @@ async function send() {
   background: transparent;
 }
 .compose .fields input {
-  background: transparent;
+  display: block;
+  width: 100%;
+  border-radius: 0;
+  background: transparent !important;
   border: 0;
   padding: 0;
   outline: none;
