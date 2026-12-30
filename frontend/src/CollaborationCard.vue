@@ -13,6 +13,7 @@ export type CollaborationPreview = CollaborationDraft & {
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import type { ToolState } from '../../packages/shared/chatActivity'
 import { schedule } from '../../packages/shared/schedule'
 import { habitArgs, habitFromArgs } from '../../packages/shared/routineDraft'
 import { boardFromArgs } from '../../apps/whiteboard/draft'
@@ -27,6 +28,7 @@ import RoutineProposal from './RoutineProposal.vue'
 import TaskProposal from './TaskProposal.vue'
 
 const props = defineProps<{ proposal: CollaborationPreview }>()
+const emit = defineEmits<{ state: [value: ToolState] }>()
 const s = useHub()
 const p = props.proposal
 const app = computed(() => s.find(p.id))
@@ -47,13 +49,24 @@ function prepare() {
     else p.schedule = { hash: p.hash, day: s.today, before: JSON.parse(JSON.stringify(s.items.plan)), draft }
   } else p.change = proposeChange(s.items.plan, action, p.hash)
 }
-try { prepare() } catch (e) { p.result = errorText(e) }
+if (!p.result) {
+  try {
+    prepare()
+    if (p.result) emit('state', 'done')
+  } catch (e) {
+    p.result = errorText(e)
+    emit('state', 'failed')
+  }
+}
 function cancel() {
-  if (!p.busy) p.result = '已取消，未执行操作。'
+  if (p.busy) return
+  p.result = '已取消，未执行操作。'
+  emit('state', 'cancelled')
 }
 async function confirm() {
   if (p.busy || p.result) return
   p.busy = true
+  emit('state', 'running')
   try {
     const data = JSON.parse(JSON.stringify(p.change ?? p.schedule ?? action))
     const result = await call('confirmCollaboration', s.active, p.ticket, data)
@@ -61,8 +74,10 @@ async function confirm() {
       s.items.plan = result
       p.result = '已更新工作规划。'
     } else p.result = result
+    emit('state', 'done')
   } catch (e) {
     p.result = errorText(e)
+    emit('state', 'failed')
   } finally {
     p.busy = false
   }
@@ -82,7 +97,7 @@ async function confirm() {
       <div v-else class="chatcard preview">
         <template v-if="p.id === 'notebook'">
           <strong>{{ action.args.title }}</strong>
-          <ChatText class="body scroll" summary :text="noteMarkdown(String(action.args.title), String(action.args.body))" />
+          <ChatText class="body scroll" summary notebook :text="noteMarkdown(String(action.args.title), String(action.args.body))" />
         </template>
         <template v-else>
           <strong>{{ tool && typeof tool !== 'string' ? tool.description : action.tool }}</strong>

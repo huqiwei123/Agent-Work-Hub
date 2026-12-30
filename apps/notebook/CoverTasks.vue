@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, watchEffect } from 'vue'
-import { ChevronUp, CircleAlert, CircleCheck, LoaderCircle, Sparkles, Tag, X } from 'lucide-vue-next'
+import { computed, inject, ref, watchEffect } from 'vue'
+import { ChevronUp, CircleAlert, CircleCheck, LoaderCircle, Smile, Sparkles, Tag, X } from 'lucide-vue-next'
+import { emojiTasksKey, type EmojiTask } from './emojiTasks'
+import EmojiTaskDialog from './EmojiTaskDialog.vue'
 import { label, type Note } from './book'
 import type { TagTask } from './tagTasks'
 import CoverGenerator, { type CoverProgress } from './CoverGenerator.vue'
@@ -17,8 +19,12 @@ const tasks = ref<{ note: Note; encrypted: boolean; progress?: CoverProgress }[]
 const active = ref<Note>()
 const hasTask = computed(() => tasks.value.some(task => task.note === props.current))
 const covers = computed(() => tasks.value.flatMap(({ note, progress }) => progress ? [{ note, ...progress }] : []))
-const background = computed(() => [...props.tagTasks, ...covers.value])
-const heading = computed(() => !props.tagTasks.length ? '封面生成任务' : covers.value.length ? 'AI 生成任务' : '标签生成任务')
+const emojis = inject(emojiTasksKey)!
+const background = computed(() => [...props.tagTasks, ...covers.value, ...emojis.items])
+const heading = computed(() => {
+  if (emojis.items.length) return props.tagTasks.length || covers.value.length ? 'AI 生成任务' : '表情生成任务'
+  return !props.tagTasks.length ? '封面生成任务' : covers.value.length ? 'AI 生成任务' : '标签生成任务'
+})
 const running = computed(() => background.value.filter(task => task.status === '生成中' || task.status === '保存中').length)
 const status = computed(() => running.value ? '生成中' : background.value.some(task => task.status === '生成失败') ? '生成失败' : '已完成')
 const icons = { 生成中: LoaderCircle, 保存中: LoaderCircle, 已完成: CircleCheck, 生成失败: CircleAlert }
@@ -35,6 +41,11 @@ function restore(note: Note) {
   if (note !== props.current) emit('navigate', note.id)
   active.value = note
 }
+function openEmoji(task: EmojiTask) {
+  document.getElementById('cover-tasks')?.hidePopover()
+  if (task.note !== props.current) emit('navigate', task.note.id)
+  emojis.show(task)
+}
 function openTag(task: TagTask) {
   emit('navigate', task.note.id)
   if (task.status === '已完成') emit('dismissTag', task.note)
@@ -48,6 +59,10 @@ function close(note: Note) {
 }
 // Removing just the affected generator aborts its request and releases its preview.
 watchEffect(() => {
+  for (const task of emojis.items.slice()) {
+    const origin = task.encrypted ? props.privateNotes : props.notes
+    if (task.note.deleted || !origin?.includes(task.note)) emojis.remove(task)
+  }
   for (const { note, encrypted } of tasks.value) {
     const origin = encrypted ? props.privateNotes : props.notes
     if (note.deleted || !origin?.includes(note)) close(note)
@@ -59,10 +74,16 @@ watchEffect(() => {
   <CoverGenerator v-for="task in tasks" :key="task.note.id" :note="task.note" :encrypted="task.encrypted"
     :minimized="task.note !== active" :apply="apply" @progress="task.progress = $event"
     @close="close(task.note)" @minimize="active = undefined" />
-  <div v-if="!active && background.length" class="cover-dock">
+  <EmojiTaskDialog v-if="emojis.active" :task="emojis.active" />
+  <div v-if="emojis.choosing" class="cover-dock locate r">
+    <span>{{ emojis.choosing.error || '请在「' + label(emojis.choosing.note) + '」中单击新的插入位置' }}</span>
+    <button class="btn" @click="emojis.show(emojis.choosing)">返回</button>
+    <button class="btn primary" @mousedown.prevent @click="emojis.locate(emojis.choosing)">使用此位置</button>
+  </div>
+  <div v-else-if="!active && !emojis.active && background.length" class="cover-dock">
     <button class="cover-task" popovertarget="cover-tasks" aria-controls="cover-tasks" :title="'查看' + heading">
       <span class="task-count">{{ background.length }}</span>
-      <Sparkles :size="16" class="blue" />{{ tagTasks.length ? heading : 'AI 封面与背景' }}
+      <Sparkles :size="16" class="blue" />{{ tagTasks.length || emojis.items.length ? heading : 'AI 封面与背景' }}
       <span role="status" class="task-status" :data-status="status">
         <component :is="icons[status]" :size="15" />{{ status }}
       </span>
@@ -74,6 +95,18 @@ watchEffect(() => {
         <small>{{ running ? running + ' 个生成中' : '共 ' + background.length + ' 个任务' }}</small>
       </div>
       <div class="task-rows">
+        <button v-for="task in emojis.items" :key="task.id" :title="task.prompt"
+          aria-haspopup="dialog" @click="openEmoji(task)">
+          <img v-if="task.image" class="emoji-preview" :src="task.image" alt="" />
+          <Smile v-else class="blue" :size="17" />
+          <span class="details">
+            <strong class="cut">{{ label(task.note) }}</strong>
+            <small class="cut">表情 · {{ task.prompt }}</small>
+          </span>
+          <span class="task-status" :data-status="task.status">
+            <component :is="icons[task.status]" :size="15" />{{ task.status === '已完成' ? '待确认' : task.status }}
+          </span>
+        </button>
         <div v-for="task in tagTasks" :key="task.id" class="tag-task">
           <button class="task-link" :title="label(task.note) + ' · ' + tagDetail(task)" @click="openTag(task)">
             <Tag :size="17" class="blue" />
@@ -152,6 +185,9 @@ watchEffect(() => {
 .tag-task .task-link { flex: 1; min-width: 0 }
 .tag-task .dismiss { width: 30px; height: 30px; padding: 0; justify-content: center; color: var(--muted) }
 .task-rows img { width: 52px; height: 38px; border-radius: 7px; object-fit: cover }
+.task-rows img.emoji-preview { width: 38px; object-fit: contain }
+.locate { max-width: calc(100vw - 36px); gap: 8px; padding: 10px; border-radius: 14px; background: var(--paper); box-shadow: 0 4px 18px var(--shade) }
+.locate span { white-space: normal; overflow-wrap: anywhere; max-width: 280px }
 .details { min-width: 0; flex: 1; display: grid; gap: 3px }
 .details strong { font-size: 14px; font-weight: 550 }
 @media (prefers-reduced-motion: no-preference) {

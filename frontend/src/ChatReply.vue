@@ -5,18 +5,25 @@ import type { ChatStep } from '../../packages/shared/chatActivity'
 import ChatTool from './ChatTool.vue'
 import ChatText from './ChatText.vue'
 import ChatPicture from './ChatPicture.vue'
+import { hasLayout, layoutBody, type ChatLayout } from '../../packages/shared/chatLayout'
 
-const props = defineProps<{ steps?: ChatStep[]; text: string; plain?: boolean; images?: string[]; pendingSince?: number; total?: number }>()
-defineEmits<{ imageLoad: [] }>()
+const props = defineProps<{ steps?: ChatStep[]; text: string; plain?: boolean; notebook?: boolean; images?: string[]; liveImages?: ChatLayout['liveImages']; pendingSince?: number; total?: number }>()
+const emit = defineEmits<{ imageLoad: []; picture: [url: string, src: string] }>()
 
 const output = computed(() => {
+  const rich = !props.plain && hasLayout(props.text)
+  // Tool offsets refer to the streamed source. Replacing image references can
+  // move those offsets into a JSON block, so keep rich answers intact.
   let offset = 0
   const blocks = (props.steps ?? []).filter(step => step.type === 'tool').map(step => {
-    const before = props.text.slice(offset, step.offset)
-    offset = step.offset
+    const before = rich ? '' : props.text.slice(offset, step.offset)
+    if (!rich) offset = step.offset
     return { step, before }
   })
-  return { blocks, rest: props.text.slice(offset) }
+  const rest = rich && props.images?.length
+    ? layoutBody({ text: props.text, images: props.images, liveImages: props.liveImages })
+    : props.text.slice(offset)
+  return { blocks, rest, rich }
 })
 </script>
 
@@ -24,12 +31,15 @@ const output = computed(() => {
   <div class="chat-output">
     <ChatActivity :steps="steps ?? []" :pending-since="pendingSince" :total="total" :generating="!!text && !plain" />
     <template v-for="({ step, before }, i) in output.blocks" :key="i">
-      <ChatText v-if="before" :text="before" :plain="plain" />
+      <ChatText v-if="before" :text="before" :plain="plain" :notebook />
       <ChatTool :name="step.name" :detail="step.detail" :state="step.state" />
     </template>
     <slot />
-    <ChatText v-if="output.rest" :text="output.rest" :plain="plain" />
-    <ChatPicture v-for="(src, index) in images" :key="src" :src :index @load="$emit('imageLoad')" />
+    <ChatText v-if="output.rest" :text="output.rest" :plain="plain" :notebook="notebook || output.rich"
+      :pending="!!pendingSince" @picture="(url, src) => emit('picture', url, src)" @image-load="emit('imageLoad')" />
+    <template v-if="!output.rich">
+      <ChatPicture v-for="(src, index) in images" :key="src" :src :index @load="emit('imageLoad')" />
+    </template>
   </div>
 </template>
 
@@ -52,6 +62,7 @@ const output = computed(() => {
   white-space: pre-wrap;
 }
 .chat-output { min-width: 0; white-space: normal }
+.chat-output .written-title { font-size: 1.45em; line-height: 1.35; margin: .8em 0 .55em }
 .chat-output :is(.thought, .tool-call) { margin: 8px 0; font-size: 13px }
 .chat-output .branch {
   margin-left: 7px;

@@ -1,5 +1,7 @@
 import { mentions } from '../packages/shared/collaboration'
 import { collaborate } from './collaboration'
+import { cliHistory, historyKey } from './chatHistory'
+import { activityCalls } from '../packages/shared/chatHistory'
 import { watch } from 'chokidar'
 import { dayKey } from '../packages/shared/model'
 import { feedId } from '../packages/shared/feed'
@@ -12,6 +14,9 @@ import { cliChat, cliModels, cliSkills, codexPrograms, detect } from './agentCli
 import { chat, planInstructions, toolsForTurn } from './assistant'
 import { codexOutput, generateNotebookImage, inlineImage } from './coverImage'
 import { ChatImages } from './chatImages'
+import { bindNotePictures } from '../apps/notebook/noteMarkdown'
+import { layoutInstruction, packLayout, presentReply } from '../packages/shared/chatLayout'
+import type { AssistantReply } from '../packages/shared/planActions'
 import { readSource } from './publicSource'
 import { planReply } from './planDraft'
 import { finishSteps, recordStep, type ChatEvent, type ChatStep, type Report } from '../packages/shared/chatActivity'
@@ -53,7 +58,7 @@ function chatStream(id: string, signal: AbortSignal, channel: 'delta' | 'worksho
 
 async function reply(c: Connection, text: string, options: {
   turn?: Turn; testing?: boolean; instructions?: string; articleId?: string; feedHash?: string
-  attachments?: Turn['attachments']; feedRequest?: string; feedQuestion?: string
+  attachments?: Turn['attachments']; files?: Turn['files']; feedRequest?: string; feedQuestion?: string; feedHistory?: Turn['history']
 } = {}) {
   const { turn, testing, articleId, feedHash } = options
   if (!testing) c = agent.tokens.track(c, turn?.active === 'bot' ? 'chat' : turn || feedHash ? 'app' : 'other')
@@ -62,10 +67,12 @@ async function reply(c: Connection, text: string, options: {
   const { steps, send } = chatStream(id, controller.signal, 'delta')
   runs.set(id, controller)
   try {
-    const { prompt: appRole, tools: available } = ws.assistantContext(
+    const { prompt: appPrompt, tools: available } = ws.assistantContext(
       turn?.active ?? (feedHash ? feedId : 'bot'), turn?.appHash ?? feedHash
     )
     const requested = turn?.requestedTool
+    const appRole = (turn || feedHash) && !requested && turn?.active !== 'notebook'
+      ? [appPrompt, layoutInstruction].filter(Boolean).join('\n') : appPrompt
     const tools = toolsForTurn(available, requested)
     const role = requested ? appRole + '\n用户已指定本轮使用 ' + requested +
       '。按该工具的协议处理，不得改用其他工具。缺少必要信息时先追问，不得猜测或声称已执行。' : appRole
@@ -87,7 +94,8 @@ async function reply(c: Connection, text: string, options: {
     }
     const notebook = turn?.active === 'notebook' && ws.app('notebook').info.builtin
     const browser = turn?.active === 'browser' && ws.app('browser').info.builtin
-    const reading = browser || notebook || (turn?.active === 'reader' && ws.app('reader').info.builtin)
+    const pdf = turn?.active === 'pdf' && ws.app('pdf').info.builtin
+    const reading = pdf || browser || notebook || (turn?.active === 'reader' && ws.app('reader').info.builtin)
     const instructions = reading ? '' : turn?.instructions ?? options.instructions
     const skill = turn?.skill
     if (skill) {
@@ -97,12 +105,24 @@ async function reply(c: Connection, text: string, options: {
       if (c.kind === 'claude') text = text.slice(marker.length).trimStart()
     }
     const attachments = turn?.attachments ?? options.attachments
-    const temporary = !!requested || !!attachments?.length || notebook || browser || !!articleId?.startsWith('notebook:')
-    const content = reading ? readingInput(turn) : turn
-      ? await library.attach(text, turn.files, c.kind === 'api')
+    const files = turn?.files ?? options.files ?? []
+    const temporary = !!requested || !!attachments?.length || !!files.length || pdf || notebook || browser || !!articleId?.startsWith('notebook:')
+    const article = reading ? readingInput(turn) : undefined
+    const content = turn || files.length
+      ? await library.attach(text, files, c.kind === 'api', article)
       : { text, images: [] }
-    if (attachments?.length) appendAttachments(content, attachments, reading ? text.length : content.text.length)
+    const readingLength = article ? article.text.length - text.length : 0
+    if (attachments?.length) appendAttachments(content, attachments, content.text.length - readingLength)
     const { text: prompt, images } = content
+    const presentation = (result: AssistantReply) => {
+      if ('text' in result) return presentReply(result, images)
+      const action = result.action
+      if (notebook && 'tool' in action && typeof action.args.body === 'string' &&
+          (action.tool === 'notebook_create' || action.tool === 'notebook_edit' &&
+            (action.args.operation === 'append' || action.args.operation === 'rewrite')))
+        return { ...result, noteLayout: packLayout(action.args.body, images) }
+      return result
+    }
     controller.signal.throwIfAborted()
     if (reading && turn.reading) {
       const count = turn.reading.sources?.length
@@ -112,7 +132,7 @@ async function reply(c: Connection, text: string, options: {
         : count ? count + ' 篇笔记' : turn.reading.title
       report?.({ type: 'tool', id: 'reading', name: count && !scope ? 'Search' : 'Read', detail, state: 'done' })
     }
-    for (const file of turn?.files ?? [])
+    for (const file of files)
       report?.({ type: 'tool', id: 'file:' + file.id, name: 'Read', detail: file.path, state: 'done' })
     if (attachments?.length)
       report?.({ type: 'tool', id: 'attachments', name: 'Read', detail: attachments.length + ' 个临时附件', state: 'done' })
@@ -125,19 +145,22 @@ async function reply(c: Connection, text: string, options: {
     ])).digest('hex')
     const source = turn?.active ?? (feedHash ? feedId : 'bot')
     const question = turn?.input ?? options.feedQuestion ?? ''
+    const history = turn?.history ?? options.feedHistory ?? []
     if (report && source !== 'bot' && question.includes('@')) {
       const routes = mentions(question, [...ws.bundles.values()].map(b => b.info), source)
       if (routes.length) {
         if (requested) throw Error('请分开发送当前应用的工具指令和跨应用协作请求。')
         const result = await collaborate({
           connection: c, source: ws.app(source).info, routes, input: question, prompt, images,
-          history: turn?.history ?? [], cwd: cliFolder, signal: controller.signal, report, skill,
+          history, cwd: cliFolder, signal: controller.signal, report, skill,
           context: app => app.id === source ? ws.assistantContext(source, turn?.appHash ?? feedHash)
             : ws.assistantContext(app.id, app.hash, true),
         })
         // The next regular turn resumes from saved Q&A, never from the last guest's CLI role.
+        for (const proposal of result.proposals)
+          if (proposal.id === 'notebook' && 'tool' in proposal.action) bindNotePictures(proposal.action, images)
         if (turn && !browser && c.kind !== 'api') agent.set(key, JSON.stringify({ signature }))
-        return { ...result, steps }
+        return { ...result, ...presentReply(result, images), steps }
       }
     }
     report?.({ type: 'thinking' })
@@ -146,25 +169,17 @@ async function reply(c: Connection, text: string, options: {
       const result = await chat({ ...c, url: endpoint(c), fullArticle: !!articleId || reading }, prompt, system, turn ? {
         active: turn.active, tools, history: turn.history, images, planMode: planContext, today, requestedTool: requested,
         delta: emit, report,
-      } : feedHash ? { active: feedId, tools: [], images, delta: emit, report } : undefined, controller.signal)
+      } : feedHash ? { active: feedId, tools: [], history, images, delta: emit, report } : undefined, controller.signal)
       if (planMode && 'text' in result && !result.images?.length)
-        return { ...await planReply(result.text, tools, today, c, cliFolder, controller.signal, report), steps, model: c.model }
-      if (turn || options.feedRequest) return { ...result, model: c.model, steps }
+        return { ...presentation(await planReply(result.text, tools, today, c, cliFolder, controller.signal, report)), steps, model: c.model }
+      if (turn || options.feedRequest)
+        return { ...presentation(result), model: c.model, steps }
       if ('text' in result) return testing ? {} : result.text
       throw Error('此请求不支持工具调用')
     }
     const saved = turn && JSON.parse(agent.get(key) || 'null')
     // A CLI session containing a dropped file must never be resumed.
-    const session = !temporary && saved?.signature === signature ? saved.id : undefined
-    const history: Turn['history'] = []
-    if (turn && (temporary || (saved?.signature === signature && !session))) {
-      let remaining = contextLimit - (reading ? text : prompt).length
-      for (const pair of turn.history.slice(-12).reverse()) {
-        remaining -= pair.ask.length + pair.answer.length
-        if (remaining < 0) break
-        history.unshift(pair)
-      }
-    }
+    const session = !temporary && saved?.signature === signature && saved.history === historyKey(history) ? saved.id : undefined
     const acceptImages = !!(turn || options.feedRequest)
     // A notebook proposal is a text response to AWH, not a request to run a CLI tool.
     const noteTools = notebook && tools.length > 0
@@ -177,7 +192,7 @@ async function reply(c: Connection, text: string, options: {
       planContext || protocol || (acceptImages ? '可以回复文字或图片，不能执行其他任务。' : '仅提供文字回复，不能执行任务。')
     const input = [
       instructions, turn && '本地日期：' + today + '。' + mode,
-      history.length && '此前问答（仅作参考）\n' + JSON.stringify(history), prompt,
+      !session && cliHistory(history, contextLimit - (prompt.length - readingLength)), prompt,
     ].filter(Boolean).join('\n')
     const result = await cliChat({ ...c, report, acceptImages }, input, cliFolder, session,
       AbortSignal.any([controller.signal, AbortSignal.timeout(articleId || reading || acceptImages ? 600000 : 120000)]), emit, images, skill, cliRole, temporary)
@@ -187,15 +202,25 @@ async function reply(c: Connection, text: string, options: {
     const pictures = new ChatImages()
     for (const image of result.pictures ?? [])
       pictures.add(await codexOutput({ thread: result.session, image }))
-    const reply = pictures.reply(result.text)
-    if (!turn) return { ...reply, steps }
-    if (!browser) agent.set(key, JSON.stringify({ signature, id: temporary ? undefined : result.session }))
-    if (pictures.images.length) return { ...reply, steps, model: result.model }
+    if (noteTools) {
+      const action = readCliProposal(result.text, tools)
+      if (action) {
+        bindNotePictures(action, images, pictures.images)
+        return { ...presentation({ action }), steps, model: result.model }
+      }
+    }
+    const reply = pictures.reply(result.text, images.length)
+    if (!turn) return { ...presentReply(reply, images), steps }
+    if (!browser) agent.set(key, JSON.stringify(temporary ? { signature } : {
+      signature, id: result.session,
+      history: historyKey([...history, { ask: turn.input, answer: reply.text, calls: activityCalls(steps) }]),
+    }))
+    if (notebook || pictures.images.length) return { ...presentation(reply), steps, model: result.model }
     if (planMode)
-      return { ...await planReply(result.text, tools, today, c, cliFolder, controller.signal, report), steps, model: result.model }
+      return { ...presentation(await planReply(result.text, tools, today, c, cliFolder, controller.signal, report)), steps, model: result.model }
     const action = tools.length && readCliProposal(result.text, tools)
     if (action) return { action, steps, model: result.model }
-    return { text: result.text, steps, model: result.model }
+    return { ...presentation(reply), steps, model: result.model }
   } finally {
     finishSteps(steps)
     runs.delete(id)
@@ -270,6 +295,12 @@ function handle(action: string, args: any[]) {
       return sync.importPackage(id)
     case 'files':
       return library.list()
+    case 'linkFolder':
+      return library.folders.link(id)
+    case 'unlinkFolder':
+      return library.folders.unlink(id)
+    case 'linkedFiles':
+      return library.folders.list()
     case 'noteMedia':
       return library.mediaChunk(id, data)
     case 'fileInfo':
@@ -286,6 +317,10 @@ function handle(action: string, args: any[]) {
       return library.delete(id)
     case 'saveFileAs':
       return library.saveAs(id, data)
+    case 'officeFile':
+      return library.office(id, data)
+    case 'pdfFile':
+      return library.pdf(id)
     case 'viewFile':
       return library.view(id)
     case 'previewFile':
@@ -312,7 +347,9 @@ function handle(action: string, args: any[]) {
       agent.checkConnection(data.thread, id.id)
       return reply(forTurn(id, data.model, data.effort, data.fast), data.input, { turn: data })
     case 'feedChat':
-      return reply(forTurn(id, data.model, data.effort, data.fast), data.input, { feedHash: extra, feedRequest: data.id, feedQuestion: data.question, attachments: args[3] })
+      return reply(forTurn(id, data.model, data.effort, data.fast), data.input, {
+        feedHash: extra, feedRequest: data.id, feedQuestion: data.question, feedHistory: data.history, attachments: args[3], files: data.files,
+      })
     case 'model':
       return reply(id, data, { instructions: extra, articleId: args[3] })
     case 'notebookImage': {
@@ -320,7 +357,7 @@ function handle(action: string, args: any[]) {
       const controller = new AbortController()
       runs.set(requestId, controller)
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(600000)])
-      return generateNotebookImage(agent.tokens.track(id, 'other'), data, extra, cliFolder, signal)
+      return generateNotebookImage(agent.tokens.track(id, 'other'), data, extra, cliFolder, signal, args[4] === true)
         .finally(() => runs.delete(requestId))
     }
     case 'stopChat':

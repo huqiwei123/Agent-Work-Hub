@@ -7,7 +7,9 @@ import { readSource } from './publicSource.ts'
 import { noteCanvas } from './notebookAI.ts'
 
 export function saveAs(win: BaseWindow, info: AppInfo, signal: AbortSignal, { name, content }: BuiltinActions['export']['request']) {
-  const formats = info.builtin && info.id === 'notebook' ? /^\.(md|pdf)$/i : isCreativeApp(info)
+  const formats = info.builtin && info.id === 'word' ? /^\.(docx|txt|pdf)$/i
+    : info.builtin && info.id === 'excel' ? /^\.(xlsx|csv|pdf)$/i
+    : info.builtin && info.id === 'pdf' ? /^\.pdf$/i : info.builtin && info.id === 'notebook' ? /^\.(md|pdf)$/i : isCreativeApp(info)
     ? /^\.(csv|json|excalidraw|opml|md|txt|xml|sql|yaml|toml|png|webp|jpe?g|gif|avif|svg)$/i
     : /^\.(md|png|svg|xmind)$/i
   if (typeof name !== 'string' || !/^[^./\\:*?"<>|\x00-\x1f][^/\\:*?"<>|\x00-\x1f]{0,108}\.[a-z]+$/i.test(name) ||

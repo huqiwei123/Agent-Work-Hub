@@ -2,13 +2,19 @@ import type { JSONContent } from '@tiptap/core'
 import { attachmentImageLimit, type NotebookQuery, type NoteReference, type ReadingContent } from '../../packages/shared/agent.ts'
 import { label, plain, type Note } from './book.ts'
 import { isNoteImage } from '../../packages/shared/creative.ts'
+import { visualText } from './noteVisual.ts'
 
 export function customCover(src?: string): src is string {
   return !!src?.startsWith('data:') || isNoteImage(src)
 }
 
 export function pictureCount(node: JSONContent): number {
-  return node.type === 'photo' ? 1 : node.content?.reduce((n, child) => n + pictureCount(child), 0) ?? 0
+  if (node.type === 'noteVisual' && node.attrs?.layout) {
+    const pictures: string[] = []
+    visualText(node.attrs.layout, pictures)
+    return pictures.length
+  }
+  return node.type === 'photo' || node.type === 'inlineEmoji' ? 1 : node.content?.reduce((n, child) => n + pictureCount(child), 0) ?? 0
 }
 
 // Image references stay in the notebook view until the user asks a question.
@@ -17,6 +23,7 @@ function noteText(node: JSONContent, pictures: string[], links: Map<string, stri
   const children = node.content?.map(child => noteText(child, pictures, links)) ?? []
   const lines = children.join('\n')
   switch (node.type) {
+    case 'noteVisual': return visualText(attrs.layout, pictures)
     case 'text': {
       const href = node.marks?.find(m => m.type === 'link')?.attrs?.href
       return href ? '[' + node.text + '](' + href + ')' : node.text ?? ''
@@ -40,6 +47,7 @@ function noteText(node: JSONContent, pictures: string[], links: Map<string, stri
       return '<' + tag + span + '>' + lines + '</' + tag + '>'
     }
     case 'columns': return children.map((text, i) => '第' + (i + 1) + '栏\n' + text).join('\n')
+    case 'inlineEmoji':
     case 'photo': return '【图' + pictures.push(attrs.src) + '】'
     case 'card': return '【文档链接：' + (links.get(attrs.id) ?? '未提供') + '】'
     case 'whiteboard': return '【引用白板，未附画布】'

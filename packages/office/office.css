@@ -1,0 +1,52 @@
+html[data-desk=word] { --accent:#265dc6; --bright:#99bfff }
+html[data-desk=excel] { --accent:#08774d; --bright:#61d6a6 }
+.office { height:100%; display:flex; flex-direction:column; background:var(--paper); font-size:13px }
+.office-home { overflow:auto; flex:1; padding:clamp(20px,5vw,78px); background:var(--ground) }
+.home-body { max-width:1000px; margin:auto }
+.home-head, .office-head, .office-entry, .shelf-bar, .office-search, .ribbon, .office-status, .ribbon-group {
+  display:flex; align-items:center; gap:8px
+}
+.home-head { padding:30px; gap:14px; flex-wrap:wrap; border:1px solid var(--border); background:linear-gradient(115deg,var(--tint),var(--paper) 75%); border-radius:18px }
+.home-head h1 { font-size:26px }
+.office-logo { background:linear-gradient(140deg,color-mix(in srgb,var(--accent),white 18%),var(--accent)); border-radius:6px; display:grid; place-items:center; width:26px; height:26px; color:#fff; font:700 17px/1 Arial; flex:none }
+.home-head .office-logo { width:58px; height:58px; font-size:38px; border-radius:14px; box-shadow:0 5px 12px var(--tint) }
+.office small, .office-empty, .office-status { color:var(--muted); font-size:12px }
+.office-empty { text-align:center; padding:50px 0; font-size:14px }
+.shelf-bar { margin:30px 0 14px }
+.shelf-bar button, .office .glass-track button { padding:6px 14px; white-space:nowrap }
+.office-search { padding:7px 10px; background:var(--paper); border:1px solid var(--border); border-radius:9px; color:var(--muted); max-width:40% }
+.office-search:focus-within { border-color:var(--blue) }
+.office .office-search input { width:100%; padding:0; border-radius:0; outline:none; border:none; color:var(--ink); box-shadow:none; background:transparent }
+.office-entry { padding:3px 10px; border-top:1px solid var(--border) }
+.office-entry:hover { background:var(--soft) }
+.office-entry button:first-child { display:flex; gap:12px; align-items:center; flex:1; min-width:0; padding:14px 0 }
+.office-entry b { flex:1; white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
+.office-entry svg { color:var(--blue) }
+.office-head { padding:8px 14px; gap:4px; border-bottom:1px solid var(--border); background:var(--paper) }
+.office .office-head input { background:transparent; border-color:transparent; font-size:15px; font-weight:600; width:clamp(125px,23vw,420px); padding:5px 8px }
+.office-head input:hover, .office-head input:focus { border-color:var(--border) }
+.office-head small { white-space:nowrap }
+.office-head small svg { margin-right:4px; color:var(--positive) }
+.office-head .solid { anchor-name:--save; margin-left:6px; white-space:nowrap }
+#exports { inset:auto; position-anchor:--save; top:anchor(bottom); right:anchor(right); margin:6px 0; padding:5px; background:var(--paper); color:var(--ink); box-shadow:0 7px 30px #101d341f; border:1px solid var(--border); border-radius:12px }
+#exports button { display:block; width:100%; padding:8px 14px; border-radius:7px }
+#exports button:hover { background:var(--tint) }
+.office-busy { position:fixed; inset:0; z-index:20; display:grid; place-items:center; background:color-mix(in srgb,var(--paper) 75%,transparent) }
+.ribbon { padding:6px 12px; flex-wrap:wrap; border-bottom:1px solid var(--border); gap:4px 8px; background:var(--ground) }
+.ribbon-group { padding-right:8px; gap:2px; border-right:1px solid var(--border) }
+.ribbon-group:last-child { border-right:none }
+.ribbon button { border-radius:6px; height:30px; padding:0 7px; display:inline-flex; align-items:center; justify-content:center; gap:4px; white-space:nowrap }
+.ribbon button:hover:enabled { background:var(--soft) }
+.ribbon button[aria-pressed=true] { color:var(--blue); background:var(--tint) }
+.ribbon select, .office select.compact { padding:5px 6px; border-radius:6px; font-size:13px }
+.office-status { border-top:1px solid var(--border); padding:4px 14px; min-height:32px; gap:12px; background:var(--ground); overflow-x:auto; white-space:nowrap }
+.office-status input[type=range] { width:96px; padding:0; min-width:64px }
+.office .color { display:grid; position:relative; width:29px; height:29px; place-items:center; cursor:pointer }
+.office .color input { opacity:0; position:absolute; inset:0 }
+.office .color:focus-within { outline:2px solid var(--blue) }
+.office .color::after { content:''; position:absolute; bottom:1px; height:3px; width:17px; background:var(--swatch); pointer-events:none }
+@media(max-width:740px) { .office-head small { display:none } .home-head { padding:14px } .office-head { padding-inline:6px } }
+@media print {
+  html, body, #app, .office { display:block; height:auto; overflow:visible; color-scheme:light; background:white }
+  .office-head, .ribbon, .office-status, .office-busy, #app > :not(.office) { display:none !important }
+}

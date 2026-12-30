@@ -1,17 +1,17 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import {
   ArrowDown, ArrowLeft, ArrowUp, Download, Ellipsis, File, FileImage, FileSpreadsheet, FileText,
-  FolderOpen, LayoutGrid, List, Pencil, Presentation, Search, Trash2, Upload,
+  FolderOpen, FolderPlus, LayoutGrid, List, Pencil, Presentation, Search, Trash2, Upload,
 } from 'lucide-vue-next'
 import I from '../../packages/ui/Icon.vue'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
-import { type FileLayout, type LibraryFile, type Source, selectionLines, sourceName, sourceSize } from '../../packages/shared/agent'
+import { type LibraryFile, type LinkedFiles, type LinkedFolder, type Source, selectionLines, sourceName, sourceSize } from '../../packages/shared/agent'
 import { useHub, call } from './store'
 import { confirmReference, errorText, useAgent } from './agent'
 import ConfirmDialog from './ConfirmDialog.vue'
+import { documentApp } from '../../packages/shared/office'
 import FileThumbnail from './FileThumbnail.vue'
-import FilePreview from './FilePreview.vue'
 
 const props = defineProps<{ picker?: boolean; focus?: Source; workshop?: Source[] }>()
 const emit = defineEmits<{ close: []; attach: [files: Source[]] }>()
@@ -22,11 +22,13 @@ const initial = props.workshop ?? chat.files
 const search = ref<HTMLInputElement>()
 const confirmation = ref<InstanceType<typeof ConfirmDialog>>()
 const files = ref<LibraryFile[]>([])
+const folders = ref<LinkedFolder[]>([])
+const filter = ref('')
+const visible = ref(200)
 const query = ref(props.picker ? agent.fileQuery : '')
 const selected = ref<Source[]>(props.picker ? initial.map(f => ({ ...f })) : [])
 const pinned = ref(selected.value.length > 0 && selected.value.every(f => f.pinned))
 const current = ref<LibraryFile>()
-const layout = shallowRef<FileLayout>()
 const readingText = ref(false)
 const backButton = ref<HTMLButtonElement>()
 let opener: HTMLElement | null
@@ -49,13 +51,14 @@ const viewKey = 'awh:fileView:' + s.root
 const grid = ref(localStorage.getItem(viewKey) !== 'list')
 const categories = ['全部', '文档', '表格', '演示', 'PDF', '图片', '其他']
 const category = ref('全部')
-const columns = { name: '名称', type: '类型', size: '大小', created: '上传时间' }
+const columns = { name: '名称', type: '类型', size: '大小', get created() { return folders.value.length ? '时间' : '上传时间' } }
 const sort = ref<keyof typeof columns>('created')
 const ascending = ref(false)
 const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
 const rows = computed(() => {
   const term = query.value.trim().toLowerCase()
-  return files.value.filter(f => f.name.toLowerCase().includes(term))
+  return files.value.filter(f => (!filter.value || f.id.startsWith('local:' + filter.value + ':')) &&
+      (f.name.toLowerCase().includes(term) || f.folder?.toLowerCase().includes(term)))
     .map(file => ({ file, ...kind(file.name) }))
     .filter(row => category.value === '全部' || row.type === category.value)
     .sort((a, b) => {
@@ -89,10 +92,22 @@ function size(bytes: number) {
   return (bytes / 1024 ** 2).toFixed(1) + ' MiB'
 }
 
-async function show(file?: LibraryFile) {
+async function show(file?: LibraryFile, forReference = false) {
+  const app = file && documentApp(file.name)
+  if (file && !forReference && app) {
+    try {
+      if (!s.find(app)?.builtin) throw Error('对应的内置应用不可用')
+      await call('open', app)
+      if (props.picker) emit('close')
+      s.navigate(app)
+      await call('tell', app, app + '-open', file.id)
+    } catch (e) {
+      s.fail(e)
+    }
+    return
+  }
   if (file && !current.value) opener = document.activeElement as HTMLElement
   current.value = file
-  layout.value = undefined
   readingText.value = false
   preview.value = undefined
   error.value = ''
@@ -102,15 +117,8 @@ async function show(file?: LibraryFile) {
     opener = null
     return
   }
-  nextTick(() => backButton.value?.focus())
-  try {
-    const data = await call('viewFile', file.id)
-    if (file.id !== current.value?.id) return
-    if (data.format) layout.value = data
-    else preview.value = data
-  } catch (e) {
-    if (file.id === current.value?.id) error.value = errorText(e)
-  }
+  if (forReference || (props.picker && kind(file.name).type !== '图片')) await reference(file)
+  else nextTick(() => backButton.value?.focus())
 }
 
 async function reference(file: LibraryFile) {
@@ -118,7 +126,8 @@ async function reference(file: LibraryFile) {
     const data = preview.value ?? await call('previewFile', file.id)
     if (file.id !== current.value?.id) return
     preview.value = data
-    if (data.text) readingText.value = true
+    if (!data.text) throw Error('没有可供选择的正文，请勾选文件进行引用。')
+    readingText.value = true
     error.value = ''
   } catch (e) {
     if (file.id === current.value?.id) error.value = errorText(e)
@@ -134,19 +143,24 @@ async function load(focus?: Source) {
   notice.value = ''
   try {
     files.value = await call('files')
+    const linked: LinkedFiles = await call('linkedFiles')
+    folders.value = linked.folders
+    files.value = files.value.concat(linked.files)
+    if (!folders.value.some(f => f.id === filter.value)) filter.value = ''
+    visible.value = 200
+    notice.value = folders.value.filter(f => f.warning).map(f => f.name + ' · ' + f.warning).join('，')
     const attachment = !props.picker && s.noteFileId
     const id = attachment || focus?.id || current.value?.id
     const file = files.value.find(f => f.id === id)
-    await show(file)
+    await show(file, !!focus || readingText.value)
     if (attachment) {
       s.noteFileId = ''
       if (!file) notice.value = '附件已从文件中心删除。'
       return
     }
     if (!focus) return
-    if (file) await reference(file)
     if (!focus.id) notice.value = '旧版引用已失效，请上传文件并重新选择。'
-    else if (!file) notice.value = '文件已删除。'
+    else if (!file) notice.value = focus.id.startsWith('local:') ? '本机文件不可用或文件夹已取消关联。' : '文件已删除。'
     else if (preview.value && preview.value.version !== focus.version) notice.value = '文件已更新，请核对当前内容。'
     else {
       await nextTick()
@@ -166,6 +180,38 @@ onMounted(() => {
   if (!props.picker) agent.reveal = undefined
   return load(focus)
 })
+
+function filterFolder(id = '') {
+  filter.value = id
+  query.value = ''
+  category.value = '全部'
+  results.value?.scrollTo(0, 0)
+}
+async function linkFolder() {
+  busy.value = true
+  try {
+    const id = await call('linkFolder')
+    if (!id) return
+    filterFolder(id)
+    await load()
+  } catch (e) {
+    notice.value = errorText(e)
+  } finally {
+    busy.value = false
+  }
+}
+async function unlinkFolder(folder: LinkedFolder) {
+  if (!await confirmation.value?.ask('取消关联', '移除「' + folder.name + '」及其草稿引用？本机文件不会被删除。')) return
+  try {
+    await call('unlinkFolder', folder.id)
+    const prefix = 'local:' + folder.id + ':'
+    selected.value = selected.value.filter(f => !f.id?.startsWith(prefix))
+    agent.updateFile(f => !!f.id?.startsWith(prefix))
+    await load()
+  } catch (e) {
+    notice.value = errorText(e)
+  }
+}
 
 function drag(event: DragEvent) {
   const transfer = event.dataTransfer
@@ -187,18 +233,6 @@ function drop(event: DragEvent) {
   if (!busy.value) void upload(Array.from(files))
 }
 
-// Drag events inside a document preview do not bubble out of its frame.
-function previewLoaded(event: Event) {
-  if (!(event.target instanceof HTMLIFrameElement)) return
-  const doc = event.target.contentDocument
-  doc?.addEventListener('dragenter', drag)
-  doc?.addEventListener('dragover', drag)
-  doc?.addEventListener('drop', drop)
-  doc?.addEventListener('keydown', e => {
-    if (e.key === 'Escape') void show()
-  })
-}
-
 async function upload(dropped?: File[]) {
   busy.value = true
   try {
@@ -207,9 +241,8 @@ async function upload(dropped?: File[]) {
       : await call('uploadFiles')
     if (!result) return
     if (result.added.length) {
-      query.value = ''
+      filterFolder()
       files.value.unshift(...result.added.reverse())
-      category.value = '全部'
       await show()
       results.value?.scrollTo(0, 0)
     }
@@ -314,7 +347,7 @@ function apply(fresh = false) {
 
 <template>
   <section class="files" :class="{ picker }" @keydown.esc.stop="current ? show() : emit('close')"
-    @dragenter="drag" @dragover="drag" @dragleave="leave" @drop="drop" @load.capture="previewLoaded">
+    @dragenter="drag" @dragover="drag" @dragleave="leave" @drop="drop">
     <div v-if="dragging" class="drop-hint" role="status" @pointermove="dragging = false">
       <Upload :size="32" />
       <b>松开即可上传到文件中心</b>
@@ -336,7 +369,7 @@ function apply(fresh = false) {
       <span class="sp scroll">{{ notice }}</span>
       <button title="关闭提示" @click="notice = ''"><I name="close" :size="15" /></button>
     </div>
-    <div v-show="!current" class="library">
+    <div v-show="!readingText" class="library">
       <div class="r heading">
         <FolderOpen class="blue" :size="23" />
         <b>{{ picker ? '从文件中心引用' : '文件中心' }}</b>
@@ -346,8 +379,23 @@ function apply(fresh = false) {
           <input v-model="query" ref="search" type="search" aria-label="搜索文件名" placeholder="搜索文件名" />
         </label>
         <button class="tool" title="刷新文件" :disabled="busy" @click="load()"><I name="refresh" :size="16" /></button>
+        <button class="btn" title="只读关联本机文件夹及子文件夹，不复制文件。对话中输入 $ 引用。" :disabled="busy" @click="linkFolder">
+          <FolderPlus :size="16" />关联文件夹
+        </button>
         <button class="btn primary" :disabled="busy" @click="upload()"><Upload :size="16" />上传文件</button>
         <button v-if="picker" class="tool" title="关闭文件选择" @click="emit('close')"><I name="close" /></button>
+      </div>
+      <div v-if="folders.length" class="r folders scroll">
+        <button :aria-pressed="!filter" @click="filterFolder()">全部来源</button>
+        <div v-for="folder in folders" :key="folder.id" class="r folder" :class="{ active: filter === folder.id }">
+          <button class="r" :title="folder.path" :aria-pressed="filter === folder.id" @click="filterFolder(folder.id)">
+            <FolderOpen :size="15" /><span class="cut">{{ folder.name }}</span>
+          </button>
+          <button v-if="!picker" :title="'取消关联 ' + folder.name" :disabled="busy" @click="unlinkFolder(folder)">
+            <I name="close" :size="14" />
+          </button>
+        </div>
+        <span class="muted">本机文件夹只读，输入 $ 引用</span>
       </div>
       <div v-if="files.length" class="r toolbar">
         <GlassTrack class="categories" aria-label="筛选文件类型">
@@ -371,10 +419,10 @@ function apply(fresh = false) {
           </GlassTrack>
         </div>
       </div>
-      <div v-if="!files.length" class="empty">
+      <div v-if="!files.length || (filter && !rows.length && !query && category === '全部')" class="empty">
         <FolderOpen :size="45" :stroke-width="1.4" />
-        <b>{{ busy ? '正在读取文件…' : '还没有文件' }}</b>
-        <span>拖入文件或点击「上传文件」。仅在引用并发送后交给模型。</span>
+        <b>{{ busy ? '正在读取文件…' : folders.length ? '暂无可引用的文件' : '还没有文件' }}</b>
+        <span v-if="!busy">{{ folders.length ? '请检查文件夹位置和文件格式，或刷新文件列表。' : '关联本机文件夹可直接引用原件，拖入或上传文件会保存副本。' }}</span>
       </div>
       <div v-else-if="!rows.length" class="empty">
         <Search :size="30" /><b>没有找到文件</b>
@@ -386,17 +434,17 @@ function apply(fresh = false) {
             {{ label }}<component :is="ascending ? ArrowUp : ArrowDown" v-if="key === sort" class="blue" :size="13" />
           </button>
         </div>
-        <div v-for="{ file, type, icon, color } in rows" :key="file.id" class="entry" :style="{ '--file-color': color }"
+        <div v-for="{ file, type, icon, color } in rows.slice(0, visible)" :key="file.id" class="entry" :style="{ '--file-color': color }"
           :class="{ chosen: checked.has(file.id) }">
           <input type="checkbox" title="引用文件" :disabled="selecting" :aria-label="file.name" :checked="checked.has(file.id)"
             @change="select(file, false, $event)" />
-          <button class="open-file" :title="file.name" @click="show(file)">
+          <button class="open-file" :title="file.folder ? file.folder + '/' + file.name : file.name" @click="show(file)" :aria-pressed="current?.id === file.id">
             <FileThumbnail v-if="grid" :key="file.name" :file="file" :type="type">
               <component :is="icon" :size="42" :stroke-width="1.5" />
             </FileThumbnail>
             <span class="r filename">
               <component :is="icon" :size="20" />
-              <span class="cut">{{ file.name }}</span>
+              <span class="cut">{{ file.name }}<small v-if="file.folder" class="cut muted">本机 · {{ file.folder }}</small></span>
             </span>
             <span v-if="!grid" class="type">{{ type }}</span>
             <span class="size">{{ size(file.size) }}</span>
@@ -405,54 +453,52 @@ function apply(fresh = false) {
               <span v-if="!grid" class="time">{{ new Date(file.created).toTimeString().slice(0, 5) }}</span>
             </span>
           </button>
-          <button v-if="!picker" title="更多操作" class="tool more" popovertarget="library-menu" @click="menuFile = file">
+          <button v-if="documentApp(file.name) && (picker || file.folder)" title="选择引用片段" class="tool more" @click="show(file, true)">
+            <FileText :size="16" />
+          </button>
+          <span v-else-if="!picker && file.folder && !grid" class="tool muted" title="本机只读"><FolderOpen :size="16" /></span>
+          <button v-if="!picker && !file.folder" title="更多操作" class="tool more" popovertarget="library-menu" @click="menuFile = file">
             <Ellipsis :size="18" />
           </button>
         </div>
+        <button v-if="rows.length > visible" class="btn more-files" @click="visible += 200">显示更多文件</button>
       </div>
       <div v-if="!picker" id="library-menu" popover class="menu-panel" @keydown.esc.stop
         @click="($event.currentTarget as HTMLElement).hidePopover()">
         <template v-if="menuFile">
+          <button v-if="kind(menuFile.name).type !== '图片'" class="r" @click="show(menuFile, true)"><FileText :size="15" />选择引用片段</button>
           <button class="r" @click="edit(menuFile)"><Pencil :size="15" />重命名</button>
           <button class="r" @click="saveAs(menuFile)"><Download :size="16" />另存为</button>
           <button class="r danger" @click="deleteFile(menuFile)"><Trash2 :size="15" />删除文件</button>
         </template>
       </div>
     </div>
-    <div v-if="current" class="preview" tabindex="-1">
+    <div v-if="current" :class="readingText ? 'preview' : 'file-details'" tabindex="-1">
       <div class="r actions">
-        <button ref="backButton" title="返回文件中心" class="tool" @click="show()"><ArrowLeft :size="19" /></button>
-        <input type="checkbox" title="引用文件" :disabled="selecting" :aria-label="current.name" :checked="checked.has(current.id)"
+        <button ref="backButton" :title="readingText ? '返回文件中心' : '关闭文件详情'" class="tool" @click="show()"><ArrowLeft v-if="readingText" :size="19" /><I v-else name="close" /></button>
+        <input v-if="readingText" type="checkbox" title="引用文件" :disabled="selecting" :aria-label="current.name" :checked="checked.has(current.id)"
           @change="select(current, false, $event)" />
         <div class="sp cut">
           <b>{{ current.name }}</b>
-          <div class="muted">{{ size(current.size) }} · {{ new Date(current.created).toLocaleDateString() }} 上传</div>
+          <div class="muted cut">{{ size(current.size) }} · {{ new Date(current.created).toLocaleDateString() }} {{ current.folder ? '修改 · 本机只读 · ' + current.folder : '上传' }}</div>
         </div>
-        <GlassTrack v-if="layout && layout.format !== 'image'" aria-label="查看方式">
-          <button :aria-pressed="!readingText" @click="readingText = false; error = ''">排版预览</button>
-          <button :aria-pressed="readingText" @click="reference(current)">引用正文</button>
-        </GlassTrack>
+        <button v-if="!readingText && kind(current.name).type !== '图片'" class="btn" @click="reference(current)">选择引用片段</button>
         <button v-if="picker" class="tool" title="关闭文件选择" @click="emit('close')"><I name="close" /></button>
-        <template v-else>
+        <template v-else-if="!current.folder">
           <button class="tool" title="重命名" @click="edit(current)"><Pencil :size="16" /></button>
           <button class="tool" title="另存为" @click="saveAs(current)"><Download :size="17" /></button>
           <button class="tool danger" title="删除文件" @click="deleteFile(current)"><Trash2 :size="16" /></button>
         </template>
       </div>
       <p v-if="error" role="alert">{{ error }}</p>
-      <FilePreview v-if="layout" v-show="!readingText" :key="current.id" :layout="layout" :name="current.name" />
-      <template v-if="preview?.text && (!layout || readingText)">
-        <textarea ref="area" aria-label="文件预览" readonly :value="preview.text"></textarea>
+      <template v-if="preview?.text && readingText">
+        <textarea ref="area" aria-label="引用正文" readonly :value="preview.text"></textarea>
         <div class="r">
           <span class="muted">正文 · {{ preview.text.length }} 字符</span><span class="sp"></span>
           <button class="blue" @mousedown.prevent @click="select(current, true)">选择片段</button>
         </div>
       </template>
-      <small v-else-if="layout?.format === 'image'" class="muted">
-        {{ /\.(png|jpe?g|webp)$/i.test(current.name) && current.size <= 8 * 1024 ** 2
-          ? '引用时将发送原图，需要支持图片输入的第三方 API。' : '此图片仅支持查看。' }}
-      </small>
-      <div v-else-if="!layout && !error" class="empty">正在读取文件…</div>
+
     </div>
     <div v-if="selected.length || (picker && initial.length)" class="bottom">
       <div v-if="selected.length" class="r refs scroll">
@@ -533,6 +579,16 @@ function apply(fresh = false) {
 .library { padding: 0 var(--inset) }
 .heading { gap: 10px; padding: 24px 0 18px; flex-wrap: wrap }
 .heading b { font-size: 20px }
+.folders { flex: none; gap: 8px; margin-bottom: 14px; padding-bottom: 3px; white-space: nowrap; font-size: 13px }
+.folders > * { flex: none }
+.folders > span { margin-left: auto; font-size: 12px }
+.folder, .folders > button { background: var(--bar); border-radius: 9px }
+.folders button { gap: 6px; padding: 6px 10px; border-radius: 9px }
+.folder button + button { padding: 6px; display: grid; place-items: center }
+.folders button:hover, .folders .active, .folders > [aria-pressed=true] { background: var(--tint); color: var(--blue) }
+.folder .cut { max-width: 14em }
+.filename small { display: block; font-size: 12px; font-weight: 400 }
+.more-files { grid-column: 1 / -1; margin: 12px auto; display: block }
 .heading .muted, .toolbar, .preview > .r, .bottom { font-size: 13px }
 .find { position: relative; color: var(--muted); width: clamp(180px, 26cqw, 340px) }
 .find svg { position: absolute; left: 12px }
@@ -644,6 +700,10 @@ input[type='checkbox']:checked::after {
 }
 #library-menu button { width: 100%; gap: 10px }
 .bottom { border-top: 1px solid var(--border) }
+.file-details { padding: 12px var(--inset) 0; border-top: 1px solid var(--border) }
+.file-details .actions { border: 0 }
+.file-details [role="alert"] { padding-bottom: 8px }
+.open-file[aria-pressed="true"] { background: var(--tint) }
 .preview { padding: 20px; gap: 10px }
 .actions { gap: 10px; padding-bottom: 12px; border-bottom: 1px solid var(--border) }
 .actions b { font-size: 16px }

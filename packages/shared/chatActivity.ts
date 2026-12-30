@@ -1,5 +1,5 @@
 export type ToolState = 'running' | 'waiting' | 'done' | 'failed' | 'cancelled' | 'expired'
-type ToolEvent = { type: 'tool'; id: string; name: string; detail?: string; state: ToolState }
+type ToolEvent = { type: 'tool'; id: string; name: string; detail?: string; state: ToolState; offset?: number }
 export type ChatEvent =
   | { type: 'thinking' | 'end' }
   | { type: 'summary'; text: string; replace?: boolean }
@@ -24,7 +24,7 @@ export function recordStep(steps: ChatStep[], event: ChatEvent, offset = 0) {
   if (event.type === 'tool') {
     const prior = steps.find(step => step.type === 'tool' && step.id === event.id)
     if (prior?.type === 'tool') prior.state = event.state
-    else steps.push({ ...event, offset })
+    else steps.push({ ...event, offset: event.offset ?? offset })
   }
 }
 
@@ -36,5 +36,11 @@ export function finishSteps(steps: ChatStep[], state: 'cancelled' | 'failed' = '
 
 // Public summaries may refer to temporary attachments. Keep only timings and tool metadata on disk.
 export function savedSteps(steps?: ChatStep[]) {
-  return steps?.map(step => step.type === 'thought' ? { ...step, summary: undefined } : step)
+  return steps?.map(step => step.type === 'thought' ? { ...step, summary: undefined }
+    : step.state === 'waiting' || step.state === 'running' ? { ...step, state: 'expired' as const } : step)
+}
+
+export function proposalState(steps: ChatStep[] | undefined, index: number, state: ToolState) {
+  const step = steps?.find(s => s.type === 'tool' && s.id === 'proposal-' + index)
+  if (step?.type === 'tool') step.state = state
 }

@@ -4,7 +4,7 @@ import type { PlanAction } from './planActions.ts'
 export type CollaborationDraft = { id: string; hash: string; action: AppCall | PlanAction; ticket?: string }
 
 const names: Record<string, string> = {
-  plan: '日程管家', routine: '习惯教练', notebook: '笔记助手', reader: '阅读助手',
+  plan: '日程管家', routine: '习惯教练', notebook: '笔记助手', reader: '阅读助手', pdf: 'PDF 阅读助手',
   whiteboard: '白板画师', 'x-feed': 'X 观察员',
 }
 export function assistantName(app: AppInfo) {

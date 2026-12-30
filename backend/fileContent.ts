@@ -10,6 +10,11 @@ const MiB = 1024 ** 2
 const textType =
   /^\.(md|markdown|txt|csv|tsv|json|jsonl|log|xml|html|css|scss|js|jsx|ts|tsx|vue|mjs|cjs|py|rb|go|rs|java|cs|c|cpp|h|swift|sql|sh|toml|ya?ml|ini|env|tex|rst|srt|vtt|diff|kt|php|bat|ps1)$/i
 
+export function supportsReference(name: string) {
+  const ext = extname(name)
+  return textType.test(ext) || /^\.env(\..+)?$/i.test(name) || /^\.(pdf|docx|xlsx|pptx|png|jpe?g|webp)$/i.test(ext)
+}
+
 export function fileLayout(name: string, size: number, read: () => Buffer): FileLayout | undefined {
   const ext = extname(name).slice(1).toLowerCase()
   if (/^(png|jpe?g|webp|gif|bmp|avif)$/.test(ext)) {
@@ -94,7 +99,7 @@ export async function fileContent(name: string, size: number, read: () => Buffer
     if (!text.trim()) throw Error('没有可引用的文字，暂不支持扫描件识别')
     if (text.length > 4 * MiB) throw Error('提取的正文过长，请拆分文档后引用')
   } else {
-    if (!textType.test(ext) && !/^\.env(\..+)?$/i.test(name))
+    if (!supportsReference(name))
       throw Error('该格式可保存和另存，暂不支持预览或引用')
     if (size > 4 * MiB) throw Error('文本超过 4 MiB，请拆分后引用')
     const data = read()

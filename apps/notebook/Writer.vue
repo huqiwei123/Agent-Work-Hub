@@ -20,11 +20,14 @@ import WikiReference from './WikiReference.vue'
 import { wikiNodes } from './wikiNodes'
 import { blocks as wikiBlocks, navigation, type Block } from './wiki'
 import EmojiPicker from './EmojiPicker.vue'
+import { InlineEmoji } from './emoji'
+import { NoteVisualBlock } from './noteVisualNode'
+import { emojiTasksKey } from './emojiTasks'
 import FindBar from './FindBar.vue'
 import AnnotationEditor from './AnnotationEditor.vue'
 import { Annotation, InlineCode } from './annotations'
 import WritingAI from './WritingAI.vue'
-import { label, newNote, type Note } from './book'
+import { label, newNote, type CustomEmoji, type Note } from './book'
 import { cover, noteImage, storePhoto } from './art'
 import { CodeBlock } from './codeBlock'
 import { webLink } from './markdownTable'
@@ -59,6 +62,8 @@ const editor = shallowRef<Editor>()
 const rich = ref<InstanceType<typeof RichDialog>>()
 const blockMenu = ref<InstanceType<typeof BlockMenu>>()
 const wiki = ref<InstanceType<typeof WikiMenu>>()
+const emojiPicker = ref<InstanceType<typeof EmojiPicker>>()
+const emojiTasks = inject(emojiTasksKey)!
 const { views: wikiViews, extensions: wikiExtensions } = wikiNodes(() => props.notes)
 const cells = computed(() => editor.value && selectedCells(editor.value.state.selection))
 function markActive(e: Editor, key: string) {
@@ -434,9 +439,16 @@ function track(e: Editor) {
   if (match) locate(from - match[1].length - 1, from, match[1])
   else slash.value = undefined
 }
-function insertEmoji(emoji: string) {
-  const { view } = editor.value!
-  view.dispatch(closeHistory(view.state.tr).insertText(emoji).scrollIntoView())
+function insertEmoji(emoji: string | CustomEmoji, triggered: boolean) {
+  const e = editor.value
+  if (!e?.isEditable || !props.selected || props.note.readOnly) return
+  const { view } = e
+  const { from, to } = view.state.selection
+  const start = triggered ? from - 1 : from
+  const tr = closeHistory(view.state.tr)
+  if (typeof emoji === 'string') tr.insertText(emoji, start, to)
+  else tr.replaceRangeWith(start, to, e.schema.nodes.inlineEmoji.create(emoji))
+  view.dispatch(tr.scrollIntoView())
   view.dispatch(closeHistory(view.state.tr))
   view.focus()
 }
@@ -669,7 +681,7 @@ onMounted(() => {
       }),
       BlockIndent, TaskList, TaskItem.configure({ nested: true, a11y: { checkboxLabel: node => node.textContent || '未命名任务' } }),
       NotebookHighlight.configure({ multicolor: true }), InlineCode, CodeBlock, Annotation, Card, Photo, Whiteboard, Columns, calloutNode(() => callouts.value),
-      ...richBlocks,
+      InlineEmoji, NoteVisualBlock, ...richBlocks,
       ...wikiExtensions,
       TableKit.configure({ table: { resizable: true, cellMinWidth: 72, allowTableNodeSelection: true } }),
       DragHandle.configure({
@@ -725,6 +737,7 @@ onMounted(() => {
       scrollMargin: { top: 24, right: 0, bottom: 112, left: 0 },
       handleKeyDown(view, event) {
         if (props.note.readOnly) return false
+        if (emojiPicker.value?.editorKey(event)) return true
         if ((event.key === 'ArrowRight' || event.key === 'Enter') && view.state.selection.$from.nodeAfter?.text?.startsWith(')') &&
             !event.isComposing && !view.composing && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
           // Skip the paired ')' on ArrowRight. Enter should still split the paragraph.
@@ -756,6 +769,10 @@ onMounted(() => {
         beforeinput(view, event) {
           if (props.note.readOnly) return false
           if (event.inputType !== 'insertText' || !event.data || event.isComposing || view.composing) return false
+          if ((event.data === ':' || event.data === '：') && emojiPicker.value?.trigger(event.data)) {
+            event.preventDefault()
+            return true
+          }
           if (typeText(editor.value!, event.data, callouts.value)) {
             // Typing over an auto-paired bracket only moves the caret.
             if (event.data === ']') wiki.value?.update()
@@ -816,14 +833,20 @@ onMounted(() => {
       }
     },
     onSelectionUpdate({ editor: e, transaction }) {
+      emojiPicker.value?.dismiss()
       if (!transaction.docChanged) wiki.value?.dismiss()
       slash.value = undefined
       selectionMenu = ''
       if (!transaction.docChanged && positions.findLastIndex(pos => pos < e.state.selection.from) !== currentHeading)
         sendOutline(e)
     },
-    onTransaction() { triggerRef(editor) },
+    onTransaction({ transaction, appendedTransactions }) {
+      emojiTasks.map(props.note, transaction)
+      for (const tr of appendedTransactions) emojiTasks.map(props.note, tr)
+      triggerRef(editor)
+    },
   })
+  emojiTasks.resume(props.note)
   // Normalize the editor view without saving or changing the last-edited time on open.
   const links = normalizeMarkdownLinks(editor.value.state)
   if (links) editor.value.view.dispatch(links.setMeta('addToHistory', false).setMeta('preventUpdate', true))
@@ -840,6 +863,7 @@ onMounted(() => {
   document.addEventListener('scroll', scrollMenu, true)
 })
 onBeforeUnmount(() => {
+  emojiTasks.suspend(props.note)
   off()
   document.removeEventListener('scroll', scrollMenu, true)
   editor.value?.destroy()
@@ -862,9 +886,9 @@ defineExpose({
     if (!state || state.selection.empty) return ''
     const { from, to } = state.selection
     let picture = 0
-    state.doc.nodesBetween(0, from, node => { if (node.type.name === 'photo') picture++ })
+    state.doc.nodesBetween(0, from, node => { if (node.type.name === 'photo' || node.type.name === 'inlineEmoji') picture++ })
     return state.doc.textBetween(from, to, '\n', node => {
-      if (node.type.name === 'photo') return '【图' + ++picture + '】'
+      if (node.type.name === 'photo' || node.type.name === 'inlineEmoji') return '【图' + ++picture + '】'
       if (node.type.name === 'card') return props.notes.find(n => n.id === node.attrs.id)?.title ?? '文档链接'
       return node.type.name === 'whiteboard' ? '引用白板' : '\n'
     })
@@ -928,7 +952,8 @@ defineExpose({
     <button title="撤销" :disabled="!editor.can().undo()" @click="editor.chain().focus().undo().run()"><I name="undo" /></button>
     <button title="重做" :disabled="!editor.can().redo()" @click="editor.chain().focus().redo().run()"><I name="redo" /></button>
   </div>
-  <EmojiPicker v-if="selected && editor && !note.readOnly" id="body-emoji" :editor="editor" @beforetoggle="popupOpen = $event.newState === 'open'" @pick="insertEmoji" />
+  <EmojiPicker v-if="selected && editor && !note.readOnly" id="body-emoji" ref="emojiPicker" :editor="editor"
+    :inline="localEdition || encrypted" :note="note" @beforetoggle="popupOpen = $event.newState === 'open'" @pick="insertEmoji" />
   <div v-if="selected && !note.readOnly && editor?.isActive('table')" id="table-actions" ref="tableMenu" popover class="menu-panel"
     @beforetoggle="popupOpen = $event.newState === 'open'" @keydown="tableKeys">
     <button v-for="([action, name, icon], i) in tableActions" :key="action" :autofocus="!i"

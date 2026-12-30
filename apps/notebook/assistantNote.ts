@@ -2,10 +2,12 @@ import { generateJSON, type JSONContent } from '@tiptap/core'
 import { StarterKit } from '@tiptap/starter-kit'
 import { TableKit } from '@tiptap/extension-table'
 import { noteMarkdown, renderNote } from './noteMarkdown'
+import { NoteVisualBlock } from './noteVisualNode'
 
-export function assistantNote(title: string, body: string): JSONContent {
-  const source = noteMarkdown(title, body)
-  const doc: JSONContent = generateJSON(renderNote(source), [StarterKit, TableKit])
+export function assistantNote(title: string, body: string, preserveLayout = false): JSONContent {
+  const source = noteMarkdown(title, body, preserveLayout)
+  const doc: JSONContent = generateJSON(renderNote(source), [StarterKit, TableKit, NoteVisualBlock])
+  if (preserveLayout && doc.content?.length) return doc
   // Keep plain lines independently editable, without creating paragraphs for blank separators.
   const blocks: JSONContent[] = []
   for (const block of doc.content ?? []) {

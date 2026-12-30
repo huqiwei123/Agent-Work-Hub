@@ -16,9 +16,10 @@ import { videoResponse, videoTypes } from './appVideo'
 import { creativeAction, saveAs, saveNotebookCanvas } from './creative'
 import { writingPrompt } from './notebookAI'
 import { generateAutoCover } from './autoCover'
-import { coverAction } from '../packages/shared/notebookAI'
+import { coverAction, emojiAction } from '../packages/shared/notebookAI'
 import { notebookMenu } from './notebookMenu'
 import { readSource, sourceUrl, webUrl } from './publicSource'
+import { documentApp } from '../packages/shared/office'
 import { readerVideo } from './readerVideo'
 import type { Connections } from './connections'
 import { translateArticle } from './readerTranslation'
@@ -46,15 +47,23 @@ type Entry = {
 }
 type Request = (method: string, ...args: any[]) => Promise<any>
 type Pane = { id: string; rect: Bounds }
+function isOffice(info: AppInfo) {
+  return info.builtin && (info.id === 'word' || info.id === 'excel')
+}
+
 export class AppViews {
   readonly browser: Browser
   private theme: 'light' | 'dark' = 'light'
   private reduce = false
+  private themeFor(info: AppInfo) {
+    // Imported text can specify black without specifying a page or cell background.
+    return isOffice(info) ? 'light' : this.theme
+  }
   setTheme(dark: boolean, reduce: boolean) {
     this.reduce = reduce
     this.theme = dark ? 'dark' : 'light'
-    for (const { view } of this.entries.values()) {
-      if (!view.webContents.isDestroyed()) view.webContents.send('awh-theme', this.theme, this.reduce)
+    for (const { view, info } of this.entries.values()) {
+      if (!view.webContents.isDestroyed()) view.webContents.send('awh-theme', this.themeFor(info), this.reduce)
     }
   }
   entries = new Map<string, Entry>()
@@ -143,8 +152,8 @@ export class AppViews {
         }
         const { prompt, instructions } = writingPrompt(value)
         return this.runModelTask(entry, value.id, async (signal, id) => {
-          if (value.action === coverAction) {
-            const image = await request('notebookImage', model, prompt, instructions, id)
+          if (value.action === coverAction || value.action === emojiAction) {
+            const image = await request('notebookImage', model, prompt, instructions, id, value.action === emojiAction)
             signal.throwIfAborted()
             return image
           }
@@ -177,6 +186,28 @@ export class AppViews {
         return boards
       }
       if (info.builtin && info.enabled && view.getVisible()) {
+        const office = isOffice(info)
+        if (office && !lifetime.signal.aborted && action === 'officeFile' && typeof value === 'string')
+          return request('officeFile', value, info.id)
+        if (office && !lifetime.signal.aborted && action === 'officeList') {
+          const files: { name: string }[] = await request('files')
+          return files.filter(file => documentApp(file.name) === info.id)
+        }
+        if ((info.id === 'pdf' || office) && !lifetime.signal.aborted) {
+          if (!office && action === 'pdfFile' && typeof value === 'string') return request('pdfFile', value)
+          if (action === (office ? 'print' : 'pdfPrint')) {
+            return new Promise<boolean>((resolve, reject) => {
+              view.webContents.print({ silent: false, printBackground: true }, (ok, reason) => {
+                if (!ok && reason && !/cancel/i.test(reason)) reject(Error(reason))
+                else resolve(ok)
+              })
+            })
+          }
+          if (!office && action === 'pdfList') {
+            const files: { name: string }[] = await request('files')
+            return files.filter(file => /\.pdf$/i.test(file.name))
+          }
+        }
         if (info.id === 'notebook' && action === 'copyNoteImage' && !lifetime.signal.aborted) {
           const { png, html } = value ?? {}
           if (typeof png !== 'string' || !png.startsWith('data:image/png;base64,') || png.length > 10 * 1024 ** 2 ||
@@ -222,15 +253,20 @@ export class AppViews {
       const entry = this.owner(e.sender)
       const { info, view, lifetime } = entry
       const notebook = info.builtin && info.id === 'notebook'
-      if (e.senderFrame !== e.sender.mainFrame || (info.builtin && info.id !== 'xmind' && !notebook) ||
+      const office = isOffice(info)
+      if (e.senderFrame !== e.sender.mainFrame || (info.builtin && info.id !== 'xmind' && info.id !== 'pdf' && !notebook && !office) ||
           !info.enabled || !info.permissions.includes('file.export') ||
           !view.getVisible() || entry.exporting) throw Error('请在已授权的应用中导出文件')
       entry.exporting = true
       try {
-        if (notebook && content === null && typeof name === 'string' && name.endsWith('.pdf')) {
+        if (info.builtin && info.id === 'pdf' && !(content instanceof Uint8Array)) throw Error('无效的 PDF 文件')
+        if ((office || notebook) && content === null && typeof name === 'string' && name.endsWith('.pdf')) {
           content = await view.webContents.printToPDF({ pageSize: 'A4', printBackground: true,
             margins: { top: .68, bottom: .68, left: .72, right: .72 } })
           if (lifetime.signal.aborted || !view.getVisible()) return false
+        } else if (office && !(content instanceof Uint8Array && name?.endsWith?.(info.id === 'word' ? '.docx' : '.xlsx')) &&
+            !(typeof content === 'string' && name?.endsWith?.(info.id === 'word' ? '.txt' : '.csv'))) {
+          throw Error('不支持此导出格式')
         } else if (notebook && (typeof content !== 'string' || typeof name !== 'string' || !name.endsWith('.md'))) {
           throw Error('笔记仅支持导出 Markdown 和 PDF')
         }
@@ -297,11 +333,11 @@ export class AppViews {
       }
       if (type === 'notebook-context' && entry.retrieval && entry.retrieval.version !== data?.version)
         entry.modelTasks?.get(entry.retrieval.id)?.abort()
-      if (type === 'reader-content') {
+      if (type === 'reader-content' || type === 'pdf-content') {
         if (entry.question && entry.question.id === data?.id) entry.question.finish(data.data)
         return
       }
-      if (type === 'reader-context' && entry.question && entry.question.version !== data?.version) entry.question.finish()
+      if ((type === 'reader-context' || type === 'pdf-context') && entry.question && entry.question.version !== data?.version) entry.question.finish()
       if (type === 'ready') {
         entry.ready = true
         this.tell(entry.info.id, 'name', entry.info.name)
@@ -398,9 +434,9 @@ export class AppViews {
       throw Error('请在对应应用的助手侧栏中操作。')
     return entry
   }
-  readArticle(id: string, hash: string, preview: ReadingPreview) {
-    const entry = this.active('reader', hash)
-    if (!entry.info.builtin || !entry.info.assistant || !preview?.version) throw Error('请先打开文章。')
+  readArticle(id: string, hash: string, preview: ReadingPreview, app: 'reader' | 'pdf') {
+    const entry = this.active(app, hash)
+    if (!entry.info.builtin || !entry.info.assistant || !preview?.version) throw Error(app === 'pdf' ? '请先打开 PDF。' : '请先打开文章。')
     entry.question?.finish()
     return new Promise<ReadingContent>((resolve, reject) => {
       const timer = setTimeout(() => entry.question?.finish(), 60000)
@@ -409,11 +445,11 @@ export class AppViews {
         finish(data) {
           clearTimeout(timer)
           entry.question = undefined
-          if (!data) return reject(Error('文章已切换或内容读取失败，请重新提问。'))
+          if (!data) return reject(Error(app === 'pdf' ? 'PDF 或选区已变化，或内容读取失败，请重新提问。' : '文章已切换或内容读取失败，请重新提问。'))
           resolve({ ...data, title: preview.title, selection: preview.selection })
         },
       }
-      this.tell('reader', 'reader-question', { id, version: preview.version })
+      this.tell(app, app + '-question', { id, version: preview.version })
     })
   }
   readNotebook(turn: Turn, preview: ReadingPreview, connection: Connection) {
@@ -728,7 +764,7 @@ export class AppViews {
     const { view, info } = entry
     if (view.getVisible() !== !!rect) {
       if (!rect && (info.id === 'vault' || info.id === 'notebook')) this.tell(info.id, 'lock', null)
-      if (isFeed(info) || info.id === 'reader' || info.permissions.includes('video.import'))
+      if (isFeed(info) || info.id === 'reader' || ['pdf', 'word', 'excel'].includes(info.id) || info.permissions.includes('video.import'))
         this.tell(info.id, 'app-visibility', !!rect)
       view.setVisible(!!rect)
     }
@@ -755,15 +791,17 @@ export class AppViews {
     const whiteboard = media && id === 'whiteboard'
     const boardImages = info.builtin && info.enabled && id === 'notebook' && info.permissions.includes('storage.read')
       ? new Set<string>() : undefined
-    const worker = isCreativeApp(info) && id === 'devtools' ? 'blob:' : "'none'"
+    const office = isOffice(info) && info.enabled
+    const pdf = info.builtin && info.enabled && id === 'pdf'
+    const worker = pdf ? "'self'" : isCreativeApp(info) && id === 'devtools' ? 'blob:' : "'none'"
     bucket.webRequest.onBeforeRequest((d, cb) => {
       const image = d.resourceType === 'image' && d.url.startsWith('https://pbs.twimg.com/')
       const video = d.resourceType === 'media' && d.url.startsWith('https://video.twimg.com/')
       cb({ cancel: !(d.url.startsWith('awh://app/') || (whiteboard && d.url.startsWith('blob:awh://app/')) || (feed && (image || video))) })
     })
     const csp =
-      "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:" + (media || boardImages ? " 'self'" : '') + (whiteboard ? " blob:; connect-src 'self' data: blob:" : media ? "; connect-src 'self'" : '') + (feed ? " https://pbs.twimg.com; media-src https://video.twimg.com" : "") + (videos ? "; media-src 'self'" : "") + "; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src " + worker
-      + (whiteboard ? "; font-src 'self' data:" : boardImages ? "; font-src data:; media-src 'self'" : reader ? "; media-src 'self'" : '')
+      "default-src 'none'; script-src 'self'" + (pdf ? " 'wasm-unsafe-eval'" : '') + "; style-src 'self' 'unsafe-inline'; img-src data:" + (media || boardImages ? " 'self'" : '') + (whiteboard ? " blob:; connect-src 'self' data: blob:" : media ? "; connect-src 'self'" : '') + (feed ? " https://pbs.twimg.com; media-src https://video.twimg.com" : "") + (videos ? "; media-src 'self'" : "") + "; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src " + worker
+      + (pdf ? "; font-src 'self' data: blob:; connect-src 'self'" : whiteboard ? "; font-src 'self' data:" : boardImages ? "; font-src data:; media-src 'self'" : reader ? "; media-src 'self'" : '')
     bucket.protocol.handle('awh', async (req) => {
       const path = new URL(req.url).pathname
       if (reader && path === '/reader-video') return readerVideo(req, lifetime.signal)
@@ -775,7 +813,13 @@ export class AppViews {
       if (boardImages && path.startsWith('/attachment/') && mediaKey.test(path.slice(12))) {
         return videoResponse(req, part => this.request('noteMedia', path.slice(12), part))
       }
-      if (((whiteboard || boardImages) && /^\/chunks\/[\w-]+\.js$/.test(path)) ||
+      if (pdf && /^\/(pdf\.worker\.js|(?:cmaps|standard_fonts|wasm)\/[\w-]+\.(?:bcmap|pfb|ttf|wasm|mjs))$/.test(path)) {
+        const body = await readFile(join(this.builtin, id, path)).catch(() => null)
+        if (!body) return new Response(null, { status: 404 })
+        const mime = path.endsWith('.wasm') ? 'application/wasm' : path.endsWith('js') ? 'text/javascript' : 'application/octet-stream'
+        return new Response(body, { headers: { 'Content-Type': mime } })
+      }
+      if (((whiteboard || boardImages || pdf || office) && /^\/chunks\/[\w-]+\.js$/.test(path)) ||
           (whiteboard && /^\/fonts\/[\w-]+\/[\w.-]+\.woff2$/.test(path))) {
         const body = await readFile(join(this.builtin, id, path)).catch(() => null)
         if (!body) return new Response(null, { status: 404 })
@@ -796,8 +840,8 @@ export class AppViews {
       if (path === '/styles.css') return new Response(css, { headers: { 'Content-Type': 'text/css' } })
       if (path === '/')
         return new Response(
-          `<!doctype html><html lang="zh-CN" data-awh-theme="${this.theme}"${this.reduce ? ' data-awh-reduce' : ''}><meta charset="UTF-8">
-          <meta name="color-scheme" content="light dark">
+          `<!doctype html><html lang="zh-CN" data-awh-theme="${this.themeFor(info)}"${this.reduce ? ' data-awh-reduce' : ''}><meta charset="UTF-8">
+          <meta name="color-scheme" content="${office ? 'light' : 'light dark'}">
           <link rel="stylesheet" href="/styles.css"><style>${appTheme}\n${scrollbars}\n${feed ? dialogs : ''}</style>
           <body><div id="app"></div><script type="module" src="/main.js"></script></body></html>`,
           { headers: { 'Content-Type': 'text/html', 'Content-Security-Policy': csp } }
@@ -817,7 +861,7 @@ export class AppViews {
     })
     const wc = view.webContents
     // A theme change can race the initial navigation, before the preload is listening.
-    wc.on('dom-ready', () => wc.send('awh-theme', this.theme, this.reduce))
+    wc.on('dom-ready', () => wc.send('awh-theme', this.themeFor(info), this.reduce))
     this.entries.set(id, { view, info, boardImages, ready: false, queue: [], lifetime })
     wc.setWindowOpenHandler(() => ({ action: 'deny' }))
     wc.on('will-navigate', (e) => e.preventDefault())
@@ -828,7 +872,7 @@ export class AppViews {
     wc.on('before-input-event', (e, k) => {
       if (k.type === 'keyDown') this.activatePane(id)
       if ((videos || feed || isCreativeApp(info) || (!info.builtin && this.entries.get(id)?.customNavigation) ||
-          (info.builtin && ['routine', 'notebook', 'browser', 'bookmarks', 'vault', 'daily-weekly-report', 'xmind'].includes(id))) && k.key === 'Escape') return
+          (info.builtin && ['routine', 'notebook', 'browser', 'bookmarks', 'vault', 'daily-weekly-report', 'xmind', 'pdf', 'word', 'excel'].includes(id))) && k.key === 'Escape') return
       if (k.type === 'keyDown' && ((k.control && k.key.toLowerCase() === 'k') || k.key === 'Escape')) {
         if (this.entries.get(id)?.window) {
           if (k.key === 'Escape') return

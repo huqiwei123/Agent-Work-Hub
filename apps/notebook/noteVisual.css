@@ -1,0 +1,68 @@
+.nv-block {
+  --nv-line: color-mix(in srgb, currentColor 15%, transparent);
+  --nv-muted: color-mix(in srgb, currentColor 70%, transparent);
+  --nv-good: light-dark(#278568, #5dc6a8);
+  font: 15px/1.55 system-ui, sans-serif;
+  text-align: left;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  margin-block: 1em;
+  container-type: inline-size;
+  min-width: 0;
+}
+.nv-block *, .nv-block { box-sizing: border-box }
+.nv-block .nv-title { font-weight: 700; font-size: 1.06em }
+.nv-block .nv-desc, .nv-block .nv-footer { margin-top: .24em }
+.nv-block .nv-desc, .nv-block .nv-caption { color: var(--nv-muted); font-size: .93em }
+.nv-block .nv-caption { margin-top: .7em; grid-column: 1 / -1 }
+.nv-block .nv-photo, .nv-block .nv-missing {
+  width: 100%; object-fit: cover; display: block; border-radius: 14px; margin: 0;
+}
+.nv-block .nv-missing {
+  display: grid; place-items: center; color: var(--nv-muted); background: var(--nv-line); font-size: .86em;
+}
+.nv-gallery { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px }
+.nv-gallery :is(.nv-photo,.nv-missing) { aspect-ratio: 16/9; margin-bottom: .55em }
+.nv-gallery .nv-caption { margin-top: 0 }
+.nv-image .nv-photo { object-fit: contain; height: auto }
+.nv-list .nv-item { display: flex; align-items: flex-start; gap: 12px; padding-block: 1em }
+.nv-list .nv-item + .nv-item { border-top: 1px solid var(--nv-line) }
+.nv-list .nv-item:first-child { padding-top: 0 }
+.nv-list .nv-item:last-child { padding-bottom: 0 }
+.nv-list :is(.nv-photo,.nv-missing) { width: 24%; flex: none; aspect-ratio: 4/3 }
+.nv-list .nv-desc { font-size: 1em; color: inherit }
+.nv-layers, .nv-meter { border: 1px solid var(--nv-line); border-radius: 15px; padding: 12px }
+.nv-layers { text-align: center }
+.nv-layers .nv-item { padding: .75em; border-radius: 9px; background: color-mix(in srgb, var(--nv-color) 17%, transparent) }
+.nv-slate { --nv-color: #8197b6 }
+.nv-blue { --nv-color: #468ffc }
+.nv-layers .nv-purple { --nv-color: #9875ee; box-shadow: inset 0 0 0 1.5px var(--nv-color) }
+.nv-green { --nv-color: #38a88d }
+.nv-sand { --nv-color: #efa53d }
+.nv-arrow { line-height: 1.8; color: var(--nv-muted); font-size: 1.1em }
+.nv-cells, .nv-devices { display: grid; gap: 5px; grid-template-columns: repeat(2, minmax(0,1fr)); font-size: .88em }
+.nv-cells { margin: .55em 0 }
+.nv-cell { border-radius: 6px; padding: .45em; background: light-dark(#ffffffdf, #10152299) }
+.nv-devices { grid-template-columns: repeat(3, minmax(0,1fr)) }
+.nv-device { border: 1px solid var(--nv-line); border-radius: 8px; padding: .75em .3em }
+.nv-device svg { display: block; margin: 0 auto .55em; color: var(--nv-muted) }
+.nv-meter .nv-number { font-size: 1.7em; font-weight: 700; color: var(--nv-good); margin-block: .14em }
+.nv-meter .nv-bar {
+  --nv-alert: light-dark(#edaaa8, #bd6566);
+  --nv-start: var(--nv-good);
+  --nv-end: var(--nv-alert);
+  position: relative; margin: 1em 1.15em .65em; height: 20px; border-radius: 7px;
+  background: linear-gradient(to right, var(--nv-start) var(--nv-limit), var(--nv-end) var(--nv-limit));
+}
+.nv-meter .nv-above { --nv-start: var(--nv-alert); --nv-end: var(--nv-good) }
+.nv-bar::after { content: ''; position: absolute; left: var(--nv-limit); inset-block: -5px; border-left: 2px solid currentColor }
+.nv-ticks { display: flex; justify-content: space-between; margin-inline: 1.15em; font-variant-numeric: tabular-nums }
+.nv-ticks span { width: 0; display: flex; justify-content: center; white-space: nowrap; font-size: .9em }
+@container (max-width: 360px) {
+  .nv-block .nv-item, .nv-block .nv-ticks span, .nv-block .nv-device { font-size: 13px }
+  .nv-block :is(.nv-photo,.nv-missing) { border-radius: 9px }
+}
+@media print {
+  .nv-block { print-color-adjust: exact; color-scheme: light }
+  .nv-block .nv-item, .nv-meter { break-inside: avoid }
+}

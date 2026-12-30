@@ -9,7 +9,7 @@ import { createServer } from 'node:http'
 import { week } from '../packages/shared/model.ts'
 const require = createRequire(import.meta.url)
 const otherApps = ['灵感收集', '信息订阅', '灵感白板', '项目管理', '开发工具箱', '个人记账', 'X 订阅', '浏览器', '网页收藏', '密码箱',
-  '每日周报', '健身计划', '番茄时钟', 'XMind']
+  '每日周报', '健身计划', '番茄时钟', 'XMind', 'PDF', 'Word', 'Excel']
 const officialApps = ['工作规划', '习惯打卡', '笔记本', ...otherApps]
 const otherWidgets = otherApps.flatMap(name => {
   if (name === 'X 订阅') return ['最新动态', 'X 订阅动态']

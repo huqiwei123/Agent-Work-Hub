@@ -418,6 +418,13 @@ async function start() {
         return request(action, id)
       case 'dropFiles':
         return request('uploadFiles', id)
+      case 'linkFolder': {
+        const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+          title: '关联本机文件夹（只读，包含子文件夹）', buttonLabel: '关联文件夹', properties: ['openDirectory'],
+        })
+        if (!canceled && filePaths[0]) return request(action, filePaths[0])
+        return
+      }
       case 'uploadFiles': {
         const { canceled, filePaths } = await dialog.showOpenDialog(win, {
           title: '上传到文件中心', buttonLabel: '上传', properties: ['openFile', 'multiSelections'],
@@ -471,7 +478,8 @@ async function start() {
           const reply = await request(action, connection, { ...data, reading })
           return { ...views.offer(data.active, data.appHash, reply), sources: reading.sources }
         }
-        if (action === 'assistant' && data.active === 'reader') data.reading = await views.readArticle(data.id, data.appHash, value)
+        if (action === 'assistant' && (data.active === 'reader' || data.active === 'pdf'))
+          data.reading = await views.readArticle(data.id, data.appHash, value, data.active)
         if (action === 'assistant' && data.active !== 'bot') {
           views.active(data.active, data.appHash)
           return views.offer(data.active, data.appHash, await request(action, connections.resolve(id), data))
@@ -480,8 +488,10 @@ async function start() {
       case 'stopChat': {
         const notebook = views.entries.get('notebook')
         if (notebook?.retrieval?.id === id) return notebook?.modelTasks?.get(id)?.abort()
-        const question = views.entries.get('reader')?.question
-        if (question && question.id === id) return question.finish()
+        for (const app of ['reader', 'pdf']) {
+          const question = views.entries.get(app)?.question
+          if (question && question.id === id) return question.finish()
+        }
         return request(action, id)
       }
       case 'cliSkills': {
@@ -493,6 +503,8 @@ async function start() {
       case 'codexPrograms':
       case 'cliModels':
       case 'files':
+      case 'linkedFiles':
+      case 'unlinkFolder':
       case 'viewFile':
       case 'previewFile':
       case 'renameFile':

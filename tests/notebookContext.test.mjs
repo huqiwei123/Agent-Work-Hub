@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { notebookQuery } from '../backend/notebookContext.ts'
 import { notebookContent, referencedNotes } from '../apps/notebook/context.ts'
-import { activeReferences, noteReference, noteToken } from '../frontend/src/noteReferences.ts'
+import { activeReferences, noteReference, referenceToken } from '../frontend/src/noteReferences.ts'
 import { appendNoteBody, noteCommand, noteTarget, replaceNoteText } from '../apps/notebook/assistantTools.ts'
 import { readingInput } from '../backend/readerContext.ts'
 import { titlePageSize } from '../packages/shared/agent.ts'
@@ -11,13 +11,22 @@ const text = value => ({ type: 'text', text: value })
 const block = (type, ...content) => ({ type, content })
 const note = (id, title, ...content) => ({ id, title, body: block('doc', ...content) })
 
+test('各助手的 $ 文件搜索支持中文和空格，跳过已插入的技能和笔记', () => {
+  assert.equal(referenceToken('根据$年度 清单.pdf'), '$年度 清单.pdf')
+  assert.equal(referenceToken('$draft 总结', '$draft'), undefined)
+  assert.equal(referenceToken('$draft 总结$附件', '$draft'), '$附件')
+  assert.equal(referenceToken('$「内容」和$报告'), '$报告')
+  assert.equal(referenceToken('$报告\n另起一行'), undefined)
+  assert.equal(referenceToken('$报告@笔记助手'), undefined)
+})
+
 test('笔记助手 $ 引用由选择产生，按出现顺序去重并区分同名笔记', () => {
   const first = noteReference(note('a', '日出计划'), [])
   const second = noteReference(note('b', '日出计划'), [first])
   const refs = [first, second]
-  assert.equal(noteToken('参考$山行'), '$山行')
-  assert.equal(noteToken(first.token + ' 和$'), '$')
-  assert.equal(noteToken(first.token), undefined)
+  assert.equal(referenceToken('参考$山行'), '$山行')
+  assert.equal(referenceToken(first.token + ' 和$'), '$')
+  assert.equal(referenceToken(first.token), undefined)
   assert.equal(first.token, '$「日出计划」')
   assert.notEqual(first.token, second.token)
   assert.deepEqual(activeReferences(second.token + first.token + first.token, refs), [second, first])

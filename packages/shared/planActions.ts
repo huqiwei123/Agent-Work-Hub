@@ -15,7 +15,7 @@ export type PlanAction =
 export type TaskChange =
   | { hash: string; fields: TaskFields; original?: Item; operation?: TaskOperation }
   | { hash: string; tasks: TaskFields[]; original?: never; operation?: never }
-export type AssistantReply = { text: string; images?: string[] } | { action: PlanAction | AppCall; normalized?: string }
+export type AssistantReply = { text: string; images?: string[] } | { action: PlanAction | AppCall; normalized?: string; toolText?: string }
 
 const planToolDescriptions: Record<PlanTool, string> = {
   plan_find_tasks: '用户要查看日程、搜索标题或了解完成状态时，按日期和标题关键词查询。结果仅在本机显示。执行操作时直接调用对应工具，无需先查。',

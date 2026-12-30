@@ -53,21 +53,22 @@ export async function codexOutput({ thread, image }: Awaited<ReturnType<typeof c
   }
 }
 
-export function imageRequest(c: Connection, prompt: string, instructions: string) {
+export function imageRequest(c: Connection, prompt: string, instructions: string, emoji = false) {
   const url = new URL(endpoint(c))
   const model = c.model
-  const combined = instructions + '\n笔记摘录：' + prompt
+  const combined = instructions + (emoji ? '\n表情描述：' : '\n笔记摘录：') + prompt
+  const size = emoji ? '1024x1024' : '1536x1024'
   if ((/^gpt-image-/i.test(model) && !c.full) || url.origin === 'https://api.openai.com') {
     url.pathname = url.pathname.replace(/\/chat\/completions\/?$/, /^gpt-image-/i.test(model) ? '/images/generations' : '/responses')
   }
   if (/\/images\/generations\/?$/.test(url.pathname)) {
-    const format = /^gpt-image-/i.test(model) ? { output_format: 'webp', size: '1536x1024' } : { response_format: 'b64_json' }
+    const format = /^gpt-image-/i.test(model) ? { output_format: 'webp', size } : { response_format: 'b64_json' }
     return { url, body: { model, prompt: combined, n: 1, ...format } }
   }
   if (/\/responses\/?$/.test(url.pathname)) {
     return { url, body: {
       model, instructions, input: prompt, store: false, tool_choice: 'required', parallel_tool_calls: false,
-      tools: [{ type: 'image_generation', output_format: 'webp', size: '1536x1024' }],
+      tools: [{ type: 'image_generation', output_format: 'webp', size }],
     } }
   }
   return { url, body: { model, modalities: ['image', 'text'], stream: false, messages: [
@@ -75,8 +76,8 @@ export function imageRequest(c: Connection, prompt: string, instructions: string
   ] } }
 }
 
-async function apiImage(c: Connection & Metered, prompt: string, instructions: string, signal: AbortSignal) {
-  const { url, body } = imageRequest(c, prompt, instructions)
+async function apiImage(c: Connection & Metered, prompt: string, instructions: string, signal: AbortSignal, emoji: boolean) {
+  const { url, body } = imageRequest(c, prompt, instructions, emoji)
   const response = await fetch(url, {
     method: 'POST', redirect: 'error', signal,
     headers: { 'Content-Type': 'application/json', ...(c.key && { Authorization: 'Bearer ' + c.key }) },
@@ -119,12 +120,12 @@ async function apiImage(c: Connection & Metered, prompt: string, instructions: s
   return inlineImage(result)
 }
 
-export async function generateNotebookImage(c: Connection, prompt: string, instructions: string, cwd: string, signal: AbortSignal) {
+export async function generateNotebookImage(c: Connection, prompt: string, instructions: string, cwd: string, signal: AbortSignal, emoji = false) {
   try {
     signal.throwIfAborted()
-    if (c.kind === 'api') return await apiImage(c, prompt, instructions, signal)
+    if (c.kind === 'api') return await apiImage(c, prompt, instructions, signal, emoji)
     if (c.kind !== 'codex') throw Error(noImageCapability)
-    const result = await codexImage(c, instructions + '\n笔记摘录：' + prompt, cwd, signal)
+    const result = await codexImage(c, instructions + (emoji ? '\n表情描述：' : '\n笔记摘录：') + prompt, cwd, signal)
     signal.throwIfAborted()
     return await codexOutput(result)
   } catch (error) {

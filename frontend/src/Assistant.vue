@@ -4,15 +4,15 @@ import { assistantToken } from '../../packages/shared/collaboration'
 import CollaborationCard from './CollaborationCard.vue'
 import ChatReply from './ChatReply.vue'
 import ChatTool from './ChatTool.vue'
-import { Globe, Pencil, TextSelect } from 'lucide-vue-next'
+import { FilePenLine, Globe, Pencil, TextSelect } from 'lucide-vue-next'
 import I from '../../packages/ui/Icon.vue'
 import { useHub, call } from './store'
-import { confirmReference, errorText, useAgent } from './agent'
+import { errorText, fileReference, useAgent } from './agent'
 import ChatHistory from './ChatHistory.vue'
 import ChatTitleEditor from './ChatTitleEditor.vue'
 import AssistantBadge from './AssistantBadge.vue'
 import { type LibraryFile, type NoteChoice, type Source, chatInput, contextLimit, selectionLines, sourceName } from '../../packages/shared/agent'
-import { activeReferences, noteReference, noteToken } from './noteReferences'
+import { activeReferences, noteReference, referenceToken } from './noteReferences'
 import TaskProposal from './TaskProposal.vue'
 import RoutineProposal from './RoutineProposal.vue'
 import BoardProposal from './BoardProposal.vue'
@@ -35,6 +35,7 @@ const s = useHub(),
   a = useAgent()
 const chat = computed(() => a.selected)
 const reader = computed(() => Boolean(props.compact && a.reader))
+const pdf = computed(() => reader.value && s.active === 'pdf')
 const notebook = computed(() => reader.value && s.active === 'notebook')
 const browser = computed(() => reader.value && s.active === 'browser')
 const assistantName = computed(() => notebook.value ? '笔记助手' : '阅读助手')
@@ -90,12 +91,12 @@ const cli = computed(() => !reader.value && a.connection?.kind !== 'api' ? a.con
 const commands = computed(() => props.compact ? a.tools : [])
 const options = computed(() => s.activeApp ? toolOptions(s.activeApp, commands.value) : [])
 const placeholder = computed(() => {
-  if (browser.value) return '划选网页文字自动引用，右键引用图片'
-  if (notebook.value) return '输入消息，$ 引用笔记，@ 助手，/ 工具'
-  if (commands.value.length) return '输入消息，@ 引用，/ 选择工具' + (cli.value ? '或技能' : '')
-  if (reader.value) return '向' + assistantName.value + '提问'
-  if (routine.value) return '描述想养成的习惯，例如每天睡前阅读'
-  return cli.value ? '输入消息，使用 @ 引用文件，/ 引用技能' : '输入消息，使用 @ 引用文件'
+  if (browser.value) return '划选网页文字自动引用，右键引用图片，$ 引用文件'
+  if (notebook.value) return '输入消息，$ 引用笔记或文件，@ 助手，/ 工具'
+  if (commands.value.length) return '输入消息，$ 文件，@ 助手，/ 工具' + (cli.value ? '或技能' : '')
+  if (reader.value) return '向' + assistantName.value + '提问，$ 引用文件'
+  if (props.compact) return '输入消息，$ 引用文件，@ 选择助手'
+  return '输入消息，$ 或 @ 引用文件' + (cli.value ? '，/ 引用技能' : '')
 })
 watch(cli, () => { match.value = undefined })
 const welcome = computed(() => !chat.value.messages.length && !picking.value)
@@ -151,7 +152,7 @@ function changeText(event: Event) {
   if (notebook.value && chat.value.noteReferences.length)
     chat.value.noteReferences = activeReferences(field.value, chat.value.noteReferences)
   const token = slash && (commands.value.length || (cli.value && slash === prefix))
-    ? slash : (notebook.value && noteToken(prefix)) || assistantToken(prefix, s.loaded, props.compact ? s.active : undefined)
+    ? slash : referenceToken(prefix, chat.value.skill) || assistantToken(prefix, s.loaded, props.compact ? s.active : undefined)
   match.value = !picking.value && token ? { token, start: end - token.length } : undefined
 }
 function keyDown(event: KeyboardEvent) {
@@ -176,14 +177,9 @@ async function choose(name: string, file?: LibraryFile, tool?: string, note?: No
   if (file) {
     attaching.value = true
     try {
-      if (!(await confirmReference(name, confirmation.value!.ask))) return
-      const data = await call('previewFile', file.id)
-      if (chat.value !== target || original !== target.text || !input.value) return
-      if (!data.text && !data.image) return s.toast('文件没有可引用的内容。')
-      target.files.push({
-        id: file.id, path: name, version: data.version, image: !!data.image,
-        start: 0, end: data.text.length, pinned: false,
-      })
+      const ref = await fileReference(file, confirmation.value!.ask)
+      if (!ref || chat.value !== target || original !== target.text || !input.value) return
+      target.files.push(ref)
     } catch (e) {
       return s.toast(errorText(e))
     } finally {
@@ -203,12 +199,15 @@ async function choose(name: string, file?: LibraryFile, tool?: string, note?: No
   }
   target.text = original.slice(0, start) + insert + original.slice(start + token.length)
   const cursor = start + insert.length
-  nextTick(() => input.value?.setSelectionRange(cursor, cursor))
+  nextTick(() => {
+    input.value?.focus()
+    input.value?.setSelectionRange(cursor, cursor)
+  })
 }
 function submit() {
   if (tooLong.value || picking.value || dictating.value || attaching.value || drops.value?.busy) return
   match.value = undefined
-  if (!props.compact && !chat.value.attachments.length && a.fileSearch(chat.value.text)) {
+  if (!props.compact && !chat.value.attachments.length && !chat.value.files.length && a.fileSearch(chat.value.text)) {
     chat.value.text = ''
     pick()
     return
@@ -326,6 +325,7 @@ function retry(index: number) {
           <I v-else name="spark" class="blue" :size="48" />
           <h2 v-if="browser">{{ !a.reading ? '打开网页后即可提问' : chat.web?.selection ? '想了解这段话的什么？' : '想了解这个网页的什么？' }}</h2>
           <h2 v-else-if="notebook">{{ !a.reading ? '打开普通笔记、文件夹或全部文档' : a.reading.count === 0 ? '想写一篇什么笔记？' : a.reading.count ? '想从笔记中找什么？' : a.reading.selection ? '想怎么处理选中的内容？' : '想怎样处理这篇笔记？' }}</h2>
+          <h2 v-else-if="pdf">{{ !a.reading ? '打开 PDF 后即可提问' : a.reading.selection ? '想了解选中内容的什么？' : '想了解这份 PDF 的什么？' }}</h2>
           <h2 v-else-if="reader">{{ !a.reading ? '打开一篇文章开始提问' : a.reading.selection ? '想了解这段话的什么？' : '想了解这篇文章的什么？' }}</h2>
           <h2 v-else-if="whiteboard">想画点什么？</h2>
           <h2 v-else-if="mapTools.length">想把什么画成导图？</h2>
@@ -340,6 +340,11 @@ function retry(index: number) {
               <button v-if="chat.web?.includePage" class="btn" @click="askExample('概括当前网页的要点')">概括网页</button>
               <button v-if="chat.web?.selection" class="btn" @click="askExample('解释选中的文字')">解释选文</button>
               <button v-if="chat.attachments.some(file => file.image)" class="btn" @click="askExample('解读我选中的图片')">解读图片</button>
+            </template>
+            <template v-else-if="pdf && a.reading && !chat.text">
+              <button v-if="a.reading.selection" class="btn" @click="askExample('请结合上下文解释我选中的内容，并注明页码')">解释选区</button>
+              <button v-else class="btn" @click="askExample('概括这份 PDF 的核心观点，注明对应页码')">总结全文</button>
+              <button class="btn" @click="askExample('提取关键数据和结论，标明出处页码')">提取要点</button>
             </template>
             <template v-else-if="reader && a.reading && a.reading.count !== 0 && !chat.text">
               <button v-if="notebook" class="btn" @click="fillExample('在这篇笔记末尾追加以下内容')">追加内容</button>
@@ -386,7 +391,7 @@ function retry(index: number) {
             <div class="bubble chat-question">
               <small v-if="msg.quote" class="article-quote muted">{{ msg.quote }}</small>
               <div v-if="msg.files.length" class="r refs">
-                <button v-for="f in msg.files" :key="f.path" class="chat-reference" :title="f.path" @click="openFile(f)">
+                <button v-for="f in msg.files" :key="f.id || f.path" class="chat-reference" :title="f.path" @click="openFile(f)">
                   <I name="file" :size="15" /><span class="cut">{{ sourceName(f, msg.files) }}</span>
                   <span v-if="f.selectedLines">已选 {{ f.selectedLines }} 行</span>
                 </button>
@@ -394,22 +399,27 @@ function retry(index: number) {
               <ComposerText :text="msg.ask" :source="compact ? s.active : undefined" :options="options" :skill="msg.skill" :references="msg.noteReferences" />
             </div>
             <ChatReply
-              :images="msg.images" @image-load="scroll"
+              :notebook
+              :images="msg.images" :live-images="msg.liveImages" @image-load="scroll"
+              @picture="(url, src) => a.loadedPicture(msg, url, src)"
               :steps="msg.steps"
               :pending-since="msg.status === 'pending' && chat.running ? msg.time : undefined"
               :total="msg.totalSeconds"
               :text="msg.answer || (msg.status === 'pending' ? msg.progress || '' : '')"
-              :plain="!msg.answer || msg.status === 'local' || msg.status === 'error'"
+              :plain="!msg.answer || (msg.status === 'local' && !msg.noteResult) || msg.status === 'error'"
             >
+              <div v-if="msg.toolText">{{ msg.toolText }}</div>
               <ChatTool v-if="msg.tool" :name="msg.tool" :detail="msg.normalized || appName" :state="msg.toolState">
                 <div v-if="msg.status === 'error'">处理失败</div>
                 <div v-else-if="msg.tool === 'plan_find_tasks'">已在本机查询，结果未发送给模型。</div>
                 <div v-else-if="msg.date">{{ msg.tool === 'plan_delete_task' ? '已删除' : '已写入' }} {{ msg.date }}</div>
                 <div v-else-if="msg.change || msg.draft?.length">尚未写入工作规划</div>
               </ChatTool>
+              <h2 v-if="msg.noteResult" class="written-title">{{ msg.noteResult.title }}</h2>
             </ChatReply>
+            <small v-if="msg.noteResult" class="muted">{{ msg.noteResult.status }}</small>
             <template v-if="compact">
-              <CollaborationCard v-for="p in msg.proposals" :key="p.ticket" :proposal="p" />
+              <CollaborationCard v-for="(p, i) in msg.proposals" :key="p.ticket" :proposal="p" @state="a.updateProposal(chat, msg, i, $event)" />
             </template>
             <p v-if="msg.appHash && !compact" class="muted">请在「{{ appName }}」的助手侧栏中确认。</p>
             <RoutineProposal
@@ -438,7 +448,8 @@ function retry(index: number) {
               :action="msg.appCall"
               :blank-note="msg.blankNote"
               :busy="!!chat.running"
-              @confirm="a.confirm(chat, msg)"
+              @picture="(url, src) => a.loadedPicture(msg, url, src)"
+              @confirm="a.confirm(chat, msg, $event)"
               @cancel="a.cancel(chat, msg, '已取消，笔记未更改。')"
             />
             <div v-else-if="msg.appCall" class="chatcard app-call">
@@ -462,6 +473,12 @@ function retry(index: number) {
                 <span class="blue">[{{ i + 1 }}]</span><span class="cut">{{ source.title }}</span>
               </button>
             </div>
+            <NotebookProposal
+              v-if="notebook && msg.noteReply?.open && msg.noteReply.version === a.reading?.version"
+              :action="msg.noteReply.action" :blank-note="msg.blankNote" :busy="!!chat.running"
+              @picture="(url, src) => a.loadedPicture(msg, url, src)"
+              @confirm="a.writeReply(chat, msg, $event)" @cancel="msg.noteReply.open = false"
+            />
             <span v-if="msg.status === 'stopped'" class="muted">已停止</span>
             <div v-if="compact && msg.draft?.length" class="chatcard">
               <b>今日日程草稿 · {{ msg.draft.length }} 项</b>
@@ -489,13 +506,16 @@ function retry(index: number) {
             >
               <details v-if="msg.files.length">
                 <summary>{{ msg.files.length }} 个引用来源</summary>
-                <button v-for="f in msg.files" :key="f.path" @click="openFile(f)">{{ f.path }}</button>
+                <button v-for="f in msg.files" :key="f.id || f.path" @click="openFile(f)">{{ sourceName(f, msg.files) }}</button>
               </details>
               <div class="reply r">
                 <span v-if="msg.model" class="cut muted" :title="msg.model">{{ msg.model }}</span>
                 <time class="muted">{{ new Date(msg.time).toTimeString().slice(0, 5) }}</time>
               </div>
               <button v-if="msg.answer" title="复制" @click="copy(msg.answer)"><I name="copy" :size="16" /></button>
+              <button v-if="notebook && msg.noteReply && !msg.noteReply.written && msg.noteReply.version === a.reading?.version"
+                title="原样写入当前笔记" aria-label="原样写入当前笔记" :disabled="!!chat.running || msg.noteReply.open"
+                @click="a.previewReply(msg)"><FilePenLine :size="16" /></button>
               <button title="重试" :disabled="!!chat.running || !!chat.text.trim() || !!chat.attachments.length" @click="retry(index)">
                 <I name="refresh" :size="16" />
               </button>
@@ -528,12 +548,12 @@ function retry(index: number) {
             <div v-else-if="reader && a.reading" class="reading-context">
               <span class="chat-reference" :title="a.reading.title">
                 <I :name="a.reading.count !== undefined ? 'folder' : 'file'" :size="15" />
-                <span class="cut">{{ a.reading.title }}</span>
+                <span class="cut">{{ pdf && a.reading.selectionOnly ? '仅选区 · ' : pdf ? '全文 · ' : '' }}{{ a.reading.title }}</span>
                 <span v-if="a.reading.count !== undefined">· {{ a.reading.count }} 篇</span>
               </span>
               <span v-if="a.reading.selection" class="chat-reference article-quote" :title="a.reading.selection">
                 <TextSelect :size="15" aria-hidden="true" />
-                已选 {{ selectionLines(a.reading.selection) }} 行
+                {{ pdf ? (a.reading.pictures ? '已框选区域' : '已选文字') : '已选 ' + selectionLines(a.reading.selection) + ' 行' }}
                 <button type="button" class="remove" title="清除选文" @click="call('tell', s.active, s.active + '-clear-selection')">
                   <I name="close" :size="14" />
                 </button>
