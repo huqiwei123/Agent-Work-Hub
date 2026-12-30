@@ -1,10 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { openSync, closeSync, readSync, writeFileSync, constants, lstatSync, mkdirSync, readFileSync, realpathSync, unlinkSync } from 'node:fs'
 import { copyFile, writeFile } from 'node:fs/promises'
-import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path'
+import { basename, dirname, extname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { attachmentImageLimit, contextLimit, type ChatAttachment, type LibraryFile, type Source } from '../packages/shared/agent.ts'
+import { checkSize, documentApp, type OfficeApp } from '../packages/shared/office.ts'
 import { fileContent, fileLayout } from './fileContent.ts'
+import { externalPath, LinkedFolders } from './linkedFolders.ts'
 import { videoChunkSize, videoTypes } from './appVideo.ts'
 
 const playable = new Map([...videoTypes, ['mp3', 'audio/mpeg'], ['wav', 'audio/wav'], ['flac', 'audio/flac'],
@@ -54,6 +56,7 @@ export function appendAttachments(input: { text: string; images: string[] }, fil
 }
 
 export class FileCenter {
+  readonly folders: LinkedFolders
   private dir: string
   private device: string
   private catalog?: DatabaseSync
@@ -61,6 +64,7 @@ export class FileCenter {
   constructor(root: string, device: string) {
     this.dir = join(realpathSync(root), '.awh', 'files')
     this.device = realpathSync(device)
+    this.folders = new LinkedFolders(realpathSync(root), this.device)
   }
 
   private get db() {
@@ -78,6 +82,7 @@ export class FileCenter {
     return this.catalog
   }
   close() {
+    this.folders.close()
     this.catalog?.close()
   }
   list() {
@@ -149,9 +154,7 @@ export class FileCenter {
   }
 
   private checkExternal(path: string) {
-    const rel = relative(this.device, path)
-    if ((!isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep)) ||
-        path.split(sep).some(part => part.toLowerCase() === '.awh'))
+    if (!externalPath(this.device, path))
       throw Error('请选择 AWH 内部目录以外的文件')
   }
 
@@ -234,25 +237,50 @@ export class FileCenter {
     await copyFile(path, destination)
   }
 
-  async view(id: string) {
+  private async resolve(id: string) {
+    if (id?.startsWith('local:')) return this.folders.resolve(id)
     const { name } = this.info(id)
     const path = join(this.dir, id)
-    return fileLayout(name, regular(path).size, () => readFileSync(path)) ?? this.preview(id)
+    return { name, size: regular(path).size, read: () => readFileSync(path) }
+  }
+
+  async office(id: string, app: OfficeApp) {
+    const { name, size, read } = await this.resolve(id)
+    if ((app !== 'word' && app !== 'excel') || documentApp(name) !== app)
+      throw Error('此应用无法打开该格式')
+    checkSize(size)
+    return { name, bytes: new Uint8Array(read()) }
+  }
+
+  async pdf(id: string) {
+    const { name, size, read } = await this.resolve(id)
+    if (!/\.pdf$/i.test(name)) throw Error('只支持 PDF 文件')
+    if (!size || size > 96 * 1024 ** 2) throw Error('PDF 为空或超过 96 MiB')
+    const bytes = read()
+    if (!bytes.subarray(0, 1024).includes('%PDF-')) throw Error('文件不是有效的 PDF')
+    return { name, bytes: new Uint8Array(bytes) }
+  }
+
+  async view(id: string) {
+    const { name, size, read } = await this.resolve(id)
+    return fileLayout(name, size, read) ?? this.preview(id)
   }
 
   async preview(id: string) {
-    const { name } = this.info(id)
-    const path = join(this.dir, id)
-    const { text, image } = await fileContent(name, regular(path).size, () => readFileSync(path))
+    const { name, size, read } = await this.resolve(id)
+    const { text, image } = await fileContent(name, size, read)
     const version = createHash('sha256').update(id).update(image || text).digest('hex')
     return { name, text, image, version }
   }
 
-  async attach(input: string, files: Source[], allowImages: boolean) {
-    let text = input
-    if (text.length > contextLimit) throw Error('内容过长，请缩短消息')
-    const images: string[] = []
-    let imageSize = 0
+  async attach(input: string, files: Source[], allowImages: boolean, reading?: { text: string; images: string[] }) {
+    // Reading material has its own text limit. Its images share the numbering
+    // and size budget with file references and temporary attachments.
+    let text = reading?.text ?? input
+    const readingLength = text.length - input.length
+    if (input.length > contextLimit) throw Error('内容过长，请缩短消息')
+    const images = reading?.images.slice() ?? []
+    let imageSize = images.reduce((sum, url) => sum + url.length, 0)
     for (const file of files) {
       const data = await this.preview(file.id || '')
       if (data.version !== file.version || data.name !== file.path)
@@ -270,7 +298,7 @@ export class FileCenter {
           throw Error('文件片段无效')
         text += JSON.stringify({ name: data.name, text: data.text.slice(start, end) })
       }
-      if (text.length > contextLimit) throw Error('内容过长，请减少文件或选择片段')
+      if (text.length - readingLength > contextLimit) throw Error('内容过长，请减少文件或选择片段')
     }
     return { text, images }
   }

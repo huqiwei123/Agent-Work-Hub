@@ -1,0 +1,28 @@
+.page-area { flex:1; min-height:0; overflow:auto; padding:22px 14px 48px; background:light-dark(#e9edf3,#121823) }
+.manuscript { width:794px; min-height:1123px; margin:auto; box-shadow:0 1px 7px #0d1d3a24; background:white; color:#202538; color-scheme:light; user-select:text }
+.manuscript .tiptap { min-height:1123px; padding:80px 85px; outline:0; font:12pt/1.6 'Microsoft YaHei',sans-serif; overflow-wrap:break-word; white-space:pre-wrap }
+.manuscript :is(p,ul,ol,blockquote) { margin:0 0 .5em }
+.manuscript :is(h1,h2,h3,h4,h5,h6) { margin:.8em 0 .45em; line-height:1.35; color:#1e3d70; break-after:avoid-page }
+.manuscript .tiptap > :first-child { margin-top:0 }
+.manuscript h1 { font-size:24pt }
+.manuscript h2 { font-size:19pt }
+.manuscript h3 { font-size:16pt }
+.manuscript :is(ol,ul) { padding-left:1.8em }
+.manuscript a { color:#145ec2; text-decoration:underline }
+.manuscript img { max-width:100%; height:auto; vertical-align:middle }
+.manuscript .ProseMirror-selectednode { outline:2px solid #2761cc }
+.manuscript table { width:100%; border-collapse:collapse; table-layout:fixed; margin:10px 0 }
+.manuscript tr { break-inside:avoid }
+.manuscript :is(td,th) { position:relative; border:1px solid #aab8ca; padding:6px 9px; min-width:38px; vertical-align:top }
+.manuscript :is(td,th) > :last-child { margin:0 }
+.manuscript th { background:#edf3fc; text-align:left }
+.manuscript .selectedCell { background:#dceaff }
+.manuscript .column-resize-handle { position:absolute; top:0; bottom:0; right:-2px; width:4px; background:#4d86ed; pointer-events:none }
+.manuscript .resize-cursor { cursor:col-resize }
+.word .word-search input { width:170px; padding:5px 9px }
+.word .ribbon select[aria-label=字体] { width:104px }
+@media print {
+  .page-area, .manuscript, .manuscript .tiptap { display:block; padding:0; margin:0; width:auto; height:auto; min-height:0; overflow:visible; background:white; box-shadow:none }
+  .manuscript .selectedCell { background:transparent }
+  .manuscript .ProseMirror-selectednode { outline:0 }
+}

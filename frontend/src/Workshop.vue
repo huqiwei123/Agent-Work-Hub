@@ -156,7 +156,7 @@ async function send(generate = false, instruction = '') {
     const last = draft.value
     const result = await call('workshopTurn', connection.value, plain({
       id: requestId, model: model.value, effort: effort.value, fast: fast.value, input, target: target.value, phase: generate ? 'build' : 'plan',
-      history: messages.value.slice(-12), files: attachments,
+      history: messages.value.map(({ ask, answer, model, steps }) => ({ ask, answer, model, steps: savedSteps(steps) })), files: attachments,
       draft: last && { manifest: last.manifest, js: last.js, css: last.css },
     }))
     if (running.value !== requestId || disposed) return

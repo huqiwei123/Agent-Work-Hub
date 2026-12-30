@@ -1,10 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, symlinkSync, unlinkSync, rmSync } from 'node:fs'
+import { existsSync, linkSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, symlinkSync, unlinkSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { strToU8, zipSync } from 'fflate'
 import { appendAttachments, FileCenter } from '../backend/fileCenter.ts'
+import { readingInput } from '../backend/readerContext.ts'
 import { ledgerSample } from './ledger-sample.mjs'
 
 function setup(t) {
@@ -29,6 +30,93 @@ function setup(t) {
   })
   return { root, write, open, library: open() }
 }
+
+test('办公应用仅能按 ID 读取对应格式的文件中心副本和有效的关联文件', async t => {
+  const { library, root, write } = setup(t)
+  const { added: [word, excel, text] } = await library.upload([
+    write('文档.DOCX', 'word'), write('表格.xlsx', 'excel'), write('普通.txt', 'plain'),
+  ])
+  assert.equal(new TextDecoder().decode((await library.office(word.id, 'word')).bytes), 'word')
+  assert.equal((await library.office(excel.id, 'excel')).name, '表格.xlsx')
+  await assert.rejects(library.office(word.id, 'excel'), /该格式/)
+  await assert.rejects(library.office(excel.id, 'word'), /该格式/)
+  await assert.rejects(library.office(text.id, 'word'), /该格式/)
+  await assert.rejects(library.office(text.id, undefined), /该格式/)
+  const folder = join(root, '导入数据')
+  mkdirSync(folder)
+  write('导入数据/预算.csv', '数量,名称')
+  library.folders.link(folder)
+  const { files: [csv] } = await library.folders.list()
+  assert.equal((await library.office(csv.id, 'excel')).name, '预算.csv')
+  await assert.rejects(library.office(csv.id, 'word'), /该格式/)
+})
+
+test('关联目录按设备和工作空间保存，仅按需读取原件，复制、同步与修改接口不可用', async t => {
+  const { library, root, write, open } = setup(t)
+  const folder = join(root, '外部资料')
+  mkdirSync(join(folder, '项目'), { recursive: true })
+  const original = write('外部资料/项目/记录.md', '开始摘录结束')
+  write('外部资料/记录.md', '同名文档')
+  write('外部资料/忽略.bin', '二进制')
+  const id = library.folders.link(folder)
+  assert.equal(library.folders.link(folder), id)
+  const { files, folders } = await library.folders.list()
+  assert.equal(folders.length, 1)
+  assert.equal(files.length, 2)
+  assert.notEqual(files[0].id, files[1].id)
+  const file = files.find(f => f.folder === '外部资料/项目')
+  const preview = await library.view(file.id)
+  assert.equal(preview.text, '开始摘录结束')
+  assert.equal(existsSync(join(root, '.awh', 'files')), false)
+  const ref = { id: file.id, path: file.name, start: 2, end: 4, version: preview.version }
+  const { text } = await open().attach('问题', [ref], false)
+  assert.match(text, /摘录/)
+  assert.doesNotMatch(text, /开始|结束|项目|外部资料|同名文档/)
+  assert.deepEqual((await open(join(root, '别处')).folders.list()).folders, [])
+  assert.deepEqual(library.list(), [])
+  assert.throws(() => library.syncFile(file.id))
+  assert.throws(() => library.delete(file.id))
+  assert.throws(() => library.rename(file.id, '新文件.md'))
+  writeFileSync(original, '修改后的正文')
+  await assert.rejects(library.attach('问题', [ref], false), /已更新/)
+  assert.equal((await library.preview(file.id)).text, '修改后的正文')
+  library.folders.unlink(id)
+  await assert.rejects(library.preview(file.id), /取消关联/)
+  assert.equal(readFileSync(original, 'utf8'), '修改后的正文')
+  assert.notEqual(library.folders.link(folder), id)
+  await assert.rejects(library.preview(file.id), /取消关联/)
+})
+
+test('关联目录拒绝内部文件、链接、越界标识和失效路径，刷新后可看到新增文件', async t => {
+  const { library, root, write } = setup(t)
+  const folder = join(root, '资料')
+  const sub = join(folder, '子目录')
+  mkdirSync(sub, { recursive: true })
+  mkdirSync(join(folder, '.awh'))
+  write('资料/.awh/内部.txt', '内部')
+  const outside = write('外部.txt', '外部')
+  linkSync(outside, join(folder, '硬链接.txt'))
+  assert.throws(() => library.folders.link(join(root, 'device')))
+  assert.throws(() => library.folders.link(join(root, '.awh')))
+  const id = library.folders.link(folder)
+  assert.equal((await library.folders.list()).files.length, 0)
+  const path = write('资料/子目录/笔记.txt', '本机')
+  const { files } = await library.folders.list()
+  assert.equal(files.length, 1)
+  await assert.rejects(library.preview('local:' + id + ':../外部.txt'))
+  unlinkSync(path)
+  await assert.rejects(library.preview(files[0].id), /不可用/)
+  rmSync(sub, { recursive: true })
+  mkdirSync(join(root, '其他目录'))
+  write('其他目录/笔记.txt', '其他内容')
+  symlinkSync(join(root, '其他目录'), sub, 'junction')
+  await assert.rejects(library.preview(files[0].id), /不可用/)
+  assert.equal((await library.folders.list()).files.length, 0)
+  rmSync(folder, { recursive: true })
+  assert.match((await library.folders.list()).folders[0].warning, /不可用/)
+  library.folders.unlink(id)
+  assert.deepEqual((await library.folders.list()).folders, [])
+})
 
 test('笔记媒体按文件 ID 分块读取，拒绝非媒体、越界和已删除文件', async t => {
   const { library, write } = setup(t)
@@ -82,6 +170,28 @@ test('only uploaded copies are available and names never resolve old references'
   assert.equal(readFileSync(source, 'utf8'), '替换原件')
   await library.upload([write('重新命名.md', '开始内容结束')])
   await assert.rejects(library.attach('问题', [ref], false), /已删除/)
+})
+
+test('笔记、阅读和浏览器助手合并文件中心引用与当前内容，保留片段校验和图片编号', async t => {
+  const { library, write } = setup(t)
+  const { added: [doc, picture] } = await library.upload([
+    write('资料.md', '开头选中部分末尾'), write('图片.png', Buffer.from('89504e470d0a1a0a', 'hex')),
+  ])
+  const files = [
+    { id: doc.id, path: doc.name, version: (await library.preview(doc.id)).version, start: 2, end: 6 },
+    { id: picture.id, path: picture.name, version: (await library.preview(picture.id)).version, image: true },
+  ]
+  const reading = { title: '当前内容', body: '文'.repeat(26000), selection: '选文', images: ['data:image/jpeg;base64,YQ=='] }
+  for (const active of ['notebook', 'reader', 'browser']) {
+    const article = readingInput({ active, input: '问题', files, reading })
+    const prompt = await library.attach('问题', files, true, article)
+    assert.match(prompt.text, /当前内容.*选文[\s\S]*问题[\s\S]*选中部分[\s\S]*"image":2/)
+    assert.doesNotMatch(prompt.text, /开头|末尾/)
+    assert.equal(prompt.images.length, 2)
+    assert.equal(reading.images.length, 1)
+    await assert.rejects(library.attach('问题', files, false, article), /第三方 API/)
+    await assert.rejects(library.attach('问题', [{ ...files[0], version: '旧版本' }], true, article), /已更新/)
+  }
 })
 
 test('chat drops use a snapshot without importing files or sending paths', async t => {
@@ -142,6 +252,26 @@ test('upload limits are separate from preview and conversation limits', async t 
   const ref = { id: long.id, path: long.name, version, start: 0, end: 24000 }
   await assert.rejects(library.attach('问题', [ref], false), /过长/)
   assert.match((await library.attach('问题', [{ ...ref, end: 3 }], false)).text, /"aaa"/)
+})
+
+test('PDF 阅读只按 ID 提供工作空间副本或仍有关联的 PDF', async t => {
+  const { library, write, root } = setup(t)
+  const folder = join(root, 'PDFs')
+  mkdirSync(folder)
+  const source = write('PDFs/目录.PDF', '%PDF-1.7')
+  const link = library.folders.link(folder)
+  const { files: [linked] } = await library.folders.list()
+  const { added: [copy, wrong, fake] } = await library.upload([
+    source, write('文档.txt', '%PDF-1.5'), write('伪装.pdf', 'not a PDF'),
+  ])
+  assert.deepEqual(await library.pdf(linked.id), await library.pdf(copy.id))
+  library.folders.unlink(link)
+  await assert.rejects(library.pdf(linked.id), /取消关联/)
+  await assert.rejects(library.pdf(wrong.id), /只支持 PDF/)
+  await assert.rejects(library.pdf(fake.id), /有效的 PDF/)
+  await assert.rejects(library.pdf(source), /标识/)
+  library.delete(copy.id)
+  await assert.rejects(library.pdf(copy.id), /已删除/)
 })
 
 test('layout previews use only library copies and keep view-only media out of context', async t => {

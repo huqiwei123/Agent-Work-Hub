@@ -10,7 +10,7 @@ import { renderSource, type SourceType } from './richBlocks'
 function inlinePhoto(id: string, editor: Editor) {
   const src = cover(id)
   if (src?.startsWith('data:image/')) return src
-  const image = Array.from(editor.view.dom.querySelectorAll<HTMLImageElement>('img.photo'))
+  const image = Array.from(editor.view.dom.querySelectorAll<HTMLImageElement>('img.photo, img[data-note-emoji], img.nv-photo'))
     .find(img => img.getAttribute('src') === src)
   if (!image?.naturalWidth) throw Error('图片尚未加载')
   const canvas = document.createElement('canvas')

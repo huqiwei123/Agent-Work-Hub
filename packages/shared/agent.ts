@@ -53,7 +53,9 @@ export function endpoint(c: Connection) {
   url.pathname = base.endsWith('/chat/completions') ? base : base + '/chat/completions'
   return url.href
 }
-export type LibraryFile = { id: string; name: string; size: number; created: number }
+export type LibraryFile = { id: string; name: string; size: number; created: number; folder?: string }
+export type LinkedFolder = { id: string; name: string; path: string; warning?: string }
+export type LinkedFiles = { folders: LinkedFolder[]; files: LibraryFile[] }
 export type ChatAttachment = { name: string; text: string; image: string }
 export function chatInput(text: string, attachments: ChatAttachment[]) {
   return text.trim() || (attachments.some(file => file.image) ? '请解读所附图片。' : '')
@@ -83,10 +85,11 @@ export function sourceSize(file: Source) {
 export function sourceName(file: Source, files: Source[]) {
   const name = file.path.split('/').pop()!
   const matches = files.filter((f) => f.path.split('/').pop() === name)
-  return matches.length === 1 ? name : name + ' (' + (matches.findIndex((f) => f.path === file.path) + 1) + ')'
+  return matches.length === 1 ? name : name + ' (' + (matches.findIndex(f => file.id ? f.id === file.id : f.path === file.path) + 1) + ')'
 }
-export type HistoryPair = { ask: string; answer: string }
-export type ReadingPreview = { id: string; version: string; title: string; pictures: number; selection: string; count?: number; blankNote?: boolean }
+export type HistoryCall = { name: string; state: ToolState; offset: number }
+export type HistoryPair = { ask: string; answer: string; calls?: HistoryCall[] }
+export type ReadingPreview = { id: string; version: string; title: string; pictures: number; selection: string; selectionOnly?: boolean; count?: number; blankNote?: boolean }
 export type NoteSource = { id: string; title: string }
 export type NoteChoice = NoteSource & { folder: string }
 export type NoteReference = NoteSource & { token: string }
@@ -100,8 +103,9 @@ export type ReadingContent = {
 }
 export const titlePageSize = 64
 export type NotebookQuery = { offset: number } | { picks: number[]; terms: string[]; query: string } | { references: NoteReference[] }
-export type SavedMessage = HistoryPair & {
+export type SavedMessage = Pick<HistoryPair, 'ask' | 'answer'> & {
   images?: string[]
+  noteResult?: { title: string; status: string }
   skill?: string
   quote?: string
   sources?: NoteSource[]
@@ -113,6 +117,7 @@ export type SavedMessage = HistoryPair & {
   files: Source[]
   status: 'chat' | 'local' | 'pending' | 'stopped' | 'error'
   tool?: string
+  toolText?: string
   toolState?: ToolState
   steps?: ChatStep[]
   date?: string

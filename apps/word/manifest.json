@@ -1,0 +1,13 @@
+{
+  "id": "word",
+  "name": "Word",
+  "description": "撰写和排版文档，插入图片与表格，导出 DOCX 或 PDF。",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "main.js",
+  "permissions": [
+    "storage.read",
+    "storage.write",
+    "file.export"
+  ]
+}

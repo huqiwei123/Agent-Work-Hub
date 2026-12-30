@@ -10,6 +10,8 @@ import { cardImageName, type Manifest } from '../packages/shared/model.ts'
 async function bundle(src: string, outDir: string, dev: boolean, builtin = false) {
   const whiteboard = builtin && src === resolve('apps/whiteboard')
   const notebook = builtin && src === resolve('apps/notebook')
+  const office = builtin && [resolve('apps/word'), resolve('apps/excel')].includes(src)
+  const pdf = builtin && src === resolve('apps/pdf')
   await build({
     configFile: false,
     plugins: [vue(), whiteboard && {
@@ -26,8 +28,8 @@ async function bundle(src: string, outDir: string, dev: boolean, builtin = false
     build: {
       outDir,
       emptyOutDir: true,
-      minify: whiteboard || !dev,
-      rollupOptions: whiteboard || notebook ? { output: { chunkFileNames: 'chunks/[hash].js' } } : undefined,
+      minify: whiteboard || pdf || office || !dev,
+      rollupOptions: whiteboard || notebook || pdf || office ? { output: { chunkFileNames: 'chunks/[hash].js' } } : undefined,
       license: builtin && !dev ? { fileName: 'THIRD-PARTY-NOTICES.md' } : false,
       lib: {
         entry: resolve(src, 'main.ts'),
@@ -53,6 +55,12 @@ async function buildDirectory(source: string, output: string, dev: boolean) {
     const src = resolve(source, dir.name)
     const outDir = resolve(output, dir.name)
     await bundle(src, outDir, dev, source === 'apps')
+    if (source === 'apps' && dir.name === 'pdf') {
+      const pdf = resolve('node_modules/pdfjs-dist')
+      await copyFile(resolve(pdf, 'build/pdf.worker.min.mjs'), resolve(outDir, 'pdf.worker.js'))
+      for (const folder of ['cmaps', 'standard_fonts', 'wasm'])
+        await cp(resolve(pdf, folder), resolve(outDir, folder), { recursive: true })
+    }
     const manifest: Manifest = JSON.parse(await readFile(resolve(src, 'manifest.json'), 'utf8'))
     for (const file of new Set(Object.values(manifest.cardBackground ?? {}))) {
       if (!cardImageName.test(file)) throw Error('无效的应用卡片背景文件名')

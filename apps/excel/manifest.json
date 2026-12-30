@@ -1,0 +1,13 @@
+{
+  "id": "excel",
+  "name": "Excel",
+  "description": "编辑多工作表，用公式计算、筛选和排序数据，导出 XLSX 或 CSV。",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "main.js",
+  "permissions": [
+    "storage.read",
+    "storage.write",
+    "file.export"
+  ]
+}

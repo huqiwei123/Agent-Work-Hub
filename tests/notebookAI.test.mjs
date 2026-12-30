@@ -6,7 +6,7 @@ import { StarterKit } from '@tiptap/starter-kit'
 import { TableKit } from '@tiptap/extension-table'
 import { Schema } from '@tiptap/pm/model'
 import { EditorState, TextSelection } from '@tiptap/pm/state'
-import { complete, coverAction, custom, writingGroups } from '../packages/shared/notebookAI.ts'
+import { complete, coverAction, custom, emojiAction, writingGroups } from '../packages/shared/notebookAI.ts'
 import { noteCanvas, writingPrompt } from '../backend/notebookAI.ts'
 import { generateAutoCover } from '../backend/autoCover.ts'
 import { coverSubjects, lookupCoverSubject } from '../backend/coverSubjects.ts'
@@ -17,6 +17,15 @@ import {
 } from '../apps/notebook/coverStyles.ts'
 import { noteMarkdown, renderNote } from '../apps/notebook/noteMarkdown.ts'
 import { writingTarget, writingTransaction } from '../apps/notebook/writing.ts'
+
+test('表情生成只使用用户确认的描述，不接受正文上下文或额外绘图指令', () => {
+  const request = { id: 'emoji', action: emojiAction, text: '  喝咖啡的小猫  ' }
+  const { instructions, prompt } = writingPrompt(request)
+  assert.deepEqual(JSON.parse(prompt), { text: '喝咖啡的小猫' })
+  assert.match(instructions, /行内表情.*正方形.*透明背景/)
+  for (const invalid of [{ text: ' ' }, { text: '长'.repeat(501) }, { suffix: '正文' }, { instruction: '指令' }])
+    assert.throws(() => writingPrompt({ ...request, ...invalid }))
+})
 
 test('封面只发送可编辑的文字摘录，长文兼顾首尾，不带附件、代码或图片', () => {
   const p = text => ({ type: 'paragraph', content: [{ type: 'text', text }] })

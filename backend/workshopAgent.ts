@@ -2,6 +2,8 @@ import { endpoint, forTurn, type Connection } from '../packages/shared/agent.ts'
 import { builtinError, type Draft, type Project, type WorkshopTurn } from '../packages/shared/workshop.ts'
 import { checkProject, type Workshop } from './workshop.ts'
 import { chat } from './assistant.ts'
+import { cliHistory } from './chatHistory.ts'
+import { activityCalls } from '../packages/shared/chatHistory.ts'
 import type { ChatEvent, Report } from '../packages/shared/chatActivity.ts'
 import { cliChat } from './agentCli.ts'
 import type { FileCenter } from './fileCenter.ts'
@@ -73,8 +75,8 @@ export async function developApplication(
   const strategy = generating ? build : '请用简短中文提出可审核的设计方案，包括名称、功能、界面、数据、权限和限制。只在有歧义时追问。本轮不输出程序。'
   const instructions = rules + '\n' + strategy
   const project = turn.draft ?? original
-  const history = turn.history.slice(-12).map(({ ask, answer }) => ({ ask, answer }))
-  const initial = JSON.stringify({ 历史: history, 当前应用: project, 本轮需求: text })
+  const history = turn.history.map(({ ask, answer, steps }) => ({ ask, answer, calls: activityCalls(steps) }))
+  const initial = JSON.stringify({ 当前应用: project, 本轮需求: text })
   let prompt = initial
   if (prompt.length > 1000000) throw Error('应用源码或需求过长，请精简需求或使用未混淆的小型应用包')
   for (let round = 0; ; round++) {
@@ -85,8 +87,8 @@ export async function developApplication(
     report({ type: 'thinking' })
     const result = c.kind === 'api'
       ? await chat({ ...c, url: endpoint(c) }, prompt, instructions,
-        { active: 'bot', workshop: true, tools: [], signal, delta, images, report })
-      : await cliChat({ ...c, report }, instructions + '\n' + prompt, folder, undefined,
+        { active: 'bot', workshop: true, history, tools: [], signal, delta, images, report })
+      : await cliChat({ ...c, report }, instructions + '\n' + cliHistory(history, 1200000 - prompt.length - instructions.length) + prompt, folder, undefined,
         AbortSignal.any([signal, AbortSignal.timeout(240000)]), delta)
     signal.throwIfAborted()
     report({ type: 'end' })

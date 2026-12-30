@@ -2150,12 +2150,84 @@ async function trashSelection() {
   assert.equal(await title().inputValue(), '第一篇游记')
 }
 
+async function backgroundEmoji(emojiReady) {
+  await click('新建文档')
+  await title().fill('表情位置')
+  await title().press('Enter')
+  const picker = view.getByRole('group', { name: '选择表情' })
+  const dialog = view.getByRole('dialog', { name: 'AI 生成表情' })
+  const paragraph = body().locator('p').first()
+  const text = () => paragraph.evaluate(el => Array.from(el.childNodes)
+    .map(n => n.hasAttribute?.('data-note-emoji') ? '★' : n.textContent).join(''))
+  async function start(prompt, background = true) {
+    await view.keyboard.insertText(':')
+    await button(picker, 'AI 生成').click()
+    await picker.getByLabel('描述想要的表情').fill(prompt)
+    await button(picker, background ? '后台生成' : '生成预览').click()
+    if (!background) await button(dialog, '后台运行').click()
+    await picker.waitFor({ state: 'hidden' })
+  }
+  async function review(prompt) {
+    await view.locator('.cover-task').click()
+    await view.locator('#cover-tasks').getByTitle(prompt, { exact: true }).getByText('待确认').click()
+    await dialog.waitFor()
+  }
+  await view.keyboard.insertText('甲乙')
+  await view.keyboard.press('ArrowLeft')
+  await view.keyboard.insertText(':')
+  await picker.waitFor()
+  assert.ok(await picker.locator('.emoji-grid button').count() >= 100)
+  await view.keyboard.press('Escape')
+  await picker.waitFor({ state: 'hidden' })
+  await view.keyboard.press('Backspace')
+  await start('小猫')
+  assert.equal(await text(), '甲乙')
+  await view.keyboard.insertText('续写')
+  await review('小猫')
+  assert.equal(await text(), '甲续写乙')
+  await button(dialog, '确认插入').click()
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal(await text(), '甲★续写乙')
+
+  // The right neighbour is still 乙, even after typing more at the gap.
+  await start('小狗', false)
+  await view.keyboard.insertText('留')
+  await view.keyboard.press('Delete')
+  emojiReady.resolve()
+  await review('小狗')
+  assert.equal(await button(dialog, '确认插入').count(), 0)
+  await button(dialog, '重新选择位置').click()
+  await paragraph.click({ position: { x: 2, y: 15 } })
+  await click('使用此位置')
+  await dialog.getByLabel('保存到自定义表情库').check()
+  await button(dialog, '确认插入').click()
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal(await text(), '★甲★续写留')
+  await click('插入表情')
+  await button(picker, '自定义').click()
+  assert.equal(await picker.locator('.emoji-grid img').count(), 1)
+  await picker.getByLabel('选择表情图片').setInputFiles('apps/notebook/icon.png')
+  await picker.locator('.emoji-grid img').nth(1).waitFor()
+  await picker.locator('.emoji-grid img').first().click()
+  await paragraph.locator('img[data-note-emoji]').nth(2).waitFor()
+  await reopen()
+  await body().locator('img[data-note-emoji]').nth(2).waitFor()
+  await click('插入表情')
+  const saved = view.getByRole('group', { name: '选择表情' })
+  await button(saved, '自定义').click()
+  const images = saved.locator('.emoji-grid img')
+  assert.equal(await images.count(), 2)
+  await images.evaluateAll(items => Promise.all(items.map(image => image.decode())))
+  await view.keyboard.press('Escape')
+}
+
 async function notebookAssistant() {
   const calls = []
   let proposedNote
   const coverReady = Promise.withResolvers()
   const styleReady = Promise.withResolvers()
   const secondCoverReady = Promise.withResolvers()
+  const emojiReady = Promise.withResolvers()
   const codeReady = Promise.withResolvers()
   let imageUnavailable = false
   const server = createServer(async (req, res) => {
@@ -2176,9 +2248,13 @@ async function notebookAssistant() {
       content = await styleReady.promise
     } else if (request.messages[0].content.includes('识别封面主题')) {
       content = '{"entities":[]}'
-    } else if (request.messages[0].content.includes('原创横幅插画') && !imageUnavailable) {
-      const second = JSON.parse(prompt).text === '行前清单和相机'
-      await (second ? secondCoverReady : coverReady).promise
+    } else if (request.messages[0].content.includes('行内表情') ||
+        (request.messages[0].content.includes('原创横幅插画') && !imageUnavailable)) {
+      const text = JSON.parse(prompt).text
+      const second = text === '行前清单和相机'
+      if (request.messages[0].content.includes('行内表情')) {
+        if (text === '小狗') await emojiReady.promise
+      } else await (second ? secondCoverReady : coverReady).promise
       const sample = second ? 'samplewatercolor' : 'sampleblueprint'
       const url = 'data:image/webp;base64,' + readFileSync('apps/notebook/cover-samples/' + sample + '.webp').toString('base64')
       res.end(JSON.stringify({ choices: [{ message: { images: [{ type: 'image_url', image_url: { url } }] } }] }))
@@ -2732,6 +2808,8 @@ async function notebookAssistant() {
     assert.doesNotMatch(fromFolder, /无关的正文|备用相机放在车里|十月的川西/)
     await sources.first().click()
     await body().getByText('日出前出发').waitFor()
+    await backgroundEmoji(emojiReady)
+    assert.deepEqual(calls.slice(-2).map(call => JSON.parse(call.messages.at(-1).content)), [{ text: '小猫' }, { text: '小狗' }])
   } finally {
     server.closeAllConnections()
     server.close()

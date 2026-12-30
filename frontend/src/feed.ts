@@ -1,7 +1,8 @@
 import { computed, ref, watch, type Ref } from 'vue'
-import type { ChatAttachment, Connection, Effort } from '../../packages/shared/agent'
+import type { ChatAttachment, Connection, Effort, Source } from '../../packages/shared/agent'
 import type { CollaborationPreview } from './CollaborationCard.vue'
 import { finishSteps, type ChatStep } from '../../packages/shared/chatActivity'
+import { historyPair } from '../../packages/shared/chatHistory'
 import { feedId, type FeedAI, type FeedPreview, type FeedSource } from '../../packages/shared/feed'
 
 export function feedSession(connections: Ref<Connection[]>, primary: Ref<Connection>) {
@@ -10,10 +11,11 @@ export function feedSession(connections: Ref<Connection[]>, primary: Ref<Connect
   const connection = ref<FeedSource | 'import'>()
   const prompt = ref<FeedAI>()
   const panel = ref<'profile' | 'assistant'>()
-  const conversation = ref<{ question: string; reply: string; images?: string[]; posts: FeedAI['posts']; steps?: ChatStep[]; pendingSince?: number; proposals?: CollaborationPreview[] }[]>([])
+  const conversation = ref<{ question: string; reply: string; failed?: boolean; files?: Source[]; images?: string[]; liveImages?: Record<number, string>; posts: FeedAI['posts']; steps?: ChatStep[]; pendingSince?: number; proposals?: CollaborationPreview[] }[]>([])
   const working = ref(false)
   const draft = ref('')
   const attachments = ref<ChatAttachment[]>([])
+  const files = ref<Source[]>([])
   const choice = ref<{ id: string; model: string; effort?: Effort; fast?: boolean }>()
   const model = computed(() => {
     const selected = choice.value
@@ -25,7 +27,7 @@ export function feedSession(connections: Ref<Connection[]>, primary: Ref<Connect
     if (working.value || (conversation.value.length && choice.value?.id !== id)) return
     choice.value = { id, model, effort, fast }
   }
-  async function chat(input: string, files?: ChatAttachment[], question?: string) {
+  async function chat(input: string, attachments?: ChatAttachment[], question?: string) {
     const provider = model.value
     if (!provider?.id) throw Error('原连接已失效，请新建对话。')
     choice.value ??= { id: provider.id, model: provider.model, fast: provider.defaultFast }
@@ -39,11 +41,21 @@ export function feedSession(connections: Ref<Connection[]>, primary: Ref<Connect
       if (payload.chunk) row.reply += payload.chunk
     })
     try {
-      const result = await window.desktop.call('feedChat', provider.id, { id, input, question, model: provider.model, effort: choice.value.effort, fast: choice.value.fast }, files)
+      const result = await window.desktop.call('feedChat', provider.id, {
+        id, input, question, model: provider.model, effort: choice.value.effort, fast: choice.value.fast,
+        files: row.files?.map(file => ({ ...file })),
+        history: conversation.value.slice(0, -1).map(m => historyPair({
+          ask: m.question, answer: m.reply, status: m.failed ? 'error' : 'chat', steps: m.steps,
+        })),
+      }, attachments)
       row.steps = result.steps
       row.images = result.images
+      row.liveImages = result.liveImages
       row.proposals = result.proposals
       return result.text
+    } catch (error) {
+      row.failed = true
+      throw error
     } finally {
       unlisten()
       row.pendingSince = undefined
@@ -58,6 +70,7 @@ export function feedSession(connections: Ref<Connection[]>, primary: Ref<Connect
     working.value = false
     draft.value = ''
     attachments.value = []
+    files.value = []
   }, { flush: 'sync' })
 
   function tell(type: string, payload?: unknown) {
@@ -71,5 +84,5 @@ export function feedSession(connections: Ref<Connection[]>, primary: Ref<Connect
     conversation.value = []
     panel.value = undefined
   }
-  return { preview, alerts, connection, prompt, panel, conversation, working, draft, attachments, model, choice, choose, chat, tell, reset }
+  return { preview, alerts, connection, prompt, panel, conversation, working, draft, attachments, files, model, choice, choose, chat, tell, reset }
 }

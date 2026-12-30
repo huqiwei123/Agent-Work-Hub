@@ -25,11 +25,14 @@ import { cover, covers, names, noteImage, storePhoto } from './art'
 import CoverTasks from './CoverTasks.vue'
 import { customCover, notebookContent, pictureCount, referencedNotes } from './context'
 import { assistantNote } from './assistantNote'
+import { saveVisualPictures } from './noteVisualNode'
 import { appendNoteBody, emptyNoteBody, noteCommand, noteTarget, replaceNoteText, type NoteCommand, type NoteScope } from './assistantTools'
 import { forgetPosition } from './readingPosition'
 import { titlePageSize, type NotebookQuery, type ReadingPreview } from '../../packages/shared/agent'
 import I from './NoteIcon.vue'
 import NotePage from './NotePage.vue'
+import { emojiLibrary, type EmojiLibrary } from './emoji'
+import { emojiTasksKey, useEmojiTasks } from './emojiTasks'
 import AnnualReview from './AnnualReview.vue'
 import NoteCalendar from './NoteCalendar.vue'
 import NoteTasks from './NoteTasks.vue'
@@ -307,6 +310,23 @@ const pages = ref<InstanceType<typeof NotePage>[]>([])
 const activePage = computed(() => pages.value.find(p => p.id === route.value))
 watch(focusMode, () => activePage.value?.preserveLine(), { flush: 'sync' })
 const writer = computed(() => activePage.value?.writer)
+const libraryEmojis: EmojiLibrary = {
+  get items() { return (unlocked.value ?? book).emojis ?? [] },
+  async update(items) {
+    const scope = unlocked.value ?? book
+    const previous = scope.emojis
+    scope.emojis = items
+    if (!await save()) {
+      scope.emojis = previous
+      throw Error('自定义表情未保存，请重试。')
+    }
+  },
+}
+provide(emojiLibrary, libraryEmojis)
+provide(emojiTasksKey, useEmojiTasks(
+  item => note.value === item ? writer.value?.getEditor() : undefined,
+  item => libraryEmojis.update([item, ...libraryEmojis.items.filter(row => row.src !== item.src)]),
+))
 provide(navigation, {
   pin(source, block) {
     if (!live.value.includes(source)) return
@@ -548,11 +568,18 @@ async function applyNoteCommand(command: NoteCommand, turnId?: string) {
     questions.delete(turnId)
     if (!snapshot || snapshot.version !== reading.value?.version) throw Error('笔记或范围已变化，请重新提问。')
   }
+  async function preparedBody() {
+    const content = assistantNote(documentTitle || title, body, command.preserveLayout)
+    await saveVisualPictures(content)
+    if (!await pending || busy.value || unlocked.value || (snapshot && snapshot.version !== reading.value?.version))
+      throw Error('笔记本状态已变化，请重新提问。')
+    return content
+  }
   if (operation === 'create') {
     const destination = snapshot && !archiveRoot.value ? note.value?.folder ?? folder.value?.id : ''
     const item = newNote(destination, undefined, defaultCover.value)
     item.title = title
-    item.body = assistantNote(title, body)
+    item.body = await preparedBody()
     book.notes.push(item)
     if (!await save(item)) {
       book.notes = book.notes.filter(n => n.id !== item.id)
@@ -561,6 +588,12 @@ async function applyNoteCommand(command: NoteCommand, turnId?: string) {
     return '已新建笔记「' + title + '」'
   }
   if (!snapshot) throw Error('请在笔记助手侧栏中修改或删除笔记。')
+  // Check permissions before importing any media and recheck revisions after asynchronous writes.
+  let content
+  if (operation === 'append' || operation === 'rewrite') {
+    noteTarget(command, scope.value, snapshot, !!note.value)
+    content = await preparedBody()
+  }
   const item = noteTarget(command, scope.value, snapshot, !!note.value)
   if (operation === 'delete') {
     if (!await trash(item)) throw Error('未能删除笔记。')
@@ -570,7 +603,7 @@ async function applyNoteCommand(command: NoteCommand, turnId?: string) {
   const editor = pages.value.find(page => page.id === item.id)?.writer?.getEditor()
   if (operation === 'rename') update(item, { title: body })
   else {
-    let next = operation === 'replace' ? replaceNoteText(item.body, command.original, body) : assistantNote(documentTitle || title, body)
+    let next = operation === 'replace' ? replaceNoteText(item.body, command.original, body) : content!
     if (operation === 'append') next = appendNoteBody(item.body, next)
     if (editor) {
       // Keep an assistant change separate from typing immediately before or after it.

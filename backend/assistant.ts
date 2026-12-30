@@ -1,8 +1,10 @@
 import { contextLimit, type Effort, type HistoryPair } from '../packages/shared/agent.ts'
+import { historyMessages } from './chatHistory.ts'
 import { Ajv } from 'ajv'
 import type { Report } from '../packages/shared/chatActivity.ts'
 import { chatEndpoint } from '../packages/shared/chatEndpoint.ts'
 import { ChatImages } from './chatImages.ts'
+import { bindNotePictures } from '../apps/notebook/noteMarkdown.ts'
 import { apiUsage, type Metered } from './tokenUsage.ts'
 import { dayKey, planTools, taskOperations, type AppCall, type AssistantTool, type PlanTool } from '../packages/shared/model.ts'
 import { acceptsNoteText, appInstructions, readCliProposal, toolArgsLimit, validateAppCall } from './appTools.ts'
@@ -112,7 +114,7 @@ async function streamed(response: Response, images: ChatImages, onUsage: (data: 
       const delta = choice?.delta
       if (typeof delta?.reasoning_summary === 'string')
         context?.report?.({ type: 'summary', text: delta.reasoning_summary })
-      const chunkText = images.read(delta ?? choice?.message)
+      const chunkText = images.read(delta ?? choice?.message, context && !context.workshop ? context.images?.length ?? 0 : undefined)
       if (chunkText) {
         // A Markdown image may span chunks. Hold the payload until it can be parsed.
         inline ||= /data:image\//i.test(content.slice(-10) + chunkText)
@@ -148,16 +150,11 @@ export async function chat(config: Config, text: string, instructions?: string, 
       (plan && tools.length ? '工作场景中未注明上下午的1至6点默认下午，明确时间以用户为准。' +
         '查询和修改须按用户给出的标题和日期定位。缺少必要信息时询问用户。' : ''),
   ].filter(Boolean).join('\n')
-  const history = []
   let remaining = (context?.workshop ? 1200000 : contextLimit) - text.length - system.length
   // The reader bounds the article separately from the conversation.
   if (config.fullArticle) remaining = contextLimit
   if (remaining < 0) throw Error('上下文过长，请缩短消息或选择文件片段。')
-  for (const pair of (context?.history ?? []).slice(-12).reverse()) {
-    remaining -= pair.ask.length + pair.answer.length
-    if (remaining < 0) break
-    history.unshift({ role: 'user', content: pair.ask }, { role: 'assistant', content: pair.answer })
-  }
+  const history = historyMessages(context?.history ?? [], remaining)
   const content = context?.images?.length ? [
     { type: 'text', text },
     ...context.images.map(url => ({ type: 'image_url', image_url: { url } })),
@@ -201,6 +198,11 @@ export async function chat(config: Config, text: string, instructions?: string, 
     await response.body?.cancel()
     response = await send(tools.length > 0)
   }
+  if (history.some(m => m.role === 'tool') && [400, 422].includes(response.status)) {
+    await response.body?.cancel()
+    messages.splice(system ? 1 : 0, history.length, ...historyMessages(context?.history ?? [], remaining, false))
+    response = await send(tools.length > 0)
+  }
   // Some providers only support auto. The tool list is still restricted to the user's choice.
   if (named && [400, 422].includes(response.status)) {
     await response.body?.cancel()
@@ -242,9 +244,26 @@ export async function chat(config: Config, text: string, instructions?: string, 
   const message = choice?.message
   if (typeof message?.reasoning_summary === 'string')
     context?.report?.({ type: 'summary', text: message.reasoning_summary })
-  if (message?.tool_calls != null && !(Array.isArray(message.tool_calls) && !message.tool_calls.length))
-    return { action: readToolCall(message.tool_calls, textOnly ? [] : tools) }
-  const reply = images.reply(images.read(message ?? { images: body?.data }))
+  if (message?.tool_calls != null && !(Array.isArray(message.tool_calls) && !message.tool_calls.length)) {
+    const action = readToolCall(message.tool_calls, textOnly ? [] : tools)
+    if ('tool' in action && tools.some(acceptsNoteText)) {
+      images.read(message)
+      bindNotePictures(action, context?.images ?? [], images.images)
+    }
+    // Providers may include a public reply alongside the function call.
+    const toolText = typeof message.content === 'string' && !/data:image\//i.test(message.content) ? message.content.trim() : ''
+    return { action, ...(toolText && { toolText }) }
+  }
+  const inputCount = context && !context.workshop ? context.images?.length ?? 0 : undefined
+  const responseText = images.read(message ?? { images: body?.data }, inputCount)
+  if (textOnly && tools.some(acceptsNoteText)) {
+    const action = readCliProposal(responseText, tools)
+    if (action) {
+      bindNotePictures(action, context?.images ?? [], images.images)
+      return { action }
+    }
+  }
+  const reply = images.reply(responseText, inputCount)
   if ('images' in reply) return reply
   if (textOnly && !plan) {
     const action = readCliProposal(reply.text, tools)

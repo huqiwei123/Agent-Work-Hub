@@ -213,7 +213,7 @@ export const formerLocalApps = ['daily-weekly-report', 'fitness', 'mosaic-pomodo
 
 export function storageLimit(info: AppInfo) {
   if (info.builtin && info.id === 'notebook') return Infinity
-  return isCreativeApp(info) || (info.builtin && info.id === 'bookmarks') ? 32 * 1024 * 1024 : 2000000
+  return isCreativeApp(info) || (info.builtin && ['bookmarks', 'word', 'excel'].includes(info.id)) ? 32 * 1024 * 1024 : 2000000
 }
 
 export function mediaIds(content: string, app?: string) {
@@ -415,7 +415,7 @@ export class Workspace {
     this.bundles = next
     const apps = Array.from(next.values(), (b) => b.info)
     // Keep 工作规划 first in the sidebar and app settings as built-ins are added.
-    const order = ['plan', 'routine', 'notebook', ...creativeApps, feedId, 'browser', 'bookmarks', 'vault', ...formerLocalApps]
+    const order = ['plan', 'routine', 'notebook', ...creativeApps, feedId, 'browser', 'bookmarks', 'vault', ...formerLocalApps, 'pdf', 'word', 'excel']
     const rank = (app: AppInfo) => app.builtin && order.includes(app.id) ? order.indexOf(app.id) : order.length
     apps.sort((a, b) => rank(a) - rank(b))
     if (enabled === null) {

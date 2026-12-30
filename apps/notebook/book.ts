@@ -2,6 +2,7 @@ import type { Sealed } from '../../packages/shared/sealed'
 import type { JSONContent } from '@tiptap/core'
 import type { CalloutStyle } from './callouts'
 import { dayKey } from '../../packages/shared/model.ts'
+import { visualText } from './noteVisual.ts'
 
 export type Note = {
   id: string
@@ -28,9 +29,11 @@ export type Note = {
 export type NoteTemplate = Pick<Note, 'id' | 'title' | 'body' | 'cover' | 'paper' | 'font' | 'fontSize' | 'wide' | 'tags' | 'calloutStyles'> & { name: string }
 export type Folder = { id: string; name: string; parent?: string; archived?: boolean }
 export type FolderPath = Folder & { ancestors: Folder[] }
+export type CustomEmoji = { src: string; name: string }
 export type FolderDrop = 'before' | 'inside' | 'after'
 export type Book = {
   notes: Note[]
+  emojis?: CustomEmoji[]
   recentIds?: string[]
   pinnedIds?: string[]
   foldersCollapsed?: boolean
@@ -141,8 +144,10 @@ export function label(note: Note) {
   return note.title.trim() || '无标题文档'
 }
 export function plain(node: JSONContent): string {
+  if (node.type === 'noteVisual' && node.attrs?.layout) return visualText(node.attrs.layout)
   if (node.type === 'attachment') return node.attrs?.name ?? ''
   if (node.type === 'photo') return node.attrs?.caption ?? ''
+  if (node.type === 'inlineEmoji') return '[' + (node.attrs?.name || '表情') + ']'
   if (['inlineMath', 'blockMath', 'mermaid'].includes(node.type!)) return node.attrs?.source ?? ''
   return node.text ?? node.content?.map(plain).join(node.type === 'paragraph' ? '' : ' ') ?? ''
 }

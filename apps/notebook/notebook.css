@@ -568,13 +568,38 @@ article:not(:has(.hero-cover, .journal)) { padding-top: 7vh }
 }
 .writing:has(> .column-drop, > .block-drop, .block-grip[data-dragging=true]) > :is(.prosemirror-dropcursor-block, .prosemirror-dropcursor-inline) { display: none }
 .tiptap p { min-height: 1.8em }
-.tiptap :is(h1,h2,h3) { margin: 23px 0 7px; font-weight: 670; line-height: 1.4; letter-spacing: -.3px }
-.tiptap h1 { font-size: calc(28px * var(--note-scale)) }
-.tiptap h2 { font-size: calc(22px * var(--note-scale)) }
-.tiptap h3 { font-size: calc(18px * var(--note-scale)) }
+:is(.tiptap, #notebook-print) img[data-note-emoji] {
+  width: 1.45em; height: 1.45em; object-fit: contain; vertical-align: -.34em;
+  margin-inline: .08em; border-radius: .25em;
+}
+.tiptap img[data-note-emoji]:is(.ProseMirror-selectednode, .block-in-selection) { background: var(--block-selection) }
+.tiptap :is(h1,h2,h3) { font-weight: 700; line-height: 1.4; letter-spacing: -.3px }
+.tiptap :where(.section-heading, h2) { position: relative; padding-left: var(--heading-gutter, 0px) }
+.tiptap h1 {
+  font-size: calc(32px * var(--note-scale));
+  margin: 34px 0 12px;
+  padding-bottom: .3125em;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+}
+.tiptap h2 {
+  font-size: calc(25px * var(--note-scale));
+  margin: 29px 0 9px;
+  padding-left: calc(var(--heading-gutter, 0px) + .52em);
+}
+.tiptap h2::before {
+  content: '';
+  position: absolute;
+  left: var(--heading-gutter, 0px);
+  top: .275em;
+  width: .12em;
+  height: .85em;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--blue) 72%, currentColor);
+  pointer-events: none;
+}
+.tiptap h3 { font-size: calc(20px * var(--note-scale)); margin: 20px 0 5px }
 .tiptap :is(h1,h2,h3):first-child { margin-top: 5px }
 .tiptap .section-hidden { display: none !important }
-.tiptap .section-heading { position: relative }
 .section-toggle {
   position: absolute; right: 100%; top: .7em; translate: 0 -50%;
   display: grid; place-items: center; width: 20px; height: 24px;
@@ -587,7 +612,7 @@ article:not(:has(.hero-cover, .journal)) { padding-top: 7vh }
 .section-toggle[aria-expanded=false]::before { rotate: -45deg; translate: -1px 0 }
 .section-heading:hover > .section-toggle, .section-toggle:is(:focus-visible, [aria-expanded=false]) { opacity: 1 }
 .section-toggle:is(:hover, :focus-visible) { background: var(--hover); color: var(--blue) }
-.tiptap :is([data-column], blockquote, li, td, th) .section-heading { padding-left: 20px }
+.tiptap :is([data-column], blockquote, li, td, th) .section-heading { --heading-gutter: 20px }
 .tiptap :is([data-column], blockquote, li, td, th) .section-toggle { right: auto; left: 0 }
 .blank .tiptap > p:first-child::before { content: '开始书写，或输入 / 插入内容'; float: left; height: 0; pointer-events: none }
 .tiptap mark { color: inherit; border-radius: 4px; padding: 1px 2px }
@@ -765,7 +790,7 @@ article:not(:has(.hero-cover, .journal)) { padding-top: 7vh }
 .block-grip[data-item=listItem] { translate: -24px 0 }
 .block-grip[data-item=heading] { width: 18px; translate: -20px 0 }
 @container (max-width: 540px) {
-  .side-by-side .section-heading { padding-left: 20px }
+  .side-by-side .section-heading { --heading-gutter: 20px }
   .side-by-side .section-toggle { right: auto; left: 0 }
   .side-by-side .block-grip[data-item=heading] { translate: 0 }
 }

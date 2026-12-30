@@ -1,5 +1,7 @@
 import type { JSONContent } from '@tiptap/core'
 import { webLink } from './markdownTable.ts'
+import { visual } from './noteVisual.ts'
+import { isNoteImage } from '../../packages/shared/creative.ts'
 
 type Reference = (node: JSONContent) => string
 
@@ -74,6 +76,14 @@ export function exportMarkdown(title: string, body: JSONContent, reference: Refe
       case 'text': return marked(node)
       case 'inlineMath': return '$' + attrs.source + '$'
       case 'blockMath': return '$$\n' + attrs.source + '\n$$'
+      case 'noteVisual': {
+        const block = visual(attrs.layout, true)
+        if (!block) return ''
+        if (block.type !== 'meter') for (const item of block.items) {
+          if (isNoteImage(item.src)) item.src = photo({ type: 'photo', attrs: { src: item.src } })
+        }
+        return '~~~awh-layout\n' + JSON.stringify(block) + '\n~~~'
+      }
       case 'mermaid': {
         const fence = ticks(attrs.source, 3)
         return fence + 'mermaid\n' + attrs.source + '\n' + fence
@@ -115,10 +125,12 @@ export function exportMarkdown(title: string, body: JSONContent, reference: Refe
         lines.splice(1, 0, line(headers.map(c => c.attrs?.align === 'right' ? '---:' : c.attrs?.align === 'center' ? ':---:' : '---')))
         return lines.join('\n')
       }
+      case 'inlineEmoji':
       case 'photo': {
         const id = 'image-' + (images.length + 1)
         images.push('[' + id + ']: ' + photo(node))
-        return '![' + (attrs.caption ? escapeText(attrs.caption) : '图片 ' + images.length) + '][' + id + ']'
+        const label = node.type === 'inlineEmoji' ? attrs.name || '表情' : attrs.caption
+        return '![' + (label ? escapeText(label) : '图片 ' + images.length) + '][' + id + ']'
       }
       case 'wikiLink': return '[[' + escapeText(reference(node)) + ']]'
       case 'syncBlock':

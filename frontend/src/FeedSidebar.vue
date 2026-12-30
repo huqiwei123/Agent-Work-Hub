@@ -2,6 +2,7 @@
 import ComposerMenu from './ComposerMenu.vue'
 import ComposerText from './ComposerText.vue'
 import CollaborationCard from './CollaborationCard.vue'
+import { proposalState } from '../../packages/shared/chatActivity'
 import { assistantToken } from '../../packages/shared/collaboration'
 import { computed, nextTick, ref, toRef } from 'vue'
 import I from '../../packages/ui/Icon.vue'
@@ -11,7 +12,10 @@ import ChatReply from './ChatReply.vue'
 import ModelPicker from './ModelPicker.vue'
 import VoiceInput from './VoiceInput.vue'
 import ChatAttachments from './ChatAttachments.vue'
-import { chatInput } from '../../packages/shared/agent'
+import { chatInput, type LibraryFile } from '../../packages/shared/agent'
+import { errorText, fileReference } from './agent'
+import { referenceToken } from './noteReferences'
+import ConfirmDialog from './ConfirmDialog.vue'
 import AssistantBadge from './AssistantBadge.vue'
 
 defineProps<{ tab: string }>()
@@ -21,46 +25,67 @@ const input = toRef(s.feed, 'draft')
 const field = ref<HTMLInputElement>()
 const dictating = ref(false)
 const attachments = toRef(s.feed, 'attachments')
+const files = toRef(s.feed, 'files')
+const attaching = ref(false)
+const confirmation = ref<InstanceType<typeof ConfirmDialog>>()
 const drops = ref<InstanceType<typeof ChatAttachments>>()
 const menu = ref<InstanceType<typeof ComposerMenu>>()
 const token = ref<string>()
 function change() {
   const el = field.value!
-  token.value = assistantToken(el.value.slice(0, el.selectionStart!), s.loaded, 'x-feed')
+  const prefix = el.value.slice(0, el.selectionStart!)
+  token.value = referenceToken(prefix) || assistantToken(prefix, s.loaded, 'x-feed')
 }
-function choose(name: string) {
-  if (!token.value) return
+async function choose(name: string, file?: LibraryFile) {
+  if (!token.value || attaching.value) return
   const end = field.value!.selectionStart!
   const start = end - token.value.length
-  input.value = input.value.slice(0, start) + name + ' ' + input.value.slice(end)
   token.value = undefined
-  const cursor = start + name.length + 1
-  nextTick(() => field.value?.setSelectionRange(cursor, cursor))
+  const original = input.value
+  if (file) {
+    const rows = s.feed.conversation
+    attaching.value = true
+    try {
+      const ref = await fileReference(file, confirmation.value!.ask)
+      if (!ref || !field.value || rows !== s.feed.conversation || original !== input.value) return
+      files.value.push(ref)
+    } catch (e) {
+      return s.toast(errorText(e))
+    } finally {
+      attaching.value = false
+    }
+  }
+  const insert = file ? '' : name + ' '
+  input.value = original.slice(0, start) + insert + original.slice(end)
+  const cursor = start + insert.length
+  nextTick(() => {
+    field.value?.focus()
+    field.value?.setSelectionRange(cursor, cursor)
+  })
 }
 async function send() {
   token.value = undefined
-  if (dictating.value || drops.value?.busy) return
+  if (dictating.value || attaching.value || drops.value?.busy) return
   const provider = s.feed.model
   const question = chatInput(input.value, attachments.value)
   if (!provider?.id || !question || s.feed.working) return
   const rows = s.feed.conversation
-  const files = attachments.value.map(file => ({ ...file }))
+  const dropped = attachments.value.map(file => ({ ...file }))
+  const references = files.value
   attachments.value = []
+  files.value = []
   input.value = ''
-  const previous = rows.at(-1)
-  const context = previous?.reply.slice(0, 8000) || ''
-  rows.push({ question, reply: '', posts: [] })
+  rows.push({ question, reply: '', posts: [], files: references })
   s.feed.working = true
   try {
-    rows.at(-1)!.reply = await s.feed.chat(
-      context ? '上次回复（仅供参考）\n' + context + '\n\n用户问题\n' + question : question,
-      files, question
-    )
+    rows.at(-1)!.reply = await s.feed.chat(question, dropped, question)
   } catch (e) {
     rows.at(-1)!.reply = String(e)
-    if (files.length && rows === s.feed.conversation && !input.value && !attachments.value.length) {
+    if ((dropped.length || references.length) && rows === s.feed.conversation &&
+        !input.value && !attachments.value.length && !files.value.length) {
       input.value = question
-      attachments.value = files
+      attachments.value = dropped
+      files.value = references
     }
   } finally {
     if (rows === s.feed.conversation) s.feed.working = false
@@ -89,8 +114,9 @@ async function send() {
     >
   </section>
   <section v-else class="feedchat" v-on="drops?.events ?? {}">
+    <ConfirmDialog ref="confirmation" />
     <div class="r fields">
-      <button class="sm" :disabled="s.feed.working || dictating || drops?.busy" @click="s.feed.conversation = []">
+        <button class="sm" :disabled="s.feed.working || dictating || attaching || drops?.busy" @click="s.feed.conversation = []">
         <I name="edit" :size="15" />新对话
       </button>
     </div>
@@ -102,9 +128,16 @@ async function send() {
       </div>
       <section v-for="(msg, index) in s.feed.conversation" :key="index">
         <strong v-if="!index && s.activeApp"><AssistantBadge :app="s.activeApp" /></strong>
-        <div class="chat-question"><ComposerText :text="msg.question" source="x-feed" /></div>
-        <ChatReply :images="msg.images" :steps="msg.steps" :pending-since="msg.pendingSince" :text="msg.reply" />
-        <CollaborationCard v-for="p in msg.proposals" :key="p.ticket" :proposal="p" />
+        <div class="chat-question">
+          <div v-if="msg.files?.length" class="r refs">
+            <span v-for="file in msg.files" :key="file.id" class="chat-reference" :title="file.path">
+              <I name="file" :size="15" /><span class="cut">{{ file.path }}</span>
+            </span>
+          </div>
+          <ComposerText :text="msg.question" source="x-feed" />
+        </div>
+          <ChatReply :images="msg.images" :live-images="msg.liveImages" :steps="msg.steps" :pending-since="msg.pendingSince" :text="msg.reply" />
+        <CollaborationCard v-for="(p, i) in msg.proposals" :key="p.ticket" :proposal="p" @state="proposalState(msg.steps, i, $event)" />
         <button
           class="src"
           v-for="(p, n) in msg.posts"
@@ -117,15 +150,21 @@ async function send() {
     </div>
     <small v-if="!s.feed.model?.id" class="muted">请先在「设置 → 模型连接」中配置模型。</small>
     <form class="compose" @submit.prevent="send">
-      <ComposerMenu v-if="token && !dictating" ref="menu" source="x-feed" :files="[]" assistants-only :token="token" @choose="choose" @dismiss="token = undefined" />
-      <ChatAttachments ref="drops" v-model="attachments" @ready="field?.focus()" />
+      <ComposerMenu v-if="token && !dictating" ref="menu" :key="token[0]" source="x-feed" :files="files" assistants-only :token="token" @choose="choose" @dismiss="token = undefined" />
+      <ChatAttachments ref="drops" v-model="attachments" @ready="field?.focus()">
+        <span v-for="file in files" :key="file.id" class="chat-reference" :title="file.path">
+          <I name="file" :size="15" /><span class="cut">{{ file.path }}</span>
+          <button type="button" class="remove" title="移除引用" :aria-label="'移除引用 ' + file.path"
+            @click="files = files.filter(f => f !== file)"><I name="close" :size="14" /></button>
+        </span>
+      </ChatAttachments>
       <div class="r fields">
         <ComposerText v-show="!dictating" draft single-line class="sp" :text="input" source="x-feed">
           <input ref="field" @input="change" @keydown="menu?.handleKey($event)" @blur="token = undefined" @click="token = undefined"
-            aria-autocomplete="list" :aria-controls="menu?.id" :aria-activedescendant="menu?.activeId" v-model="input" placeholder="继续提问…" aria-label="继续提问" />
+            aria-autocomplete="list" :aria-controls="menu?.id" :aria-activedescendant="menu?.activeId" v-model="input" :readonly="attaching" placeholder="继续提问，$ 引用文件" aria-label="继续提问" />
         </ComposerText>
-        <VoiceInput v-if="!s.feed.working" v-model="dictating" :field="field" />
-        <button v-show="!dictating" class="btn primary" :disabled="!s.feed.model?.id || s.feed.working || drops?.busy || !chatInput(input, attachments)" title="发送">
+        <VoiceInput v-if="!s.feed.working && !attaching" v-model="dictating" :field="field" />
+        <button v-show="!dictating" class="btn primary" :disabled="!s.feed.model?.id || s.feed.working || attaching || drops?.busy || !chatInput(input, attachments)" title="发送">
           <I name="arrow" />
         </button>
       </div>

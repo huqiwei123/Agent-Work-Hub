@@ -1,9 +1,9 @@
 import { openJSON, passwordKey, sealJSON, type PasswordKey, type Sealed } from '../../packages/shared/sealed.ts'
 import { isNoteImage } from '../../packages/shared/creative.ts'
 import { inlineImage } from '../../packages/sdk/images.ts'
-import type { Book, Note, NoteTemplate } from './book'
+import type { Book, Note } from './book'
 
-type FolderContents = { notes: Note[]; templates?: NoteTemplate[]; recentIds?: string[]; pinnedIds?: string[] }
+type FolderContents = Pick<Book, 'notes' | 'templates' | 'recentIds' | 'pinnedIds' | 'emojis'>
 export type PrivateFolder = PasswordKey & FolderContents
 
 export async function unlockFolder(password: string, saved?: Sealed): Promise<PrivateFolder> {
@@ -14,7 +14,7 @@ export async function unlockFolder(password: string, saved?: Sealed): Promise<Pr
     if (!saved) return { ...keys, notes: [] }
     const data = await openJSON(keys.key, saved) as FolderContents
     if (!Array.isArray(data.notes)) throw Error()
-    return { ...keys, notes: data.notes, templates: data.templates, recentIds: data.recentIds, pinnedIds: data.pinnedIds }
+    return { ...keys, notes: data.notes, templates: data.templates, recentIds: data.recentIds, pinnedIds: data.pinnedIds, emojis: data.emojis }
   } catch {
     throw Error(saved === undefined ? '无法创建加密文件夹' : '密码不正确或加密文件夹已损坏')
   }
@@ -41,8 +41,8 @@ export function notebookStorage(book: Book, write: (rows: Book[]) => Promise<boo
   async function save(folder?: PrivateFolder) {
     const current = ++version
     if (folder) {
-      const { notes, templates, recentIds, pinnedIds } = folder
-      encrypted = privateContents({ notes, templates, recentIds, pinnedIds }).then(data => sealJSON(folder, data))
+      const { notes, templates, recentIds, pinnedIds, emojis } = folder
+      encrypted = privateContents({ notes, templates, recentIds, pinnedIds, emojis }).then(data => sealJSON(folder, data))
     }
     const snapshot = await encrypted
     if (current !== version) return true
@@ -64,7 +64,7 @@ export function notebookStorage(book: Book, write: (rows: Book[]) => Promise<boo
     const ids = new Set(items.map(n => n.id))
     const recentIds = folder.recentIds?.filter(id => !ids.has(id))
     const pinnedIds = folder.pinnedIds?.filter(id => !ids.has(id))
-    const contents = await privateContents({ notes: hidden, templates: folder.templates, recentIds, pinnedIds })
+    const contents = await privateContents({ notes: hidden, templates: folder.templates, recentIds, pinnedIds, emojis: folder.emojis })
     const sealed = await sealJSON(folder, contents)
     const current = !incoming && items.length ? items[0].id : book.current && ids.has(book.current) ? '' : book.current
     const next = { ...book, notes, current, encrypted: sealed,

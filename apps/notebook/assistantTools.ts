@@ -37,7 +37,7 @@ export function noteCommand(call: AppCall, blankNote = false) {
     throw Error('请提供不超过 100 字的单行文章标题。')
   const content = operation === 'replace' ? body : body.trim()
   const draft = writing ? articleDraft(content, documentTitle) : { body: content, documentTitle: '' }
-  return { operation, title, original, ...draft }
+  return { operation, title, original, ...draft, ...(args.preserveLayout === true && { preserveLayout: true }) }
 }
 
 export type NoteCommand = ReturnType<typeof noteCommand>

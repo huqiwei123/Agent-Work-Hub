@@ -1,6 +1,8 @@
 import type { NoteChoice, NoteReference } from '../../packages/shared/agent'
 
-export function noteToken(prefix: string) {
+export function referenceToken(prefix: string, skill?: string) {
+  // A selected Codex skill also starts with a dollar sign.
+  if (skill && prefix.startsWith(skill)) prefix = prefix.slice(skill.length)
   return prefix.match(/\$[^$@/「」\n]*$/u)?.[0]
 }
 

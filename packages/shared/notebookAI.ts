@@ -8,6 +8,7 @@ export const writingGroups = {
 export const complete = '触发 AI 行内补全'
 export const custom = 'AI 自定义改写'
 export const coverAction = 'AI 生成笔记封面'
+export const emojiAction = 'AI 生成笔记表情'
 export const noImageCapability = '模型没有生图能力'
 export const smartLayout = '智能排版'
 export const layoutModes = ['仅整理格式', '优化排版', '深度整理'] as const

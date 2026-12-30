@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from 'vue'
-import type { CliSkill, Connection, LibraryFile, NoteChoice, NoteReference, Source } from '../../packages/shared/agent'
+import type { CliSkill, Connection, LibraryFile, LinkedFiles, NoteChoice, NoteReference, Source } from '../../packages/shared/agent'
 import I from '../../packages/ui/Icon.vue'
 import { errorText } from './agent'
 import { call, useHub } from './store'
@@ -18,36 +18,49 @@ const id = useId()
 const panel = ref<HTMLElement>()
 const library = ref<LibraryFile[]>([])
 const notes = ref<NoteChoice[]>([])
-const citing = computed(() => props.source === 'notebook' && props.token.startsWith('$'))
+const citing = computed(() => props.token.startsWith('$'))
+const includeNotes = computed(() => citing.value && props.source === 'notebook')
+const noteStatus = ref('')
 const skills = ref<CliSkill[]>([])
 const status = ref('')
 const index = ref(0)
+const visible = ref(100)
 const mention = computed(() => props.token.startsWith('@'))
 const commands = computed(() => !mention.value && !citing.value && props.tools?.length && s.activeApp && props.source === s.activeApp.id
   ? toolOptions(s.activeApp, props.tools) : [])
 const menuLabel = computed(() => {
-  if (citing.value) return '引用笔记'
+  if (citing.value) return includeNotes.value ? '引用笔记或文件' : '引用文件'
   if (mention.value) return props.assistantsOnly ? '选择助手' : props.source ? '选择助手或引用文件' : '引用文件'
   if (!commands.value.length) return '引用 CLI 技能'
   return props.cli ? '选择应用工具或 CLI 技能' : '选择应用工具'
 })
 const emptyMessage = computed(() => {
-  if (citing.value) return status.value || '没有匹配的可引用笔记'
+  if (includeNotes.value) return noteStatus.value || status.value || '没有匹配的笔记或文件'
+  if (citing.value) return status.value || '没有匹配的可引用文件'
   if (mention.value && props.source) return props.assistantsOnly ? '没有匹配的助手' : '没有匹配的助手或文件'
   if (commands.value.length) return props.cli ? '没有匹配的工具或技能' : '没有匹配的工具'
   return status.value || (mention.value ? '没有匹配的可添加文件' : '没有匹配的技能')
 })
 const options = computed(() => {
   const query = props.token.slice(1).toLowerCase()
-  if (citing.value) {
+  const fileRows = library.value.filter(f => !props.files.some(source => source.id === f.id) &&
+    (f.name.toLowerCase().includes(query) || f.folder?.toLowerCase().includes(query)))
+    .map((file): Option => ({ name: file.name, file }))
+  if (includeNotes.value) {
     const excluded = new Set(props.references?.map(row => row.id))
-    return notes.value.filter(note => !excluded.has(note.id) &&
+    const noteRows = notes.value.filter(note => !excluded.has(note.id) &&
       (note.title.toLowerCase().includes(query) || note.folder.toLowerCase().includes(query)))
       .map((note): Option => ({ name: note.title, note }))
+    // Keep both sources in reach even with hundreds of notes or files.
+    const rows: Option[] = []
+    for (let i = 0; i < Math.max(noteRows.length, fileRows.length); i++) {
+      if (noteRows[i]) rows.push(noteRows[i])
+      if (fileRows[i]) rows.push(fileRows[i])
+    }
+    return rows
   }
-  const rows: Option[] = mention.value
-    ? library.value.filter(f => !props.files.some(source => source.id === f.id)).map(file => ({ name: file.name, file }))
-    : [...commands.value, ...skills.value]
+  if (citing.value) return fileRows
+  const rows: Option[] = mention.value ? fileRows : [...commands.value, ...skills.value]
   if (mention.value && props.source) rows.unshift(...candidates(s.loaded, props.source))
   const matches = rows.filter(row => row.app?.name.toLowerCase().includes(query) || row.name.toLowerCase().includes(query)
     || row.tool?.toLowerCase().includes(query) || row.description?.toLowerCase().includes(query))
@@ -63,28 +76,33 @@ let stopListening: (() => void) | undefined
 onUnmounted(() => stopListening?.())
 onMounted(async () => {
   panel.value?.showPopover()
-  if (citing.value) {
+  if (includeNotes.value) {
     const request = crypto.randomUUID()
-    status.value = '正在读取笔记列表…'
+    noteStatus.value = '正在读取笔记列表…'
     stopListening = window.desktop.listen(({ type, payload }) => {
       if (type !== 'action' || payload.id !== 'notebook' || payload.type !== 'notebook-reference-options' ||
           payload.data?.request !== request) return
       notes.value = payload.data.notes
-      status.value = ''
+      noteStatus.value = ''
     })
-    try {
-      await call('tell', 'notebook', 'notebook-reference-options', request)
-    } catch (e) {
-      status.value = errorText(e)
-    }
-    return
+    void call('tell', 'notebook', 'notebook-reference-options', request)
+      .catch(e => { noteStatus.value = errorText(e) })
   }
-  if (props.assistantsOnly || (!mention.value && !props.cli)) return
-  status.value = mention.value ? '正在读取文件列表…' : '正在读取 CLI 技能…'
+  const loadFiles = citing.value || (mention.value && !props.assistantsOnly)
+  if (!loadFiles && (!props.cli || mention.value)) return
+  status.value = loadFiles ? '正在读取文件列表…' : '正在读取 CLI 技能…'
   try {
-    if (mention.value) {
+    if (loadFiles) {
       library.value = await call('files')
-      status.value = library.value.length ? '' : '文件中心还没有文件，可点击文件夹上传。'
+      if (citing.value) {
+        const linked: LinkedFiles = await call('linkedFiles')
+        library.value = library.value.concat(linked.files)
+        if (!linked.files.length && linked.folders.some(f => f.warning)) {
+          status.value = '本机文件夹不可用，请在文件中心检查。'
+          return
+        }
+      }
+      status.value = library.value.length || includeNotes.value ? '' : '请先到文件中心关联文件夹或上传文件。'
     } else if (props.cli) {
       const rows: CliSkill[] = await call('cliSkills', props.cli.id)
       const prefix = props.cli.kind === 'codex' ? '$' : '/'
@@ -98,12 +116,18 @@ onMounted(async () => {
 watch(options, (rows, previous) => {
   if (rows[index.value]?.tool && rows[index.value].tool === previous[index.value]?.tool) return
   index.value = 0
+  visible.value = 100
   panel.value?.scrollTo(0, 0)
 })
+function more() {
+  const el = panel.value
+  if (el && el.scrollTop + el.clientHeight >= el.scrollHeight - 100) visible.value += 100
+}
 function move(delta: number) {
   const count = options.value.length
   if (!count) return
   index.value = (index.value + delta + count) % count
+  visible.value = Math.max(visible.value, index.value + 1)
   nextTick(() => panel.value?.children[index.value]?.scrollIntoView({ block: 'nearest' }))
 }
 function choose(row = options.value[index.value]) {
@@ -130,9 +154,9 @@ defineExpose({ id, activeId, handleKey })
 
 <template>
   <div ref="panel" :id="id" popover="manual" role="listbox" :aria-label="menuLabel"
-    class="menu-panel suggestions scroll" @mousedown.prevent>
-    <button v-for="(row, i) in options" :key="row.tool ? 'tool:' + row.tool : row.note?.id ?? row.app?.id ?? row.file?.id ?? row.name" :id="id + '-' + i"
-      type="button" role="option" :aria-selected="index === i" tabindex="-1" :title="row.note ? row.note.folder + ' / ' + row.name : row.description || row.name"
+    class="menu-panel suggestions scroll" @mousedown.prevent @scroll="more">
+    <button v-for="(row, i) in options.slice(0, visible)" :key="row.file ? 'file:' + row.file.id : row.tool ? 'tool:' + row.tool : row.note?.id ?? row.app?.id ?? row.name" :id="id + '-' + i"
+      type="button" role="option" :aria-selected="index === i" tabindex="-1" :title="row.file?.folder ? row.file.folder + '/' + row.name : row.note ? row.note.folder + ' / ' + row.name : row.description || row.name"
       @mousemove="index = i" @click="choose(row)">
       <AssistantBadge v-if="row.app" :app="row.app" icon-only />
       <I v-else-if="row.file || row.note" name="file" :size="17" />
@@ -142,7 +166,8 @@ defineExpose({ id, activeId, handleKey })
       </span>
       <span v-else class="cut">{{ row.name }}</span>
       <span v-if="row.app" class="cut muted app-label">{{ row.app.name }}</span>
-      <span v-if="row.note" class="cut muted app-label note-folder">{{ row.note.folder }}</span>
+      <span v-if="row.note" class="cut muted app-label note-folder">笔记{{ row.note.folder ? ' · ' + row.note.folder : '' }}</span>
+      <span v-if="row.file && citing" class="cut muted app-label file-label">{{ row.file.folder ? '本机 · ' + row.file.folder : '文件中心' }}</span>
       <small v-if="row.description" class="cut">{{ row.description }}</small>
     </button>
     <div v-if="!options.length" role="status">{{ emptyMessage }}</div>
@@ -170,6 +195,7 @@ defineExpose({ id, activeId, handleKey })
 }
 .app-label { margin-left: auto; font-size: 12px }
 .note-folder { max-width: 45% }
+.file-label { flex: none; max-width: 48% }
 .command-row { width: 100%; min-width: 0; gap: 8px; }
 .command-row .app-label { flex: none; font-weight: 400; }
 .suggestions button:has(small) {

@@ -11,10 +11,13 @@ import { activeReferences } from './noteReferences'
 import type { CollaborationPreview } from './CollaborationCard.vue'
 import { localPlan } from '../../packages/shared/localPlan'
 import { toolCommand } from './toolCommands'
-import { finishSteps, savedSteps } from '../../packages/shared/chatActivity'
+import { finishSteps, savedSteps, proposalState, type ToolState } from '../../packages/shared/chatActivity'
+import { historyPair } from '../../packages/shared/chatHistory'
 import * as routineDraft from '../../packages/shared/routineDraft'
 import { boardFromArgs, createBoardTool } from '../../apps/whiteboard/draft'
 import { noteCommand } from '../../apps/notebook/assistantTools'
+import { noteMarkdown, noteReplyBody } from '../../apps/notebook/noteMarkdown'
+import { hasLayout, layoutBody, type ChatLayout } from '../../packages/shared/chatLayout'
 import {
   availableTools,
   findTasks,
@@ -32,6 +35,7 @@ import type {
   Connection,
   Conversation,
   Effort,
+  LibraryFile,
   NoteReference,
   ReadingPreview,
   SavedMessage,
@@ -45,6 +49,9 @@ type Message = SavedMessage & {
   totalSeconds?: number
   normalized?: string
   appCall?: AppCall & { turnId?: string }
+  pendingLayout?: ChatLayout
+  liveImages?: ChatLayout['liveImages']
+  noteReply?: { action: AppCall & { turnId: string }; hash: string; version: string; open: boolean; written?: boolean }
   blankNote?: boolean
   appHash?: string
   draft?: Item[]
@@ -70,6 +77,16 @@ export function confirmReference(name: string, ask: (action: string, message: st
   return !sensitiveFile.test(name) ||
     ask('添加引用', '此文件可能包含敏感信息，请核对选中内容。仍要添加吗？')
 }
+export async function fileReference(file: LibraryFile, ask: Parameters<typeof confirmReference>[1]): Promise<Source | undefined> {
+  if (!await confirmReference(file.name, ask)) return
+  const data = await call('previewFile', file.id)
+  if (data.name !== file.name) throw Error('文件已更名，请重新选择。')
+  if (!data.text && !data.image) throw Error('文件没有可引用的内容。')
+  return {
+    id: file.id, path: file.name, version: data.version, image: !!data.image,
+    start: 0, end: data.text.length, pinned: false,
+  }
+}
 export function errorText(e: unknown) {
   return e instanceof Error
     ? e.message.replace(/^Error invoking remote method 'host': (?:Error: )?/, '')
@@ -86,7 +103,7 @@ if (import.meta.hot) {
 export const useAgent = defineStore('agent', () => {
   const s = useHub()
   const previews = reactive<Record<string, ReadingPreview | undefined>>({})
-  const scoped = (app: string) => app === 'reader' || app === 'notebook' || app === 'browser'
+  const scoped = (app: string) => app === 'reader' || app === 'pdf' || app === 'notebook' || app === 'browser'
   const browserChats = new Map<string, Session>()
   const reader = computed(() => s.activeApp?.builtin && scoped(s.active))
   const reading = computed(() => reader.value ? previews[s.active] : undefined)
@@ -192,9 +209,10 @@ export const useAgent = defineStore('agent', () => {
     if (chat.web) return Promise.resolve()
     const { id, title, pinned, archived, updated, app, article, connection, model, effort, fast } = chat
     const messages = chat.messages.map(
-      ({ ask, answer, images, status, time, files, date, tool, toolState, steps, model, effort, fast, change, draft, appCall, quote, skill, sources, noteReferences }) => ({
+      ({ ask, answer, images, noteResult, status, time, files, date, tool, toolText, toolState, steps, model, effort, fast, change, draft, appCall, quote, skill, sources, noteReferences }) => ({
         ask,
         images,
+        noteResult,
         sources,
         noteReferences,
         skill,
@@ -206,6 +224,7 @@ export const useAgent = defineStore('agent', () => {
         files,
         date,
         tool,
+        toolText,
         toolState: toolState === 'waiting' || toolState === 'running' ? 'expired' : toolState,
         steps: savedSteps(steps),
         status,
@@ -290,6 +309,9 @@ export const useAgent = defineStore('agent', () => {
           delete m.change
           delete m.draft
           delete m.appCall
+          delete m.noteReply
+          delete m.pendingLayout
+          delete m.liveImages
           delete m.appHash
           if (m.status === 'pending') m.status = 'stopped'
           if (m.steps) finishSteps(m.steps)
@@ -314,7 +336,7 @@ export const useAgent = defineStore('agent', () => {
     ensureSide()
   }
   watch([() => s.active, () => reading.value?.id], ensureSide, { flush: 'sync' })
-  for (const app of ['reader', 'notebook'])
+  for (const app of ['reader', 'pdf', 'notebook'])
     watch(() => s.tabs.includes(app), open => { if (!open) delete previews[app] })
   watch([() => s.model.id, () => s.model.model, () => s.model.defaultFast], ([id], [old]) => {
     if (!loaded.value) return
@@ -346,12 +368,13 @@ export const useAgent = defineStore('agent', () => {
     if (match) fileQuery.value = match[1].trim()
     return !!match
   }
-  function updateFile(id: string, name?: string) {
-    for (const chat of new Set([page.value, ...list.value, ...Object.values(side)])) {
-      if (!chat.files.some(f => f.id === id)) continue
-      chat.files = name ? chat.files.map(f => f.id === id ? { ...f, path: name } : f)
-        : chat.files.filter(f => f.id !== id)
-      chat.warning = ''
+  function updateFile(id: string | ((file: Source) => boolean), name?: string) {
+    const matches = typeof id === 'string' ? (f: Source) => f.id === id : id
+    for (const chat of new Set([page.value, ...list.value, ...Object.values(side), s.feed])) {
+      if (!chat.files.some(matches)) continue
+      chat.files = name ? chat.files.map(f => matches(f) ? { ...f, path: name } : f)
+        : chat.files.filter(f => !matches(f))
+      if ('warning' in chat) chat.warning = ''
     }
   }
   watch(
@@ -499,10 +522,7 @@ export const useAgent = defineStore('agent', () => {
       chat.warning = '引用图片需要支持图片输入的第三方 API，请更换连接或移除图片。'
       return
     }
-    const history = chat.messages
-      .filter((m) => m.status === 'chat' && m.answer)
-      .slice(-12)
-      .map(({ ask, answer }) => ({ ask, answer }))
+    const history = chat.messages.filter(m => m.status !== 'pending').map(historyPair)
     const id = crypto.randomUUID()
     chat.running = id
     const web = chat.web && { ...chat.web }
@@ -548,10 +568,13 @@ export const useAgent = defineStore('agent', () => {
         attachments,
         tools: useTools,
       }
-      const reply: AssistantReply & { proposals?: CollaborationPreview[]; model?: string; sources?: SavedMessage['sources']; steps?: SavedMessage['steps'] } = await call('assistant', chat.connection, plain(turn), web ?? (preview && plain(preview)))
+      const reply: AssistantReply & { noteLayout?: ChatLayout; liveImages?: ChatLayout['liveImages']; proposals?: CollaborationPreview[]; model?: string; sources?: SavedMessage['sources']; steps?: SavedMessage['steps'] } = await call('assistant', chat.connection, plain(turn), web ?? (preview && plain(preview)))
       if (chat.running !== id || msg.status !== 'pending') return
       msg.steps = reply.steps
-      if ('text' in reply) msg.images = reply.images
+      if ('text' in reply) {
+        msg.images = reply.images
+        msg.liveImages = reply.liveImages
+      }
       if (reply.model) msg.model = reply.model
       if (reply.proposals && 'text' in reply) {
         msg.proposals = reply.proposals
@@ -561,6 +584,7 @@ export const useAgent = defineStore('agent', () => {
         return
       }
       if ('action' in reply) {
+        msg.toolText = reply.toolText
         if (app?.builtin && app.id === 'notebook' && 'tool' in reply.action) {
           if (!preview || preview.version !== reading.value?.version) throw Error('笔记或范围已变化，请重新提问。')
           msg.blankNote = preview.blankNote
@@ -570,6 +594,10 @@ export const useAgent = defineStore('agent', () => {
             const matches = targets.filter(n => n.title === command.title)
             if (matches.length !== 1) throw Error('未能唯一确定目标笔记，请打开要操作的笔记后重新提问。')
             if (command.operation === 'rewrite' && preview.count !== undefined) throw Error('请打开目标笔记后再重写全文。')
+          }
+          if (reply.noteLayout) {
+            const indexed = noteCommand({ ...reply.action, args: { ...reply.action.args, body: reply.noteLayout.text } }, msg.blankNote)
+            msg.pendingLayout = { ...reply.noteLayout, text: noteMarkdown(indexed.documentTitle || indexed.title, indexed.body, indexed.preserveLayout) }
           }
         }
         msg.normalized = reply.normalized
@@ -588,6 +616,15 @@ export const useAgent = defineStore('agent', () => {
         msg.status = 'chat'
         msg.answer = reply.text
         msg.sources = reply.sources
+        if (app?.builtin && app.id === 'notebook' && preview && preview.count === undefined && (reply.text || reply.images?.length)) {
+          msg.blankNote = preview.blankNote
+          msg.noteReply = {
+            action: { tool: 'notebook_edit', turnId: id, args: {
+              title: preview.title, operation: 'append', preserveLayout: true,
+            } },
+            hash: app.hash, version: preview.version, open: false,
+          }
+        }
       }
     } catch (e) {
       if (msg.status !== 'stopped') {
@@ -621,12 +658,48 @@ export const useAgent = defineStore('agent', () => {
   }
   function cancel(chat: Session, msg: Message, answer: string) {
     msg.change = msg.draft = undefined
+    msg.pendingLayout = undefined
     msg.appCall = msg.appHash = undefined
     msg.toolState = 'cancelled'
     msg.answer = answer
     return save(chat)
   }
-  async function confirm(chat: Session, msg: Message) {
+  function loadedPicture(msg: Message, url: string, src: string) {
+    const images = msg.pendingLayout?.images ?? msg.images
+    const index = images?.indexOf(url) ?? -1
+    if (images && index >= 0) images[index] = src
+  }
+  function previewReply(msg: Message) {
+    if (!msg.noteReply || msg.noteReply.version !== reading.value?.version) return
+    const images = msg.images ?? []
+    msg.noteReply.action.args.body = hasLayout(msg.answer)
+      ? layoutBody({ text: msg.answer, images, liveImages: msg.liveImages })
+      : noteReplyBody(msg.answer, [], images)
+    msg.noteReply.open = true
+  }
+  function updateProposal(chat: Session, msg: Message, index: number, state: ToolState) {
+    proposalState(msg.steps, index, state)
+    if (state !== 'running') void save(chat).catch(s.fail)
+  }
+  async function writeReply(chat: Session, msg: Message, body?: string) {
+    const app = sidebar.value
+    const proposal = msg.noteReply
+    if (chat.running || !proposal?.open || !app?.builtin || app.id !== 'notebook' || app.id !== chat.app ||
+        app.hash !== proposal.hash || proposal.version !== reading.value?.version) return
+    chat.running = 'saving'
+    try {
+      const action = plain(proposal.action)
+      if (body) action.args.body = body
+      s.toast(await call('confirmAppTool', app.id, app.hash, action))
+      proposal.open = false
+      proposal.written = true
+      msg.tool = action.tool
+      msg.toolState = 'done'
+      await save(chat)
+    } catch (e) { s.toast(errorText(e)) }
+    finally { chat.running = '' }
+  }
+  async function confirm(chat: Session, msg: Message, body?: string) {
     const app = sidebar.value
     if (chat.running || !app || app.id !== chat.app || app.hash !== msg.appHash) return
     if (!msg.appCall && !msg.change && !msg.draft?.length) return
@@ -636,11 +709,22 @@ export const useAgent = defineStore('agent', () => {
     try {
       if (msg.appCall) {
         const action = msg.appCall
+        const layout = msg.pendingLayout
+        msg.pendingLayout = undefined
+        if (body && app.builtin && app.id === 'notebook') action.args.body = body
         msg.appCall = undefined
         msg.appHash = undefined
         msg.answer = '正在等待应用返回结果…'
         try {
-          msg.answer = await call('confirmAppTool', app.id, app.hash, plain(action))
+          const status: string = await call('confirmAppTool', app.id, app.hash, plain(action))
+          if (layout && app.builtin && app.id === 'notebook') {
+            // Keep the rendered document, never the executable tool call or input attachments.
+            const draft = noteCommand(action, msg.blankNote)
+            msg.noteResult = { title: draft.documentTitle || draft.title, status }
+            msg.answer = layout.text
+            msg.images = layout.images
+            msg.liveImages = layout.liveImages
+          } else msg.answer = status
         } catch (error) {
           msg.status = 'error'
           msg.answer = errorText(error)
@@ -700,6 +784,10 @@ export const useAgent = defineStore('agent', () => {
     send,
     stop,
     confirm,
+    loadedPicture,
+    previewReply,
+    writeReply,
+    updateProposal,
     cancel,
     selectModel,
     modelLabel,

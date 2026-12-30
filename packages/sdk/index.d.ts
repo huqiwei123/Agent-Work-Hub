@@ -3,6 +3,12 @@ import type { BrowserCommand } from '../shared/browser'
 import type { AutoCoverRequest, WritingRequest } from '../shared/notebookAI'
 type BuiltinActions = CreativeActions & {
   copyNoteImage: { request: { png: string; html: string }; result: void }
+  officeFile: { request: string; result: { name: string; bytes: Uint8Array } }
+  officeList: { request: null; result: import('../shared/agent').LibraryFile[] }
+  print: { request: null; result: boolean }
+  pdfPrint: { request: null; result: boolean }
+  pdfFile: { request: string; result: { name: string; bytes: Uint8Array } }
+  pdfList: { request: null; result: import('../shared/agent').LibraryFile[] }
   noteFiles: { request: 'list' | 'upload'; result: import('../shared/agent').LibraryFile[] }
   notebookAI: { request: WritingRequest | { cancel: string }; result: string }
   notebookAutoCover: { request: AutoCoverRequest; result: { style: string; raw: string; notice?: string } }
@@ -17,7 +23,7 @@ type Listen = (fn: (data: { type: string; payload: any }) => void) => () => void
 export interface SDK {
   builtin: <T extends keyof BuiltinActions>(action: T, data: BuiltinActions[T]['request']) => Promise<BuiltinActions[T]['result']>
   feed: (action: 'status' | 'lookup' | 'posts' | 'rss' | 'public' | 'public-videos' | 'open' | 'forget', data?: unknown) => Promise<any>
-  // Only the built-in notebook can request a host-rendered PDF with null content.
+  // Only the built-in notebook and office editors can request a host-rendered PDF with null content.
   exportFile: (name: string, content: string | Uint8Array | null) => Promise<boolean>
   importVideo: () => Promise<{ url: string; name: string; size: number } | null>
   read: () => Promise<unknown>

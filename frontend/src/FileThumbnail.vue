@@ -24,7 +24,7 @@ const observer = new IntersectionObserver(([entry]) => {
 }, { rootMargin: '120px' })
 
 onMounted(() => {
-  if (!sensitiveFile.test(props.file.name)) observer.observe(canvas.value!.parentElement!)
+  if (!props.file.folder && !sensitiveFile.test(props.file.name)) observer.observe(canvas.value!.parentElement!)
 })
 onUnmounted(() => observer.disconnect())
 
