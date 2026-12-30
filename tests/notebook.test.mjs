@@ -229,6 +229,36 @@ test('移动文档在一次写入中完成，保存失败时保留来源，普�
   assert.equal((await unlockFolder(pass, book.encrypted)).notes.length, 0)
 })
 
+test('批量永久删除只保存一次，拒绝跨范围、已恢复或重复项，失败时保留整组', async () => {
+  const book = firstBook()
+  const pass = 'notebook trash test'
+  const folder = await unlockFolder(pass)
+  const snapshots = []
+  const store = notebookStorage(book, async ([snapshot]) => {
+    snapshots.push(JSON.stringify(snapshot))
+    return snapshots.length !== 1
+  })
+  const [first, live, last] = book.notes
+  first.deleted = last.deleted = true
+  folder.notes = [first, live, last].map(note => ({ ...note, title: '私密文档' }))
+  const [secret, keep, other] = folder.notes
+  for (const rows of [[], [first, first], [first, live], [first, secret]]) {
+    await assert.rejects(store.purge(rows), /变化/)
+  }
+  assert.equal(snapshots.length, 0)
+  await assert.rejects(store.purge([first, last]), /保留/)
+  assert.deepEqual(book.notes, [first, live, last])
+  await store.purge([first, last])
+  assert.equal(snapshots.length, 2)
+  assert.deepEqual(book.notes, [live])
+  assert.deepEqual(folder.notes, [secret, keep, other])
+  await store.purge([secret, other], folder)
+  assert.equal(snapshots.length, 3)
+  assert.ok(snapshots.every(snapshot => !snapshot.includes('私密文档')))
+  assert.deepEqual((await unlockFolder(pass, book.encrypted)).notes.map(n => n.id), [keep.id])
+  assert.deepEqual(book.notes, [live])
+})
+
 test('批量移动到加密文件夹只写入一次，清理最近访问，失败时整组保留', async () => {
   const book = firstBook()
   const pass = 'batch transfer test'

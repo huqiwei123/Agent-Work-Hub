@@ -5,7 +5,7 @@ import { chatEndpoint } from '../packages/shared/chatEndpoint.ts'
 import { ChatImages } from './chatImages.ts'
 import { apiUsage, type Metered } from './tokenUsage.ts'
 import { dayKey, planTools, taskOperations, type AppCall, type AssistantTool, type PlanTool } from '../packages/shared/model.ts'
-import { appInstructions, readCliProposal, validateAppCall } from './appTools.ts'
+import { acceptsNoteText, appInstructions, readCliProposal, toolArgsLimit, validateAppCall } from './appTools.ts'
 import { batchFields, checkTarget, planToolRegistry as registry, toolDefinition, validDate, type AssistantReply, type PlanAction } from '../packages/shared/planActions.ts'
 
 const ajv = new Ajv()
@@ -13,6 +13,13 @@ const validators = new Map(planTools.map(name => [name, ajv.compile(registry[nam
 
 export function isPlanCreation(tool: AssistantTool) {
   return tool === 'plan_create_task' || tool === 'plan_create_tasks'
+}
+
+export function toolsForTurn(available: AssistantTool[], requested?: string) {
+  if (requested === undefined) return available
+  const selected = available.filter(tool => toolDefinition(tool).name === requested)
+  if (selected.length !== 1) throw Error('所选工具不可用，请重新选择。')
+  return selected
 }
 
 const taskIntake =
@@ -26,7 +33,7 @@ const taskIntake =
 
 export function planInstructions(tools: AssistantTool[]) {
   const actions = tools.filter((name): name is PlanTool => typeof name === 'string' && !isPlanCreation(name))
-  return (tools.includes('plan_create_task') ? taskIntake : '') +
+  return (tools.some(isPlanCreation) ? taskIntake : '') +
     '结合对话和本地时间识别用户意图。对已有任务保留所有已知定位条件，未说明的字段省略。' +
     '删除、完成、撤销完成和取消按原完整标题、日期加开始时间或明确指代定位。有结束时间也要传 end。' +
     '“刚才那个”“它”用 reference=last，“正在进行的”用 current，“下一场”用 next。状态由本机核对，不能根据时间猜测。' +
@@ -45,10 +52,11 @@ export function readToolCall(calls: unknown, allowed: AssistantTool[]): PlanActi
   const call = calls[0]
   const name = call?.function?.name
   const raw = call?.function?.arguments
-  if (call?.type !== 'function' || !allowed.some(t => (typeof t === 'string' ? t : t.name) === name))
+  const tool = allowed.find(t => (typeof t === 'string' ? t : t.name) === name)
+  if (call?.type !== 'function' || !tool)
     throw Error('助手请求的工具不可用。')
   const invalid = '无法识别工具参数，请检查任务标题、日期和时间。'
-  if (typeof raw !== 'string' || raw.length > 4096) throw Error(invalid)
+  if (typeof raw !== 'string' || (raw.length > toolArgsLimit && !acceptsNoteText(tool))) throw Error(invalid)
   let args
   try {
     args = JSON.parse(raw)
@@ -71,6 +79,7 @@ type Context = {
   workshop?: boolean
   active: string
   tools: AssistantTool[]
+  requestedTool?: string
   planMode?: string
   today?: string
   history?: HistoryPair[]
@@ -159,7 +168,11 @@ export async function chat(config: Config, text: string, instructions?: string, 
   ]
   const timeout = AbortSignal.timeout(config.fullArticle ? 600000 : context?.workshop ? 240000 : 90000)
   const signal = abort ? AbortSignal.any([abort, timeout]) : timeout
-  async function send(withTools: boolean, stream = !!context?.delta, includeUsage = false) {
+  const requested = context?.requestedTool
+  let named = !!requested && tools.length === 1 && toolDefinition(tools[0]).name === requested
+  // Collaboration buffers the answer until validation but can still stream public summaries.
+  const wantsStream = !!(context?.delta || context?.report)
+  async function send(withTools: boolean, stream = wantsStream, includeUsage = false) {
     return fetch(chatEndpoint(config.url), {
       method: 'POST',
       redirect: 'error',
@@ -176,20 +189,26 @@ export async function chat(config: Config, text: string, instructions?: string, 
           tools: tools.map(tool => ({
             type: 'function', function: toolDefinition(tool),
           })),
-          tool_choice: 'auto',
+          tool_choice: named ? { type: 'function', function: { name: requested } } : 'auto',
         }),
       }),
     })
   }
-  const requestUsage = !!(config.recordUsage && context?.delta)
-  let response = await send(tools.length > 0, !!context?.delta, requestUsage)
+  const requestUsage = !!(config.recordUsage && wantsStream)
+  let response = await send(tools.length > 0, wantsStream, requestUsage)
   // A streaming provider may reject just the optional usage flag.
   if (requestUsage && [400, 422].includes(response.status)) {
     await response.body?.cancel()
     response = await send(tools.length > 0)
   }
+  // Some providers only support auto. The tool list is still restricted to the user's choice.
+  if (named && [400, 422].includes(response.status)) {
+    await response.body?.cancel()
+    named = false
+    response = await send(true)
+  }
   // Retry only explicit capability rejections, before consuming any model output.
-  if (context?.delta && [400, 422].includes(response.status)) {
+  if (wantsStream && [400, 422].includes(response.status)) {
     await response.body?.cancel()
     response = await send(tools.length > 0, false)
   }

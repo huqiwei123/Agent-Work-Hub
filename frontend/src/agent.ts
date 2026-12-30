@@ -7,11 +7,14 @@ import { dayKey, type AppCall, type AppInfo, type Item } from '../../packages/sh
 import { mentions } from '../../packages/shared/collaboration'
 import type { BrowserPages, BrowserQuestion, BrowserQuote } from '../../packages/shared/browser'
 import { attachmentImageLimit, chatInput } from '../../packages/shared/agent'
+import { activeReferences } from './noteReferences'
 import type { CollaborationPreview } from './CollaborationCard.vue'
 import { localPlan } from '../../packages/shared/localPlan'
+import { toolCommand } from './toolCommands'
 import { finishSteps, savedSteps } from '../../packages/shared/chatActivity'
 import * as routineDraft from '../../packages/shared/routineDraft'
 import { boardFromArgs, createBoardTool } from '../../apps/whiteboard/draft'
+import { noteCommand } from '../../apps/notebook/assistantTools'
 import {
   availableTools,
   findTasks,
@@ -29,6 +32,7 @@ import type {
   Connection,
   Conversation,
   Effort,
+  NoteReference,
   ReadingPreview,
   SavedMessage,
   Source,
@@ -38,8 +42,10 @@ import type {
 type Message = SavedMessage & {
   proposals?: CollaborationPreview[]
   progress?: string
+  totalSeconds?: number
   normalized?: string
-  appCall?: AppCall
+  appCall?: AppCall & { turnId?: string }
+  blankNote?: boolean
   appHash?: string
   draft?: Item[]
   snapshot?: string
@@ -51,6 +57,7 @@ type Session = Omit<Conversation, 'messages'> & {
   lastTaskId?: string
   text: string
   files: Source[]
+  noteReferences: NoteReference[]
   attachments: ChatAttachment[]
   web?: BrowserQuestion
   running: string
@@ -116,6 +123,7 @@ export const useAgent = defineStore('agent', () => {
       text: '',
       warning: '',
       files: [],
+      noteReferences: [],
       attachments: [],
     })
   }
@@ -184,10 +192,11 @@ export const useAgent = defineStore('agent', () => {
     if (chat.web) return Promise.resolve()
     const { id, title, pinned, archived, updated, app, article, connection, model, effort, fast } = chat
     const messages = chat.messages.map(
-      ({ ask, answer, images, status, time, files, date, tool, toolState, steps, model, effort, fast, change, draft, appCall, quote, skill, sources }) => ({
+      ({ ask, answer, images, status, time, files, date, tool, toolState, steps, model, effort, fast, change, draft, appCall, quote, skill, sources, noteReferences }) => ({
         ask,
         images,
         sources,
+        noteReferences,
         skill,
         quote,
         model,
@@ -406,9 +415,10 @@ export const useAgent = defineStore('agent', () => {
         action.args = routine.habitArgs(routine.habitFromArgs(action.args))
       if (current.builtin && current.id === 'whiteboard' && action.tool === createBoardTool)
         boardFromArgs(action.args)
+      const notebook = current.builtin && current.id === 'notebook'
       msg.status = 'local'
       msg.answer = ''
-      msg.appCall = action
+      msg.appCall = notebook ? { ...action, turnId: chat.running } : action
       msg.appHash = app.hash
       msg.tool = action.tool
       msg.toolState = 'waiting'
@@ -460,10 +470,21 @@ export const useAgent = defineStore('agent', () => {
     const hasFiles = files.length || attachments.length
     chat.warning = ''
     let fallback: PlanAction | undefined
+    let requestedTool: string | undefined
     try {
+      const command = app && useTools ? toolCommand(input, app, tools.value, skill) : undefined
+      requestedTool = command?.name
+      if (command && app && mentions(input, s.loaded, app.id).length)
+        throw Error('请分开发送当前应用的工具指令和跨应用协作请求。')
       if (scheduleLocal) fallback = { name: 'plan_schedule_today', args: {} }
-      else if (!chat.connection && plan && !hasFiles && !mentions(input, s.loaded, 'plan').length)
-        fallback = localPlan(input, dayKey())
+      else if (!chat.connection && plan && !hasFiles && !mentions(input, s.loaded, 'plan').length) {
+        const text = command?.rest ?? input
+        if (requestedTool === 'plan_schedule_today' && !text) fallback = { name: requestedTool, args: {} }
+        else if (requestedTool === 'plan_find_tasks' && !text) fallback = { name: requestedTool, args: { date: dayKey() } }
+        else fallback = localPlan(text, dayKey())
+        if (command && fallback?.name !== requestedTool)
+          throw Error('本机无法解析这条工具指令，请补充操作内容或选择模型连接。')
+      }
     } catch (e) {
       chat.warning = errorText(e)
       return
@@ -485,7 +506,10 @@ export const useAgent = defineStore('agent', () => {
     const id = crypto.randomUUID()
     chat.running = id
     const web = chat.web && { ...chat.web }
+    const refs = app?.builtin && app.id === 'notebook' ? activeReferences(input, chat.noteReferences) : []
+    const noteReferences = refs.length ? refs : undefined
     const msg = reactive<Message>({ ask: input, skill, answer: '', time: Date.now(), status: 'pending', files, quote: web?.selection || preview?.selection })
+    msg.noteReferences = noteReferences
     if (!fallback && chat.model) msg.model = chat.model
     if (!fallback && chat.effort) msg.effort = chat.effort
     if (!fallback && chat.fast) msg.fast = true
@@ -496,6 +520,7 @@ export const useAgent = defineStore('agent', () => {
       chat.text = ''
       chat.skill = undefined
       chat.files = files.filter((f) => f.pinned).map(f => ({ ...f }))
+      chat.noteReferences = []
       chat.attachments = []
       if (chat.web) chat.web.selection = ''
     }
@@ -513,6 +538,8 @@ export const useAgent = defineStore('agent', () => {
         fast: chat.fast,
         input,
         skill: skill?.slice(1),
+        requestedTool,
+        noteReferences,
         active: app?.id ?? 'bot',
         appHash: app?.hash,
         instructions: preview ? '' : s.instructionsFor(chat.connection),
@@ -534,10 +561,22 @@ export const useAgent = defineStore('agent', () => {
         return
       }
       if ('action' in reply) {
+        if (app?.builtin && app.id === 'notebook' && 'tool' in reply.action) {
+          if (!preview || preview.version !== reading.value?.version) throw Error('笔记或范围已变化，请重新提问。')
+          msg.blankNote = preview.blankNote
+          const command = noteCommand(reply.action, msg.blankNote)
+          if (command.operation !== 'create') {
+            const targets = preview.count === undefined ? [preview] : reply.sources ?? []
+            const matches = targets.filter(n => n.title === command.title)
+            if (matches.length !== 1) throw Error('未能唯一确定目标笔记，请打开要操作的笔记后重新提问。')
+            if (command.operation === 'rewrite' && preview.count !== undefined) throw Error('请打开目标笔记后再重写全文。')
+          }
+        }
         msg.normalized = reply.normalized
         return prepare(chat, msg, reply.action, app)
       }
       if (
+        (app?.builtin && app.id === 'notebook' && /(?:^|\n)(?:我)?已(?:经)?(?:为你|帮你|为您)?(?:新建|创建|追加|编辑|修改|更新|重写|写入|保存|删除|移至最近删除|将.{1,100}移到最近删除)/.test(reply.text)) ||
         (plan && /已(?:经)?(?:帮你|为你|为您)?(?:删除|移除|标记|取消完成|恢复为未完成|将.{1,100}(?:删除|标记|恢复为未完成))/.test(reply.text)) ||
         !preview && /记下了|已(?:经)?(?:为你|帮你|为您)?(?:记下|添加|创建|安排|保存|更新|修改|记录|设置|写入|加入|登记)/.test(
           reply.text
@@ -560,11 +599,13 @@ export const useAgent = defineStore('agent', () => {
           chat.text = input
           chat.skill = skill
           chat.files = files
+          chat.noteReferences = refs
           chat.attachments = attachments
           if (web && chat.web && !chat.web.selection) chat.web.selection = web.selection
         }
       }
     } finally {
+      msg.totalSeconds ??= Math.max(0, Math.floor((Date.now() - msg.time) / 1000))
       if (msg.steps) finishSteps(msg.steps, msg.status === 'error' ? 'failed' : 'cancelled')
       chat.running = ''
       await save(chat)
@@ -574,6 +615,7 @@ export const useAgent = defineStore('agent', () => {
     const msg = chat.messages.at(-1)
     if (!chat.running || msg?.status !== 'pending') return
     msg.status = 'stopped'
+    msg.totalSeconds = Math.max(0, Math.floor((Date.now() - msg.time) / 1000))
     if (msg.steps) finishSteps(msg.steps)
     return call('stopChat', chat.running)
   }

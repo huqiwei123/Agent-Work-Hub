@@ -4,13 +4,32 @@ import { notebookLinks } from './markdownLink.ts'
 const md = new MarkdownIt({ html: false, breaks: true }).disable('image')
 md.use(notebookLinks)
 
-export function noteMarkdown(title: string, body: string) {
+function markdownLines(body: string) {
   const lines = body.trim().split(/\r?\n/)
   if (/^```(?:markdown|md)\s*$/i.test(lines[0]) && lines.at(-1) === '```' &&
       !lines.slice(1, -1).some(line => line.startsWith('```'))) {
     lines.shift()
     lines.pop()
   }
+  return lines
+}
+
+// Older proposals put the article title in a leading H1. Keep section headings
+// and never consume the only block or a heading inside a list, quote or code block.
+export function articleDraft(body: string, documentTitle: string) {
+  const lines = markdownLines(body)
+  const [heading, inline] = md.parse(lines.join('\n'), {})
+  if (heading?.type === 'heading_open' && heading.tag === 'h1' && heading.map) {
+    const rest = lines.slice(heading.map[1]).join('\n').trim()
+    const title = inline.children?.map(token => token.content).join('').trim()
+    if (rest && title && title.length <= 100 && !/[\r\n]/.test(title) && (!documentTitle || title === documentTitle))
+      return { documentTitle: title, body: rest }
+  }
+  return { documentTitle, body }
+}
+
+export function noteMarkdown(title: string, body: string) {
+  const lines = markdownLines(body)
   if (lines.slice(1).some(line => line.trim()) && lines[0].replace(/^#{1,6}\s+/, '').trim() === title.trim()) lines.shift()
 
   // A reader summary may arrive as several plain lines in one Markdown paragraph.

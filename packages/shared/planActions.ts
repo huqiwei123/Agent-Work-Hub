@@ -83,7 +83,10 @@ export function availableTools(app?: AppInfo): PlanTool[] {
 
 export function toolsForApp(app: AppInfo, delegated = false): AssistantTool[] {
   if (!app.enabled || !app.assistant || app.id === 'x-feed' || (app.builtin && app.id === 'reader')) return []
-  if (app.builtin && app.id === 'notebook' && (!delegated || !app.permissions.includes('storage.write'))) return []
+  if (app.builtin && app.id === 'notebook') {
+    if (!app.permissions.includes('storage.read') || !app.permissions.includes('storage.write')) return []
+    return (app.assistantTools ?? []).filter(tool => typeof tool !== 'string' && (!delegated || tool.name === 'notebook_create'))
+  }
   if (app.builtin && app.id === 'plan') return availableTools(app)
   return (app.assistantTools ?? []).filter(tool => typeof tool !== 'string')
 }

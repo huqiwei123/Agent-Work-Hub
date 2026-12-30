@@ -5,32 +5,19 @@ import { toolDefinition, toolsForApp } from '../../packages/shared/planActions'
 import I from '../../packages/ui/Icon.vue'
 import AssistantBadge from './AssistantBadge.vue'
 import ToolDetails from './ToolDetails.vue'
+import { toolLabel } from './toolCommands'
 
 const props = defineProps<{ app: AppInfo }>()
-const labels: Record<string, string> = {
-  plan_find_tasks: '查询任务',
-  plan_create_task: '新建任务',
-  plan_create_tasks: '批量新建任务',
-  plan_update_task: '修改任务',
-  plan_schedule_today: '安排今日日程',
-  plan_cancel_task: '取消日程',
-  plan_delete_task: '删除任务',
-  plan_complete_task: '标记完成',
-  plan_reopen_task: '撤销完成',
-  routine_create_habit: '新建习惯',
-  notebook_create: '新建笔记',
-  whiteboard_create: '创建白板',
-  xmind_create: '新建思维导图',
-}
 
 const tools = computed(() => {
   const app = props.app
   const direct = toolsForApp(app)
-  return toolsForApp(app, true).map(tool => {
+  const delegated = toolsForApp(app, true)
+  return [...new Set([...direct, ...delegated])].map(tool => {
     const definition = toolDefinition(tool)
     const { name } = definition
-    const label = app.builtin && Object.hasOwn(labels, name) ? labels[name] : undefined
-    return { name, label, definition, delegatedOnly: !direct.includes(tool) }
+    const label = toolLabel(app, name)
+    return { name, label, definition, delegatedOnly: !direct.includes(tool), directOnly: !delegated.includes(tool) }
   })
 })
 const selected = ref('')
@@ -54,6 +41,7 @@ const current = computed(() => tools.value.find(tool => tool.name === selected.v
             <strong v-if="tool.label">{{ tool.label }}</strong>
             <code>{{ tool.name }}</code>
             <span v-if="tool.delegatedOnly" class="scope">仅跨应用协作</span>
+            <span v-if="tool.directOnly" class="scope">仅应用侧栏</span>
           </span>
           <button type="button" aria-haspopup="dialog" :title="'查看' + (tool.label || tool.name) + '详情'"
             @click="selected = tool.name">详情</button>
@@ -70,7 +58,7 @@ const current = computed(() => tools.value.find(tool => tool.name === selected.v
     </span>
   </div>
   <ToolDetails v-if="current" :app="app" :tool="current.definition" :label="current.label"
-    :delegated-only="current.delegatedOnly" @close="selected = ''" />
+    :delegated-only="current.delegatedOnly" :direct-only="current.directOnly" @close="selected = ''" />
 </template>
 
 <style scoped>

@@ -334,6 +334,8 @@ async function runCli(
     }
     // Override only this turn. A resumed thread must not inherit a previous speed choice.
     const serviceTierForTurn = c.fast === undefined ? undefined : c.fast ? 'priority' : 'default'
+    const summary = c.report && 'detailed'
+    let summaryIndex = 0
     // Keep the same restricted process and thread even for non-persistent notebook and attachment turns.
     function completeTurn() {
       if (!c.followUp || !text.trim() || !thread) return finish()
@@ -341,7 +343,7 @@ async function runCli(
       try { next = c.followUp(text) } catch (e) { return finish((e as Error).message) }
       if (!next) return finish()
       text = turn = ''
-      if (codex) send(5, 'turn/start', { threadId: thread, effort: c.effort, serviceTierForTurn, summary: c.report && 'auto',
+      if (codex) send(5, 'turn/start', { threadId: thread, effort: c.effort, serviceTierForTurn, summary,
         input: [{ type: 'text', text: next }] })
       else sendClaude(next, [])
     }
@@ -455,7 +457,7 @@ async function runCli(
           return finish('无法确认 Codex 受限模式。')
         thread = result.thread.id
         model = result.model || model
-        send(5, 'turn/start', { threadId: thread, effort: c.effort, serviceTierForTurn, summary: c.report && 'auto', input: [
+        send(5, 'turn/start', { threadId: thread, effort: c.effort, serviceTierForTurn, summary, input: [
           { type: 'text', text: prompt }, ...images.map(url => ({ type: 'image', url })),
           ...(skillPath ? [{ type: 'skill', name: skill, path: skillPath }] : []),
         ] })
@@ -479,13 +481,16 @@ async function runCli(
             if (pictures.size > 12) return finish('模型返回的图片过多。')
           }
         }
-      } else if (method === 'item/reasoning/summaryTextDelta')
-        c.report?.({ type: 'summary', text: params.delta })
-      else if (method === 'item/started' && params.item.type === 'reasoning')
+      } else if (method === 'item/reasoning/summaryTextDelta' && typeof params.delta === 'string') {
+        const index = params.summaryIndex ?? 0
+        c.report?.({ type: 'summary', text: (index !== summaryIndex ? '\n\n' : '') + params.delta })
+        summaryIndex = index
+      } else if (method === 'item/started' && params.item.type === 'reasoning') {
+        summaryIndex = 0
         c.report?.({ type: 'thinking' })
-      else if (method === 'item/completed' && params.item.type === 'reasoning') {
+      } else if (method === 'item/completed' && params.item.type === 'reasoning') {
         const parts = params.item.summary
-        if (Array.isArray(parts) && parts.length && parts.every(s => typeof s === 'string'))
+        if (Array.isArray(parts) && parts.every(s => typeof s === 'string') && parts.join('').trim())
           c.report?.({ type: 'summary', text: parts.join('\n\n'), replace: true })
         c.report?.({ type: 'end' })
       } else if ((method === 'item/started' || method === 'item/completed') &&

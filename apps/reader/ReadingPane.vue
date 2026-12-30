@@ -13,7 +13,7 @@ import { isEnglish, translatedArticle, translationPlan } from './translation'
 
 const { item, data, loading, translating } = defineProps<{ data: Reader; item: Story; prev: boolean; next: boolean; loading: boolean; translating: boolean }>()
 const fullscreen = defineModel<boolean>('fullscreen', { required: true })
-const emit = defineEmits<{ step: [number]; back: []; translate: [string[]]; stop: [] }>()
+const emit = defineEmits<{ step: [number]; back: []; translate: [string[]]; stop: []; refreshMedia: [] }>()
 const origin = computed(() => data.feeds.find(f => f.id === item.feed)?.name || '已取消订阅')
 const body = ref<HTMLElement>()
 const english = computed(() => isEnglish(item.title, item.blocks))
@@ -129,7 +129,7 @@ function percent() {
   const el = body.value!
   mark.value = el.scrollTop / Math.max(1, el.scrollHeight - el.clientHeight)
   const { top, left, width } = el.getBoundingClientRect()
-  const block = document.elementFromPoint(left + width / 2, top + 12)?.closest('.article-text > p, .article-text > .photo')
+  const block = document.elementFromPoint(left + width / 2, top + 12)?.closest('.article-text > p, .article-text > .photo, .article-text > .clip')
   anchor = el.scrollTop && block ? { block, offset: block.getBoundingClientRect().top - top } : undefined
 }
 // Keep the same paragraph in view while the window and the reading columns resize.
@@ -195,8 +195,10 @@ function download() {
         <button v-if="item.highlights?.length" class="line accent marks-count" @click="showNotes()">
           <Highlighter />{{ item.highlights.length }} 条标注
         </button>
-        <ArticleText v-if="!loading || article.blocks.length" ref="content" :key="item.id" :blocks="article.blocks" :highlights="highlights"
+        <ArticleText v-if="!loading || article.blocks.length" ref="content" :key="item.id" :blocks="article.blocks" :highlights="highlights" :article="item.url"
           @highlight="highlight" @select="selection = $event" @ask="ask" />
+        <button v-if="item.full && !item.videoChecked && item.url.startsWith('https://')"
+          class="action" :disabled="loading || translating" @click="emit('refreshMedia')">查找原文视频</button>
         <button v-if="item.url" class="action" @click="openLink(item.url)">阅读原文<ExternalLink /></button>
       </article>
     </div>

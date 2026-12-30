@@ -4,28 +4,29 @@ import type { AppCall } from '../../packages/shared/model'
 import { boardFromArgs } from '../../apps/whiteboard/draft'
 import { bounds } from '../../apps/whiteboard/scene'
 import ShapeView from '../../apps/whiteboard/ShapeView.vue'
+import DiagramPreview from './DiagramPreview.vue'
 import I from '../../packages/ui/Icon.vue'
 
 const { args, busy } = defineProps<{ args: AppCall['args']; busy: boolean }>()
 const emit = defineEmits<{ confirm: []; cancel: [] }>()
 const board = computed(() => boardFromArgs(args))
 const box = computed(() => bounds(board.value.elements))
-const enlarged = ref(false)
+const preview = ref<InstanceType<typeof DiagramPreview>>()
 </script>
 
 <template>
   <section class="chatcard board-proposal" aria-label="白板草稿">
     <div class="r">
       <strong class="sp cut" :title="board.name">{{ board.name }}</strong>
-      <button v-if="board.elements.length" class="zoom" :title="enlarged ? '查看全图' : '放大预览'"
-        @click="enlarged = !enlarged"><I :name="enlarged ? 'min' : 'expand'" :size="16" /></button>
+      <button v-if="board.elements.length" class="zoom" title="放大预览" aria-haspopup="dialog"
+        @click="preview?.open()"><I name="expand" :size="16" /></button>
     </div>
     <div class="drawing">
-      <svg v-if="board.elements.length" :viewBox="[box.x - 24, box.y - 24, box.w + 48, box.h + 48].join(' ')"
-        :class="{ enlarged }" :style="{ minWidth: enlarged ? box.w + 48 + 'px' : '' }"
-        role="img" :aria-label="args.kind + '预览'">
-        <ShapeView v-for="el in board.elements" :key="el.id" :el="el" />
-      </svg>
+      <DiagramPreview v-if="board.elements.length" ref="preview" :title="board.name" :width="box.w + 48" :height="box.h + 48">
+        <svg :viewBox="[box.x - 24, box.y - 24, box.w + 48, box.h + 48].join(' ')" role="img" :aria-label="args.kind + '预览'">
+          <ShapeView v-for="el in board.elements" :key="el.id" :el="el" />
+        </svg>
+      </DiagramPreview>
       <p v-else class="muted">空白画布</p>
     </div>
     <div class="r actions">
@@ -50,7 +51,6 @@ const enlarged = ref(false)
   text-align: center;
 }
 .drawing svg { display: block; width: 100%; max-height: inherit }
-.drawing svg.enlarged { width: 150%; max-height: none }
 .drawing p { padding: 28px 0 }
 .actions { gap: 8px; justify-content: end }
 .actions .btn { margin: 0; width: auto }

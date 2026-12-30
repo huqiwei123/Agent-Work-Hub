@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { isFeed } from '../packages/shared/feed.ts'
 import { Workspace } from '../backend/workspace.ts'
+import { readCliProposal } from '../backend/appTools.ts'
+import { readToolCall } from '../backend/assistant.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { exportAppData, importAppData, previewAppData } from '../backend/appBackup.ts'
 import { proposeChange } from '../packages/shared/planActions.ts'
@@ -27,6 +29,38 @@ function add(base, id, permissions = ['storage.read', 'storage.write']) {
   writeFileSync(join(dir, 'main.js'), 'throw new Error("Unexpected execution")')
   return dir
 }
+test('内置笔记长文可通过 API、CLI 和确认校验，其他应用不能通过同名工具放宽参数限制', () => {
+  const { w, builtin } = setup()
+  const dir = add(builtin, 'notebook')
+  const manifest = JSON.parse(readFileSync(new URL('../apps/notebook/manifest.json', import.meta.url), 'utf8'))
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest))
+  assert.deepEqual(w.scan().issues, [])
+  const { id, hash } = w.bundles.get('notebook').info
+  const tools = w.assistantTools(id, hash)
+  const title = '长篇文章'
+  const body = '正文第「一」行。\n换行与"引号"。\n'.repeat(1000) + '文末'
+  const api = (allowed, name, args) => readToolCall([{
+    type: 'function', function: { name, arguments: JSON.stringify(args) },
+  }], allowed)
+  for (const call of [
+    { tool: 'notebook_create', args: { title, body } },
+    { tool: 'notebook_edit', args: { title, operation: 'append', body } },
+    { tool: 'notebook_edit', args: { title, operation: 'replace', original: '原文'.repeat(4000), body: '替换' } },
+  ]) {
+    const { tool, args } = call
+    const envelope = JSON.stringify({ [tool]: args })
+    assert.deepEqual(api(tools, tool, args), call)
+    assert.deepEqual(readCliProposal(envelope, tools), call)
+    assert.deepEqual(w.confirmAppTool(id, hash, call), call)
+    if (tool === 'notebook_create') assert.deepEqual(w.confirmAppTool(id, hash, call, true), call)
+    assert.throws(() => api(manifest.assistantTools, tool, args), /参数/)
+    assert.throws(() => readCliProposal(envelope, manifest.assistantTools), /参数/)
+  }
+  assert.throws(() => api(tools, 'notebook_create', { title, body, extra: true }), /参数/)
+  assert.throws(() => api(tools, 'notebook_create', { title: body, body: '短文' }), /参数/)
+  assert.throws(() => api(tools, 'notebook_edit', { title, operation: 'append', body: [body] }), /参数/)
+})
+
 test('sidebar roles follow the approved app version and keep reading and X text-only', () => {
   const { w, builtin } = setup()
   const prompts = new Set()
@@ -40,10 +74,18 @@ test('sidebar roles follow the approved app version and keep reading and X text-
     const { prompt, tools } = w.assistantContext(id, info.hash)
     assert.ok(prompt.includes(info.name))
     assert.equal(prompt, info.assistantPrompt)
-    assert.equal(tools.length, ({ plan: 9, routine: 1, whiteboard: 1, reader: 0, notebook: 0, 'x-feed': 0, browser: 0 })[id])
+    assert.equal(tools.length, ({ plan: 9, routine: 1, whiteboard: 1, reader: 0, notebook: 3, 'x-feed': 0, browser: 0 })[id])
     if (id === 'notebook') {
       const call = { tool: 'notebook_create', args: { title: '摘要', body: '正文' } }
-      assert.throws(() => w.confirmAppTool(id, info.hash, call), /工具不可用/)
+      assert.deepEqual(w.confirmAppTool(id, info.hash, call), call)
+      for (const action of [
+        { tool: 'notebook_edit', args: { title: '摘要', operation: 'append', body: '内容' } },
+        { tool: 'notebook_delete', args: { title: '摘要' } },
+      ]) {
+        assert.deepEqual(w.confirmAppTool(id, info.hash, action), action)
+        assert.throws(() => w.confirmAppTool(id, info.hash, action, true), /工具不可用/)
+        assert.throws(() => w.confirmAppTool(id, info.hash, { ...action, args: { ...action.args, id: 'other' } }), /参数/)
+      }
       assert.throws(() => w.confirmAppTool(id, 'stale', call, true), /接入/)
       assert.deepEqual(w.confirmAppTool(id, info.hash, call, true), call)
       assert.throws(() => w.confirmAppTool(id, info.hash, { ...call, tool: 'whiteboard_create' }, true), /工具不可用/)

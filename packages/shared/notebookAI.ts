@@ -13,3 +13,11 @@ export const smartLayout = '智能排版'
 export const layoutModes = ['仅整理格式', '优化排版', '深度整理'] as const
 export type LayoutMode = typeof layoutModes[number]
 export type WritingRequest = { id: string; action: string; text: string; instruction?: string; suffix?: string }
+export type AutoCoverRequest = {
+  id: string
+  text: string
+  style?: string
+  online?: boolean
+  mode: 'model' | 'code'
+  options: Record<'richness' | 'composition' | 'palette' | 'technique' | 'mood', string>
+}

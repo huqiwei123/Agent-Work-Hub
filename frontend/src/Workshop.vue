@@ -32,6 +32,7 @@ const provider = computed(() => s.connections.find(c => c.id === connection.valu
 const conversation = ref<string>(crypto.randomUUID())
 const messages = ref<WorkshopMessage[]>([])
 const steps = ref<ChatStep[]>([])
+const pendingSince = ref(0)
 const history = ref<WorkshopHistory[]>()
 const text = ref(''), error = ref(''), stage = ref(''), stream = ref(''), running = ref('')
 const building = ref(false), saving = ref(false), confirming = ref(false), picking = ref(false)
@@ -139,6 +140,7 @@ async function send(generate = false, instruction = '') {
   ].filter(Boolean)
   if (consent.length && !(await ask('确认发送至 ' + provider.value.name, consent.join('\n')))) return
   steps.value = []
+  pendingSince.value = Date.now()
   running.value = requestId
   building.value = generate
   stage.value = '准备应用规范'
@@ -264,7 +266,7 @@ async function back() {
           </article>
           <article v-if="running">
             <b class="blue">{{ stage }}{{ building && stream ? ' · ' + stream.length + ' 字符' : '' }}</b>
-            <ChatReply :steps="steps" :text="building ? '' : stream" />
+            <ChatReply :steps="steps" :pending-since="pendingSince" :text="building ? '' : stream" />
           </article>
         </div>
         <button v-if="messages.length && !draft && !busy" class="btn primary build" @click="send(true, selected ? '按以上方案修改应用' : '按以上方案创建应用')">

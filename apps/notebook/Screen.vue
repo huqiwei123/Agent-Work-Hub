@@ -3,6 +3,7 @@ import { useNavigation } from '../../packages/sdk/navigation'
 import { localEdition } from './edition'
 import { onWidget } from '../../packages/sdk/widget'
 import { computed, nextTick, onMounted, onUnmounted, provide, reactive, ref, watch } from 'vue'
+import { closeHistory } from '@tiptap/pm/history'
 import { navigation, pinBlock } from './wiki'
 import { revealSection } from './folding'
 import { ArrowDownWideNarrow, ArrowUpNarrowWide, BookTemplate, Columns2, FileDown, FileLock2, FileText, FolderLock, FolderPlus, GripVertical, LockKeyhole, LockKeyholeOpen, Maximize, Minimize, Pin, PinOff, Sparkles, Upload } from 'lucide-vue-next'
@@ -22,8 +23,9 @@ import TemplatePicker from './TemplatePicker.vue'
 import { makeTemplate, fromTemplate } from './templates'
 import { cover, covers, names, noteImage, storePhoto } from './art'
 import CoverTasks from './CoverTasks.vue'
-import { customCover, notebookContent, pictureCount } from './context'
+import { customCover, notebookContent, pictureCount, referencedNotes } from './context'
 import { assistantNote } from './assistantNote'
+import { appendNoteBody, emptyNoteBody, noteCommand, noteTarget, replaceNoteText, type NoteCommand, type NoteScope } from './assistantTools'
 import { forgetPosition } from './readingPosition'
 import { titlePageSize, type NotebookQuery, type ReadingPreview } from '../../packages/shared/agent'
 import I from './NoteIcon.vue'
@@ -31,6 +33,7 @@ import NotePage from './NotePage.vue'
 import AnnualReview from './AnnualReview.vue'
 import NoteCalendar from './NoteCalendar.vue'
 import NoteTasks from './NoteTasks.vue'
+import TrashList from './TrashList.vue'
 import type { TaskStatus } from './taskList'
 import { recordEdit, type CalendarMode } from './calendar'
 import KnowledgeGraph from './KnowledgeGraph.vue'
@@ -348,6 +351,7 @@ const error = ref('')
 const passwordPrompt = computed(() => modal.value === '设置文件夹密码' || modal.value === '解锁加密文件夹')
 const draft = ref('')
 const target = ref<Note>()
+const deletion = ref<Note[]>([])
 const transferGroup = ref<Note[]>()
 const folderAction = computed(() => modal.value === '移出加密文件夹' ? '确认移出'
   : target.value ? '加密并移入' : modal.value === '设置文件夹密码' ? '设置密码' : '解锁')
@@ -465,24 +469,37 @@ const scope = computed(() => {
   return route.value === 'all' ? activeNotes.value : []
 })
 const reading = computed<ReadingPreview | null>(() => {
-  if (!scope.value.length) return null
+  if (unlocked.value || (!scope.value.length && route.value !== 'all' && !folder.value)) return null
   const item = note.value
   return {
     id: route.value, version: crypto.randomUUID(), title: item ? label(item) : heading.value,
+    blankNote: !!item && !item.title.trim() && emptyNoteBody(item.body),
     count: item ? undefined : scope.value.length,
     pictures: item ? pictureCount(item.body) + Number(customCover(item.cover)) : 0,
     selection: item ? writer.value?.selection.slice(0, 180) ?? '' : '',
   }
 })
-watch(reading, value => window.awh.request('notebook-context', value), { immediate: true })
+// Keep target IDs and revisions local. A model can only name a note read in this turn.
+const questions = new Map<string, NoteScope>()
+watch(reading, value => {
+  questions.clear()
+  window.awh.request('notebook-context', value)
+}, { immediate: true })
 onUnmounted(window.awh.listen(async ({ type, payload }) => {
   if (type === 'notebook-clear-selection') return writer.value?.clearSelection()
+  if (type === 'notebook-reference-options') {
+    const notes = !reading.value || unlocked.value ? [] : live.value.filter(n => n !== note.value).map(n => {
+      const folder = byId.value.get(n.folder)
+      return { id: n.id, title: label(n), folder: folder ? folderPath(folder) : '其他' }
+    })
+    return window.awh.request('notebook-reference-options', { request: payload, notes })
+  }
   if (type === 'notebook-open-source') {
-    if (!busy.value && !note.value && scope.value.some(n => n.id === payload)) show(payload)
-    else notify('这篇笔记已不在当前范围内')
+    if (!busy.value && !unlocked.value && live.value.some(n => n.id === payload)) show(payload)
+    else notify('这篇笔记已不可用')
   }
   if (type !== 'notebook-question') return
-  const { id, version, query }: { id: string; version: string; query: NotebookQuery } = payload
+  const { id, turnId, version, query }: { id: string; turnId: string; version: string; query: NotebookQuery } = payload
   const preview = reading.value
   const current = () => reading.value?.version === version
   const reply = (data?: unknown) => window.awh.request('notebook-content', { id, data })
@@ -492,10 +509,19 @@ onUnmounted(window.awh.listen(async ({ type, payload }) => {
     return reply(scope.value.slice(query.offset, query.offset + titlePageSize).map(label))
   }
   try {
-    const links = new Map((note.value ? live.value : scope.value).map(n => [n.id, label(n)]))
-    const data = await notebookContent(preview.title, writer.value?.selection ?? '', scope.value, links,
-      note.value ? undefined : query, noteImage, current)
-    reply(current() ? data : undefined)
+    const refs = 'references' in query ? query.references : undefined
+    const linked = refs ? referencedNotes(live.value, refs, note.value?.id) : []
+    const rows = refs ? (note.value ? [note.value, ...linked] : linked) : scope.value
+    const links = new Map((note.value || refs ? live.value : scope.value).map(n => [n.id, label(n)]))
+    const data = await notebookContent(preview.title, writer.value?.selection ?? '', rows, links,
+      !note.value && 'picks' in query ? query : undefined, noteImage, current, refs)
+    if (!current()) return reply()
+    if (refs && referencedNotes(live.value, refs, note.value?.id).some((n, i) => n !== linked[i])) return reply()
+    const sources = new Set(data.sources?.map(source => source.id))
+    const targets = note.value ? [note.value] : scope.value.filter(n => sources.has(n.id))
+    questions.set(turnId, { version, revisions: new Map(targets.map(n => [n.id, n.changed])) })
+    if (questions.size > 64) questions.delete(questions.keys().next().value!)
+    reply(data)
   } catch {
     reply()
   }
@@ -514,24 +540,71 @@ function save(changed?: Note) {
   return result
 }
 
-onUnmounted(window.awh.listen(async ({ type, payload }) => {
-  if (type !== 'assistant-tool' || payload.tool !== 'notebook_create') return
-  const { id, args } = payload
-  try {
-    if (!await pending || busy.value || unlocked.value) throw Error('请先完成笔记本中的操作并退出加密文件夹。')
-    const title = args.title.trim()
-    const body = args.body.trim()
-    if (!title || title.length > 100 || !body || body.length > 3000) throw Error('请检查笔记标题和正文。')
-    const item = newNote('', undefined, defaultCover.value)
+async function applyNoteCommand(command: NoteCommand, turnId?: string) {
+  const { title, body, operation, documentTitle } = command
+  if (!await pending || busy.value || unlocked.value) throw Error('请先完成笔记本中的操作并退出加密文件夹。')
+  const snapshot = turnId ? questions.get(turnId) : undefined
+  if (turnId !== undefined) {
+    questions.delete(turnId)
+    if (!snapshot || snapshot.version !== reading.value?.version) throw Error('笔记或范围已变化，请重新提问。')
+  }
+  if (operation === 'create') {
+    const destination = snapshot && !archiveRoot.value ? note.value?.folder ?? folder.value?.id : ''
+    const item = newNote(destination, undefined, defaultCover.value)
     item.title = title
     item.body = assistantNote(title, body)
     book.notes.push(item)
-    save(item)
-    if (!await pending) {
+    if (!await save(item)) {
       book.notes = book.notes.filter(n => n.id !== item.id)
       throw Error('笔记保存失败。')
     }
-    window.awh.request('assistant-result', { id, text: '已新建笔记「' + title + '」' })
+    return '已新建笔记「' + title + '」'
+  }
+  if (!snapshot) throw Error('请在笔记助手侧栏中修改或删除笔记。')
+  const item = noteTarget(command, scope.value, snapshot, !!note.value)
+  if (operation === 'delete') {
+    if (!await trash(item)) throw Error('未能删除笔记。')
+    return '已将「' + title + '」移到最近删除。'
+  }
+  const before = { title: item.title, body: item.body, changed: item.changed, editDays: item.editDays }
+  const editor = pages.value.find(page => page.id === item.id)?.writer?.getEditor()
+  if (operation === 'rename') update(item, { title: body })
+  else {
+    let next = operation === 'replace' ? replaceNoteText(item.body, command.original, body) : assistantNote(documentTitle || title, body)
+    if (operation === 'append') next = appendNoteBody(item.body, next)
+    if (editor) {
+      // Keep an assistant change separate from typing immediately before or after it.
+      const previous = pending
+      editor.view.dispatch(closeHistory(editor.state.tr))
+      // The editor saves synchronously on update. Include the title in that same write.
+      if (documentTitle) item.title = documentTitle
+      try {
+        if (!editor.commands.setContent(next, { errorOnInvalidContent: true }) || previous === pending)
+          throw Error('正文未发生变化，请核对修改内容。')
+      } catch (error) {
+        item.title = before.title
+        throw error
+      }
+      editor.view.dispatch(closeHistory(editor.state.tr))
+    } else update(item, { title: documentTitle || item.title, body: next })
+  }
+  const write = pending
+  if (!await write) {
+    if (write === pending) {
+      Object.assign(item, before)
+      if (operation !== 'rename' && editor && !editor.isDestroyed)
+        editor.commands.setContent(before.body, { emitUpdate: false })
+    }
+    throw Error('笔记保存失败，请检查当前内容。')
+  }
+  return operation === 'rename' ? '已将「' + title + '」改名为「' + body + '」' : '已更新笔记「' + label(item) + '」'
+}
+onUnmounted(window.awh.listen(async ({ type, payload }) => {
+  if (type !== 'assistant-tool') return
+  const { id } = payload
+  try {
+    const text = await applyNoteCommand(noteCommand(payload, reading.value?.blankNote), payload.turnId)
+    window.awh.request('assistant-result', { id, text })
   } catch (error) {
     window.awh.request('assistant-result', { id, error: (error as Error).message })
   }
@@ -546,6 +619,7 @@ function activity() {
 }
 function resetDialog() {
   transferGroup.value = undefined
+  deletion.value = []
   modal.value = target.value = undefined
   password.value = repeat.value = error.value = draft.value = ''
 }
@@ -798,6 +872,8 @@ function setArchived(entry: Note | FolderPath, archived: boolean) {
 }
 function trash(n: Note) {
   const scope = noteScope(n)
+  const { recentIds, pinnedIds } = scope
+  const currentId = book.current
   scope.recentIds = scope.recentIds?.filter(id => id !== n.id)
   scope.pinnedIds = scope.pinnedIds?.filter(id => id !== n.id)
   const active = note.value === n
@@ -809,6 +885,14 @@ function trash(n: Note) {
   if (active && !other) show(isArchived(n) ? 'archive' : unlocked.value ? 'private' : 'f:' + n.folder)
   return save().then(ok => {
     if (ok) notify('已移到「最近删除」')
+    else {
+      n.deleted = false
+      scope.recentIds = recentIds
+      scope.pinnedIds = pinnedIds
+      if (scope === book && !book.current) book.current = currentId
+      notify('删除失败，笔记已保留')
+    }
+    return ok
   })
 }
 function restore(n: Note) {
@@ -826,12 +910,36 @@ function ask(action: typeof modal.value, n?: Note, parent?: string) {
     dialog.value!.querySelector('input')?.select()
   })
 }
+function askPurge(rows: Note[]) {
+  if (!rows.length || busy.value) return
+  deletion.value = rows.slice()
+  ask('永久删除')
+}
+async function confirmPurge() {
+  if (busy.value || section.value !== 'trash') return
+  const rows = deletion.value
+  const folder = unlocked.value
+  const version = epoch
+  busy.value = true
+  error.value = ''
+  try {
+    if (!await pending) throw Error('请先重试保存未完成的更改。')
+    if (version !== epoch || folder !== unlocked.value) return
+    await storage.purge(rows, folder)
+    if (!folder) rows.forEach(forgetPosition)
+    if (version !== epoch) return
+    dialog.value?.close()
+    notify('已永久删除 ' + rows.length + ' 篇文档')
+  } catch (e) {
+    if (version === epoch) error.value = (e as Error).message
+  } finally {
+    busy.value = false
+  }
+}
 function confirm() {
   const name = draft.value.trim()
-  if (modal.value === '永久删除') {
-    if (!unlocked.value) forgetPosition(target.value!)
-    notes.value.splice(notes.value.indexOf(target.value!), 1)
-  } else if (modal.value === '删除文件夹') {
+  if (modal.value === '永久删除') return confirmPurge()
+  if (modal.value === '删除文件夹') {
     const { id, parent } = folder.value!
     expanded.delete('f:' + id)
     removeFolder(book, id)
@@ -1585,13 +1693,8 @@ onWidget(({ action, id }) => {
             </p>
           </div>
           <p v-else-if="!matches.length" class="vacant">{{ keyword || activeTag ? '没有匹配的文档' : '暂无文档' }}</p>
-          <div v-else-if="section === 'trash'">
-            <div v-for="row in matches" :key="row.id" class="r removed">
-              <I name="file" /><span class="cut sp">{{ label(row) }}</span>
-              <button class="blue" @click="restore(row)">恢复</button>
-              <button class="danger" @click="ask('永久删除', row)">永久删除</button>
-            </div>
-          </div>
+          <TrashList v-else-if="section === 'trash'" :key="unlocked ? 'private' : 'public'" :notes="matches"
+            @restore="restore" @purge="askPurge" />
           <div v-else :class="grid ? 'gallery' : 'rows'">
             <button v-for="row in matches" :key="row.id" class="preview" :class="noteEdge(row, false)" :data-paper="row.paper" @click="show(row.id)"
               :data-split-edge="noteDrag?.splitTarget === row ? noteDrag.edge : undefined"
@@ -1656,15 +1759,24 @@ onWidget(({ action, id }) => {
         </div>
       </form>
       <form v-else @submit.prevent="confirm">
-        <p v-if="modal === '永久删除' && target">永久删除「{{ label(target) }}」后无法恢复。</p>
+        <template v-if="modal === '永久删除'">
+          <p v-if="deletion.length === 1">永久删除「{{ label(deletion[0]) }}」后无法恢复。</p>
+          <template v-else>
+            <p>永久删除所选的 {{ deletion.length }} 篇文档后无法恢复。</p>
+            <ul class="purge-list scroll">
+              <li v-for="row in deletion" :key="row.id">{{ label(row) }}</li>
+            </ul>
+          </template>
+          <small v-if="error" class="danger" role="alert">{{ error }}</small>
+        </template>
         <p v-else-if="modal === '删除文件夹'">删除「{{ folder?.name }}」后，直属文档将移入「其他」，子文件夹将移至上一级。</p>
         <template v-else>
           <input v-model="draft" aria-label="文件夹名称" placeholder="文件夹名称" autofocus />
           <small v-if="duplicateName" class="danger">该文件夹已存在</small>
         </template>
         <div class="r">
-          <button type="button" class="btn" @click="dialog?.close()">取消</button>
-          <button v-if="modal === '永久删除' || modal === '删除文件夹'" class="btn danger">确认删除</button>
+          <button type="button" class="btn" :disabled="busy" @click="dialog?.close()">取消</button>
+          <button v-if="modal === '永久删除' || modal === '删除文件夹'" class="btn danger" :disabled="busy">{{ busy ? '删除中…' : '确认删除' }}</button>
           <button v-else class="btn primary" :disabled="!draft.trim() || duplicateName">确定</button>
         </div>
       </form>

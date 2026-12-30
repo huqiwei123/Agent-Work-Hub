@@ -57,6 +57,8 @@ export function creativeAction(win: BaseWindow, info: AppInfo, signal: AbortSign
   if (action === 'export') return saveAs(win, info, signal, data)
   if ((action === 'source' || action === 'picture') && (info.id === 'reader' || info.id === 'ideas') && info.permissions.includes('source.read')) {
     const picture = action === 'picture' && info.id
+    if (picture === 'reader' && typeof data?.url === 'string')
+      return readSource(data.url, signal, async () => true, picture, data.article)
     return readSource(data, signal, async host => info.id === 'reader' || approveProxy(win, signal, host), picture)
   }
   if (action === 'image' && usesImages(info)) return request('addImage', info.id, data)

@@ -76,5 +76,26 @@ export function notebookStorage(book: Book, write: (rows: Book[]) => Promise<boo
     folder.recentIds = recentIds
     folder.pinnedIds = pinnedIds
   }
-  return { save, transfer }
+  async function purge(selection: Note[], folder?: PrivateFolder) {
+    const source = folder ?? book
+    const selected = new Set(selection)
+    const notes = source.notes.filter(note => !note.deleted || !selected.has(note))
+    if (!selection.length || source.notes.length - notes.length !== selection.length)
+      throw Error('所选文档已变化，请重新选择。')
+
+    // Commit the entire selection in one snapshot before changing the visible list.
+    const next = { ...book }
+    if (folder) {
+      const { templates, recentIds, pinnedIds } = folder
+      const contents = await privateContents({ notes, templates, recentIds, pinnedIds })
+      next.encrypted = await sealJSON(folder, contents)
+    } else next.notes = notes
+    if (!await write([next])) throw Error('删除失败，所选文档已保留。')
+    if (folder) {
+      book.encrypted = next.encrypted
+      encrypted = Promise.resolve(next.encrypted)
+    }
+    source.notes = notes
+  }
+  return { save, transfer, purge }
 }

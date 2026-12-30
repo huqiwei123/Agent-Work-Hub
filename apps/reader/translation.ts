@@ -1,6 +1,6 @@
 import type { Block, Link } from '../../packages/sdk/article.ts'
 
-const prose = (b: Block) => b.kind !== 'image' && b.kind !== 'code'
+const prose = (b: Block) => b.kind !== 'image' && b.kind !== 'code' && b.kind !== 'video'
 const englishWords = new Set((
   'the a an in of to for with by and or but from as at is am are was were be being been can will would should has have had ' +
   'it its they their we our you your this that these there on what how why when which who where about more new now not than ' +

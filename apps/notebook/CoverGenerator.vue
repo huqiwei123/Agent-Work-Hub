@@ -26,7 +26,7 @@ export type CoverProgress = {
   mode: CoverMode
   thumbnail: string
 }
-const emit = defineEmits<{ close: []; minimize: []; progress: [progress: CoverProgress] }>()
+const emit = defineEmits<{ close: []; minimize: []; progress: [progress: CoverProgress | undefined] }>()
 const panel = ref<HTMLDialogElement>()
 const all = {
   name: '全部风格',
@@ -39,61 +39,91 @@ const keyword = computed(() => search.value.trim().toLowerCase())
 const visibleStyles = computed(() => keyword.value
   ? coverGroups.flatMap(g => g.styles.filter(s => (s.name + ' ' + g.name + ' ' + s.motif).toLowerCase().includes(keyword.value)))
   : group.value.styles)
-const style = shallowRef<CoverStyle>()
+const choice = shallowRef<CoverStyle | 'auto'>()
+const matched = shallowRef<CoverStyle>()
+const style = computed(() => choice.value === 'auto' ? matched.value : choice.value)
 const mode = ref<CoverMode>('model')
 const options = reactive({ ...defaultCoverOptions })
 const appearance = computed(() => style.value && coverAppearance(style.value, options))
 const advanced = computed(() =>
   [options.composition, options.palette, options.technique, options.mood].filter(Boolean).join(' · '))
 const source = ref(coverBrief(props.note))
+const online = ref(!props.encrypted)
+const stage = ref('')
+const notice = ref('')
 const image = ref('')
 const pending = ref('')
 const saving = ref(false)
 const error = ref('')
+onBeforeUnmount(window.awh.listen(({ type, payload }) => {
+  if (type !== 'cover-style' || !pending.value || payload.id !== pending.value) return
+  if (choice.value === 'auto') matched.value = all.styles.find(item => item.name === payload.style)
+  stage.value = payload.searching ? '正在查阅维基百科 · ' + payload.searching : ''
+}))
 watchEffect(() => {
-  if (!style.value || !(pending.value || image.value || error.value)) return
+  if (!choice.value || !(pending.value || image.value || error.value)) return emit('progress', undefined)
   emit('progress', {
     status: pending.value ? '生成中' : image.value ? '已完成' : '生成失败',
-    style: style.value.name, mode: mode.value, thumbnail: image.value || sampleUrl(style.value),
+    style: style.value?.name ?? '自动选风格', mode: mode.value, thumbnail: image.value || (style.value ? sampleUrl(style.value) : ''),
   })
 })
 watchPostEffect(() => panel.value?.showModal())
 function onEscape() {
-  if (!style.value && search.value) search.value = ''
+  if (!choice.value && search.value) search.value = ''
   else if (!saving.value) emit('close')
 }
 function setMode(value: CoverMode) {
   if (pending.value || mode.value === value) return
   mode.value = value
+  matched.value = undefined
   error.value = ''
 }
-async function choose(value?: CoverStyle) {
+async function choose(value?: CoverStyle | 'auto') {
   if (pending.value || saving.value) return
-  const previous = style.value
-  style.value = value
+  const previous = choice.value
+  choice.value = value
+  matched.value = undefined
   error.value = image.value = ''
   await nextTick()
-  panel.value?.querySelector<HTMLElement>(value ? '.change-style' : '[data-sample="' + previous?.sample + '"]')?.focus()
+  const target = previous === 'auto' ? '.auto-style' : '[data-sample="' + previous?.sample + '"]'
+  panel.value?.querySelector<HTMLElement>(value ? '.change-style' : target)?.focus()
   if (!value) panel.value?.querySelector('.style-groups [aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }
 function cancel() {
   if (pending.value) void window.awh.builtin('notebookAI', { cancel: pending.value }).catch(() => {})
   pending.value = ''
+  matched.value = undefined
 }
 onBeforeUnmount(cancel)
 
 async function generate() {
-  const selected = style.value
-  if (!selected || pending.value || !source.value.trim() || props.note.readOnly) return
+  const selected = choice.value
+  const text = source.value.trim()
+  if (!selected || pending.value || !text || props.note.readOnly) return
   const choices = { ...options }
   const method = mode.value
   const id = pending.value = crypto.randomUUID()
-  error.value = ''
+  error.value = notice.value = ''
+  stage.value = selected === 'auto' ? '正在选择风格…' : online.value ? '正在识别专有名词…' : ''
+  matched.value = undefined
   try {
-    const raw = await window.awh.builtin('notebookAI', { id, ...coverRequest(source.value.trim(), selected, choices, method) })
-    if (pending.value !== id) return
+    let raw: string
+    if (selected === 'auto' || online.value) {
+      const result = await window.awh.builtin('notebookAutoCover', {
+        id, text, options: choices, mode: method, online: online.value,
+        style: selected === 'auto' ? undefined : selected.name,
+      })
+      if (pending.value !== id) return
+      if (selected === 'auto') matched.value = all.styles.find(item => item.name === result.style)
+      notice.value = result.notice ?? ''
+      raw = result.raw
+    } else {
+      raw = await window.awh.builtin('notebookAI', { id, ...coverRequest(text, selected, choices, method) })
+      if (pending.value !== id) return
+    }
+    if (!style.value) throw Error('未找到所选的封面风格，请重新生成。')
     const preview = method === 'code'
-      ? await renderCoverCode(raw, coverAppearance(selected, choices).palette[0])
+      ? await renderCoverCode(raw, coverAppearance(style.value, choices).palette[0])
       : await coverPreview(raw)
     if (pending.value === id) image.value = preview
   } catch (e) {
@@ -131,12 +161,17 @@ async function apply() {
       <button v-if="image || error" class="square" aria-label="最小化" title="最小化" :disabled="saving" @click="emit('minimize')"><Minus :size="17" /></button>
       <button class="square" aria-label="关闭" :disabled="saving" @click="emit('close')"><X :size="17" /></button>
     </div>
-    <div v-if="!style" class="style-picker">
-      <div class="finder r">
-        <Search :size="16" />
-        <input v-model="search" placeholder="搜索全部风格、分类或关键词" aria-label="搜索封面风格" />
-        <button v-if="search" aria-label="清空搜索" @click="search = ''"><X :size="15" /></button>
-        <small aria-live="polite">{{ visibleStyles.length }} 种风格</small>
+    <div v-if="!choice" class="style-picker">
+      <div class="style-toolbar r">
+        <div class="finder r">
+          <Search :size="16" />
+          <input v-model="search" placeholder="搜索全部风格、分类或关键词" aria-label="搜索封面风格" />
+          <button v-if="search" aria-label="清空搜索" @click="search = ''"><X :size="15" /></button>
+          <small aria-live="polite">{{ visibleStyles.length }} 种风格</small>
+        </div>
+        <button class="auto-style r" title="让 AI 根据笔记摘录自动选择风格" @click="choose('auto')">
+          <Sparkles :size="16" />默认
+        </button>
       </div>
       <div class="style-groups" role="group" aria-label="风格分类">
         <button v-for="item in groups" :key="item.name" :aria-pressed="item === (keyword ? all : group)"
@@ -155,13 +190,14 @@ async function apply() {
       <button class="r change-style" :disabled="!!pending || saving" @click="choose()">
         <ChevronLeft :size="15" />更换风格
       </button>
-      <strong>{{ style.name }}</strong>
+      <strong>{{ style?.name ?? '自动选择风格' }}</strong>
+      <small v-if="choice === 'auto' && style" class="auto-match">AI 已选</small>
       <span v-if="image" class="preview-level">· {{ mode === 'code' ? '代码生图' : '模型生图' }} · {{ options.richness }}{{ advanced && ' · ' + advanced }}</span>
       <span class="sp"></span>
       <i v-for="color in appearance?.palette" :key="color" class="pigment" :style="{ backgroundColor: color }"></i>
     </div>
     <template v-if="!image">
-      <div class="style-prompt">
+      <div v-if="style && choice !== 'auto'" class="style-prompt">
         <img :src="sampleUrl(style)" alt="" draggable="false" />
         <p>{{ appearance?.prompt }}</p>
       </div>
@@ -202,8 +238,13 @@ async function apply() {
           </label>
         </div>
       </details>
-      <p v-if="mode === 'code'">默认模型根据所选画风、绘制选项和下方摘录编写 SVG，笔记本在本机绘制。仅需模型支持文本输出。</p>
-      <p v-else>点击生成后，所选画风、绘制选项和下方摘录会发送给默认模型，由模型直接生成图片。</p>
+      <p v-if="choice === 'auto'">默认模型会参考全部 {{ all.styles.length }} 种风格的提示词，根据下方摘录和绘制选项选定画风，再{{ mode === 'code' ? '编写 SVG，由笔记本在本机绘制。' : '生成图片。' }}</p>
+      <p v-else-if="mode === 'code'">默认模型根据所选画风、绘制选项和下方摘录编写 SVG，笔记本在本机绘制。仅需模型支持文本输出。</p>
+      <p v-else>默认模型会根据所选画风、绘制选项和下方摘录生成图片。</p>
+      <div class="r cover-lookup">
+        <label class="r"><input v-model="online" type="checkbox" :disabled="!!pending" />联网核对专有名词</label>
+        <small>仅向维基百科查询识别出的名称，最多 2 个</small>
+      </div>
       <p v-if="encrypted" class="danger">这篇笔记已加密，发送的摘录将以明文交给模型。</p>
       <textarea v-model="source" aria-label="封面生成素材" placeholder="输入想要描绘的内容" maxlength="4000"
         :disabled="!!pending" spellcheck="false" />
@@ -213,6 +254,7 @@ async function apply() {
         <img :src="image" alt="生成的封面" />
         <strong class="cut">{{ label(note) }}</strong>
       </div>
+      <p v-if="notice" class="lookup-result">{{ notice }}</p>
       <p>应用后将替换当前封面，纸张切换为「随封面」。以后编辑正文不会自动重新生成。</p>
     </template>
     <p v-if="note.readOnly" class="danger">笔记已锁定，解除只读状态后才能生成或应用封面。</p>
@@ -222,12 +264,13 @@ async function apply() {
     </p>
     <div class="r actions">
       <template v-if="pending">
-        <LoaderCircle :size="16" class="spinning" /><span class="sp" role="status">{{ mode === 'code' ? '正在生成绘图代码…' : '模型正在生成图片…' }}</span>
+        <LoaderCircle :size="16" class="spinning" />
+        <span class="sp cut" role="status" :title="stage">{{ stage || (mode === 'code' ? '正在生成绘图代码…' : '模型正在生成图片…') }}</span>
         <button class="btn" @click="cancel">停止生成</button>
         <button class="btn primary" @click="emit('minimize')">后台运行</button>
       </template>
       <template v-else>
-        <button v-if="image" class="btn adjust" :disabled="saving" @click="choose(style)">返回调整</button>
+        <button v-if="image" class="btn adjust" :disabled="saving" @click="choose(choice)">返回调整</button>
         <button class="btn" :disabled="saving" @click="emit('close')">取消</button>
         <button v-if="image" class="btn primary" :disabled="saving || note.readOnly" @click="apply">{{ saving ? '正在保存…' : '应用封面与背景' }}</button>
         <button v-else class="btn primary" :disabled="!source.trim() || note.readOnly" @click="generate">生成预览</button>
@@ -266,8 +309,15 @@ async function apply() {
   display: grid; grid-template-columns: 142px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr);
   height: min(548px, 92vh - 100px); gap: 12px 16px;
 }
-.style-picker .finder { grid-column: 1 / -1; margin: 0; height: 36px; white-space: nowrap }
-.style-picker .finder input { min-width: 0 }
+.style-toolbar { grid-column: 1 / -1; gap: 10px }
+.style-picker .finder { flex: 1; min-width: 0; margin: 0; height: 36px; white-space: nowrap }
+.style-picker .finder input { min-width: 0; border-radius: 0 }
+.auto-style {
+  height: 36px; padding: 0 15px; gap: 6px; border-radius: 10px; font-size: 13px; font-weight: 600;
+  color: var(--blue); background: color-mix(in srgb, var(--blue) 12%, transparent);
+}
+.auto-style:hover { background: color-mix(in srgb, var(--blue) 20%, transparent) }
+.auto-match { color: var(--blue); margin-left: 4px }
 .finder button { display: grid; place-items: center; color: var(--muted) }
 .style-groups { overflow: auto; border-right: 1px solid var(--border); padding: 4px 10px 4px 0 }
 .style-groups button {
@@ -347,6 +397,10 @@ async function apply() {
   .advanced-art > div { grid-template-columns: 1fr }
 }
 .cover-generator p { font-size: 13px; line-height: 1.65; margin: 12px 0 }
+.cover-lookup { gap: 4px 12px; flex-wrap: wrap; margin-bottom: 12px; font-size: 13px }
+.cover-lookup label { gap: 7px; cursor: pointer }
+.cover-lookup input { width: 15px; height: 15px; margin: 0; accent-color: var(--blue); cursor: inherit }
+.cover-lookup small, .cover-generator .lookup-result { font-size: 12px; color: var(--muted); overflow-wrap: anywhere }
 .cover-generator textarea {
   display: block; width: 100%; height: clamp(100px, 26vh, 190px); resize: vertical;
   color: var(--ink); background: var(--paper); border: 1px solid var(--border); border-radius: 10px;

@@ -25,6 +25,7 @@ const paper = computed(() => props.note.paper || '随封面')
 const noteCover = computed(() => cover(props.note.cover))
 const backlinks = computed(() => props.notes.filter(n => n !== props.note && references(n.body, props.note.id)))
 const title = ref<HTMLTextAreaElement>()
+const content = ref<HTMLElement>()
 const writer = ref<InstanceType<typeof Writer>>()
 const scroll = ref<HTMLElement>()
 const scrollId = 'note-scroll-' + props.note.id
@@ -74,7 +75,7 @@ defineExpose({ id: props.note.id, title, writer, preserveLine: () => tracking?.p
             <img :src="noteCover" :data-cover="note.cover && note.cover in covers ? note.cover : undefined" alt="" />
           </span>
         </button>
-        <div :data-font="note.font" :style="{ fontFamily, '--note-scale': fontSize / fontSizes.base }">
+        <div ref="content" :data-font="note.font" :style="{ fontFamily, '--note-scale': fontSize / fontSizes.base }">
           <textarea ref="title" class="document-title" :value="note.title" :readonly="note.readOnly" :spellcheck="spellcheck" rows="1" aria-label="文档标题" placeholder="无标题文档"
             @input="emit('change', { title: ($event.target as HTMLTextAreaElement).value })"
             @keydown.enter="!note.readOnly && !$event.isComposing && ($event.preventDefault(), writer?.focus())" />
@@ -91,7 +92,7 @@ defineExpose({ id: props.note.id, title, writer, preserveLine: () => tracking?.p
         </div>
       </article>
     </div>
-    <OutlineRuler v-if="outlineRuler && scroll" :scroll="scroll" :title="label(note)"
+    <OutlineRuler v-if="outlineRuler && scroll && content" :scroll="scroll" :content="content" :title="label(note)"
       @activate="emit('activate'); tracking?.navigate()" />
   </div>
 </template>

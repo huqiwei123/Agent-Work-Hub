@@ -315,11 +315,14 @@ small { font-size: 12px; color: var(--muted) }
 .note-pages:not(.side-by-side), .note-pages:not(.side-by-side) .note-pane { display: contents }
 .note-pane {
   --page-share: .76;
+  --ruler-rail: clamp(42px, 7cqw, 60px);
+  --ruler-width: var(--ruler-rail);
   --cover-span: min(100cqw * var(--page-share), 100cqw - 76px);
   /* Start at 4:1, then grow more slowly on wide screens to leave room for the text. */
   --cover-height: clamp(var(--cover-min, 140px), min(var(--cover-span) / 4, var(--cover-span) / 8 + 13vh), var(--cover-max, 38vh));
 }
 .note-pane:has(> .page-scroll > article.wide) { --page-share: .92 }
+.note-pane:has(> .outline-ruler.has-headings) { --ruler-width: clamp(96px, 16cqw + 48px, 240px) }
 .note-pane > .page-scroll:has(+ .outline-ruler) { scrollbar-width: none }
 .note-pages.side-by-side {
   flex: 1;
@@ -459,6 +462,10 @@ article, .collection {
 }
 /* Use each scroll pane's available width, reserving space for the block handles. */
 article { width: min(100% * var(--page-share), 100% - 76px) }
+/* Reserve only the part of the expanded outline that doesn't fit in the existing right margin. */
+.page-scroll:has(+ .outline-ruler) > article > :not(.hero-cover) {
+  margin-inline-end: max(0px, var(--ruler-width) + 12px - (100cqw - 100%) / 2);
+}
 .collection { width: min(1120px, 100% - 76px) }
 .journal { gap: 12px; color: var(--blue); margin-bottom: 14px }
 .hero-cover {
@@ -515,6 +522,7 @@ article:not(:has(.hero-cover, .journal)) { padding-top: 7vh }
 .tiptap .find-hit { background: light-dark(#ffe58a, #725716); color: light-dark(#352609, #fff6c8); border-radius: 3px }
 .tiptap .find-current { background: #ffad4a; color: #2e1903; outline: 1px solid #dc7b0b }
 .tiptap {
+  --block-selection: color-mix(in srgb, var(--blue) 14%, transparent);
   font-size: calc(16px * var(--note-scale));
   line-height: 1.8;
   letter-spacing: .1px;
@@ -734,19 +742,26 @@ article:not(:has(.hero-cover, .journal)) { padding-top: 7vh }
 .page-card span { flex: 1; min-width: 0 }
 .page-card b { font-size: 17px; font-weight: 460 }
 .page-card:hover { filter: brightness(1.05); box-shadow: 0 3px 14px var(--shade) }
-.ProseMirror-selectednode { outline: 2px solid var(--blue); outline-offset: 2px }
-.tiptap .block-in-selection {
-  outline: 2px solid var(--blue); outline-offset: 1px;
-  background-color: color-mix(in srgb, var(--blue) 18%, transparent)
-}
-.tiptap :is([data-node=photo], [data-formula=mermaid]):is(.block-in-selection, .ProseMirror-selectednoderange)::after {
-  content: ''; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
-  background: color-mix(in srgb, var(--blue) 30%, transparent)
-}
-.tiptap li.ProseMirror-selectednode, .tiptap .ProseMirror-selectednoderange {
-  outline: none; border-radius: 5px; background-color: color-mix(in srgb, var(--blue) 12%, transparent)
+.tiptap :is(.ProseMirror-selectednode, .ProseMirror-selectednoderange, .block-in-selection) {
+  outline: none;
+  position: relative;
+
+  /* Keep the block's own background and the page card's cover gradient intact. */
+  &:where(:not(.page-card))::after, &.page-card::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 4px;
+    background: var(--block-selection);
+    pointer-events: none;
+  }
+  &:is(p, h1, h2, h3, hr) { isolation: isolate }
+  &:is(p, h1, h2, h3, hr)::after { inset: -2px -4px; z-index: -1 }
+  &:is([data-node=photo], [data-formula], .code-block, .note-attachment)::after,
+  &.page-card::before { border-radius: inherit }
 }
 .block-grip { width: 26px; height: 28px; display: grid; place-items: center; border-radius: 7px }
+.block-grip:not([data-item]) { width: 20px; translate: -7px 0 }
 .block-grip[data-item=listItem] { translate: -24px 0 }
 .block-grip[data-item=heading] { width: 18px; translate: -20px 0 }
 @container (max-width: 540px) {
@@ -892,6 +907,7 @@ article .note-tags { margin: -5px 0 14px }
 .notebook dialog.template-dialog { width: min(440px, 94vw); max-height: 92vh }
 .notebook dialog h3 { margin: 0 0 18px; font-size: 17px }
 .notebook dialog h3.r { gap: 9px }
+.purge-list { max-height: 32vh; overflow: auto; padding-left: 1.5em; line-height: 1.8; color: var(--muted) }
 .folder-password input + input { margin-top: 10px }
 .folder-password small { display: block; margin-top: 10px }
 .folder-password small:not(.danger) { color: var(--ink) }

@@ -86,16 +86,26 @@ export function sourceName(file: Source, files: Source[]) {
   return matches.length === 1 ? name : name + ' (' + (matches.findIndex((f) => f.path === file.path) + 1) + ')'
 }
 export type HistoryPair = { ask: string; answer: string }
-export type ReadingPreview = { id: string; version: string; title: string; pictures: number; selection: string; count?: number }
+export type ReadingPreview = { id: string; version: string; title: string; pictures: number; selection: string; count?: number; blankNote?: boolean }
 export type NoteSource = { id: string; title: string }
-export type ReadingContent = { title: string; body: string; selection: string; images: string[]; sources?: NoteSource[] }
+export type NoteChoice = NoteSource & { folder: string }
+export type NoteReference = NoteSource & { token: string }
+export type ReadingContent = {
+  title: string
+  body: string
+  selection: string
+  images: string[]
+  sources?: NoteSource[]
+  referenceScope?: 'note' | 'collection'
+}
 export const titlePageSize = 64
-export type NotebookQuery = { offset: number } | { picks: number[]; terms: string[]; query: string }
+export type NotebookQuery = { offset: number } | { picks: number[]; terms: string[]; query: string } | { references: NoteReference[] }
 export type SavedMessage = HistoryPair & {
   images?: string[]
   skill?: string
   quote?: string
   sources?: NoteSource[]
+  noteReferences?: NoteReference[]
   time: number
   model?: string
   effort?: Effort
@@ -124,7 +134,9 @@ export type Conversation = {
 export type Turn = {
   id: string
   skill?: string
+  requestedTool?: string
   reading?: ReadingContent
+  noteReferences?: NoteReference[]
   thread: string
   model: string
   effort?: Effort
