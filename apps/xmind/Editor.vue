@@ -407,7 +407,7 @@ async function output(kind: string) {
         <button title="标记" :aria-pressed="panel === '标记'" @click="togglePanel('标记')"><Smile /><span>标记</span></button>
       </div>
       <div class="line extras">
-        <button class="action ai" title="打开 XMind 智能体" @click="emitAssistant"><Sparkles /><span>AI 绘图</span></button>
+        <button class="action ai" data-assistant-entry title="打开 XMind 智能体" @click="emitAssistant"><Sparkles /><span>AI 绘图</span></button>
         <button class="tool" title="格式" :aria-pressed="!!panel" @click="panel = panel ? '' : selected ? '主题' : '画布'">
           <Paintbrush /><span>格式</span>
         </button>

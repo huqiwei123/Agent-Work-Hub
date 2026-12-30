@@ -160,7 +160,7 @@ function download() {
         <button aria-label="下一篇 (J)" class="icon-btn" :disabled="!next" @click="emit('step', 1)"><ChevronRight /></button>
       </GlassTrack>
       <span class="grow" />
-      <button class="icon-btn accent" aria-label="阅读助手" @mousedown.prevent @click="ask"><Sparkles /></button>
+      <button class="icon-btn accent" data-assistant-entry aria-label="阅读助手" @mousedown.prevent @click="ask"><Sparkles /></button>
       <button class="icon-btn" :aria-label="item.read ? '标为未读' : '标为已读'" @click="item.read = !item.read"><Mail v-if="item.read" /><CheckCheck v-else /></button>
       <button class="icon-btn" :aria-label="item.later ? '移出稍后阅读 (L)' : '稍后阅读 (L)'" :aria-pressed="item.later" @click="item.later = !item.later"><CalendarClock /></button>
       <button class="icon-btn" :aria-label="item.favorite ? '取消收藏 (S)' : '收藏 (S)'" :aria-pressed="item.favorite" @click="item.favorite = !item.favorite"><Bookmark :fill="item.favorite ? 'currentColor' : 'none'" /></button>

@@ -90,7 +90,7 @@ function visit(text: string) {
           @blur="editing = false; address = state.url" @keydown.esc="($event.target as HTMLInputElement).blur()" />
         <button type="button" class="icon-btn small" title="收藏当前网页" :disabled="!state.canBookmark" @click="run('bookmark')"><Bookmark /></button>
       </form>
-      <button class="icon-btn accent" title="浏览器助手" :disabled="!state.canBookmark" @click="run('assistant')"><Sparkles /></button>
+      <button class="icon-btn accent" data-assistant-entry title="浏览器助手" :disabled="!state.canBookmark" @click="run('assistant')"><Sparkles /></button>
       <button class="icon-btn" title="历史记录" aria-keyshortcuts="Control+H" :aria-pressed="!!state.history"
         @click="run('history')"><History /></button>
       <button class="icon-btn" title="打开密码箱" @click="awh.request('open-vault')"><KeyRound /></button>

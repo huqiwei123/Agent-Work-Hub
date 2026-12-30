@@ -213,7 +213,7 @@
 .prefs fieldset > .wide {
   margin-top: 21px;
 }
-.prefs input[role='switch'] {
+:is(.prefs, .assistant-settings) input[role='switch'] {
   appearance: none;
   cursor: pointer;
   width: 40px;
@@ -226,10 +226,10 @@
   margin: 0;
   flex: none;
 }
-.prefs input[role='switch']:checked {
+:is(.prefs, .assistant-settings) input[role='switch']:checked {
   background: var(--blue);
 }
-.prefs input[role='switch']:before {
+:is(.prefs, .assistant-settings) input[role='switch']:before {
   content: '';
   display: block;
   width: 18px;
@@ -244,15 +244,15 @@
     0 1px 3px #10234e59;
   transition: transform 240ms ease-out, background-position 240ms ease-out;
 }
-.prefs input[role='switch']:checked:before {
+:is(.prefs, .assistant-settings) input[role='switch']:checked:before {
   transform: translateX(16px);
   background-position: 100% 0, 0 0;
 }
-.still .prefs input[role='switch']:before {
+.still :is(.prefs, .assistant-settings) input[role='switch']:before {
   transition: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  .prefs input[role='switch']:before {
+  :is(.prefs, .assistant-settings) input[role='switch']:before {
     transition: none;
   }
 }
@@ -556,7 +556,7 @@
 .night .hero h1 {
   color: #f1f5ff;
 }
-.night .prefs input[role='switch']:checked {
+.night :is(.prefs, .assistant-settings) input[role='switch']:checked {
   background: color-mix(in srgb, var(--blue), white 18%);
 }
 @media (max-height: 780px) {

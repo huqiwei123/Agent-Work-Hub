@@ -1,4 +1,7 @@
 /* The host supplies this layer so existing local checklist bundles also follow the theme. */
+:root[data-awh-assistant-off] [data-assistant-entry] {
+  display: none !important;
+}
 :root[data-awh-theme='light'] {
   color-scheme: light;
 }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { assistantEnabled } from '../../packages/shared/assistantPolicy'
 import { computed, nextTick, onUnmounted, reactive, shallowReactive, shallowRef, watch } from 'vue'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
 import I from '../../packages/ui/Icon.vue'
@@ -65,7 +66,7 @@ const tabs = computed<Tab[]>(() => {
   else if (s.active === 'reader' && app.value?.builtin) result.push('notes')
   else if (s.active === 'notebook' && app.value?.builtin) result.push('outline', 'annotations')
   else if (app.value && timers[app.value.hash]) result.push('pomodoro')
-  if (app.value?.assistant) result.push('assistant')
+  if (assistantEnabled(app.value)) result.push('assistant')
   return result
 })
 defineExpose({ hasTabs: computed(() => tabs.value.length > 0) })
@@ -122,7 +123,7 @@ function startResize(event: PointerEvent) {
 const splitAgents = computed(() => {
   if (!s.pair) return
   const [first, second] = s.pair.ids.map(id => s.find(id))
-  if (first?.assistant && second?.assistant) return [first, second]
+  if (first && second && assistantEnabled(first) && assistantEnabled(second)) return [first, second]
 })
 function selectAgent(id: string) {
   if (id === s.active) return

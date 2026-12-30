@@ -59,6 +59,10 @@ ipcRenderer.on('awh-close-preview', () => {
   if (top?.matches(':modal[data-awh-preview]')) top.requestClose()
 })
 
+ipcRenderer.on('awh-assistant', (_, enabled) => {
+  document.documentElement?.toggleAttribute('data-awh-assistant-off', !enabled)
+})
+
 // Keep theme updates independent of when an app registers its SDK listeners.
 ipcRenderer.on('awh-theme', (_, theme, reduce) => {
   if (document.documentElement && (theme === 'dark' || theme === 'light')) {

@@ -10,7 +10,6 @@ import FontSize from '../../apps/notebook/FontSize.vue'
 import { fontSizes } from '../../apps/notebook/book'
 import { systemFonts } from './systemFonts'
 import { appSource, icon, useHub } from './store'
-import AppTools from './AppTools.vue'
 import BrowserSettings from './BrowserSettings.vue'
 import CalloutSettings from './CalloutSettings.vue'
 import FeedSettings from './FeedSettings.vue'
@@ -78,7 +77,6 @@ onUnmounted(() => { s.configAppId = '' })
         </div>
         <small>已安装</small>
       </div>
-      <AppTools :app="app" />
       <FeedSettings v-if="isFeed(app)" />
       <BrowserSettings v-if="app.builtin && app.id === 'browser'" />
       <LocalOptions v-if="!app.builtin && app.settings?.length" :app="app" v-model:busy="busy" />

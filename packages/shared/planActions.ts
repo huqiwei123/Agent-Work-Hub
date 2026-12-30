@@ -1,3 +1,4 @@
+import { allowed, toolName, type AssistantPolicy } from './assistantPolicy.ts'
 import { dayKey, taskOperations, type AppCall, type AppInfo, type AssistantTool, type Item, type PlanTool } from './model.ts'
 
 export type TaskFields = Pick<Item, 'title' | 'date' | 'time' | 'end'>
@@ -19,8 +20,8 @@ export type AssistantReply = { text: string; images?: string[] } | { action: Pla
 
 const planToolDescriptions: Record<PlanTool, string> = {
   plan_find_tasks: '用户要查看日程、搜索标题或了解完成状态时，按日期和标题关键词查询。结果仅在本机显示。执行操作时直接调用对应工具，无需先查。',
-  plan_create_task: '根据整理后的新事项生成一张待确认卡片。未说明日期默认今天，未指定时间则省略时间。不能用于取消或修改已有任务。',
-  plan_create_tasks: '一次新建多个时段的计划。按原顺序把每个时段分别放入 tasks，同名活动也不合并。每项填写标题、本地日期和用户给出的起止时间。仅用于新建，整组由用户确认。',
+  plan_create_task: '根据整理后的新事项生成一项任务草稿。未说明日期默认今天，未指定时间则省略时间。不能用于取消或修改已有任务。',
+  plan_create_tasks: '一次新建多个时段的计划。按原顺序把每个时段分别放入 tasks，同名活动也不合并。每项填写标题、本地日期和用户给出的起止时间。仅用于新建，整组一起处理。',
   plan_update_task: '用户要改名、改期或调整时间时，按原完整标题和可选的原日期定位。只填写变化的字段。仅改开始时间会保留时长。完成状态使用专用工具。',
   plan_schedule_today: '用户要安排今天的工作时，按工作习惯为已有待办预排时间，避开固定日程。不能用于单项新建、改期或取消。',
   plan_cancel_task: '用户说“取消会议”“会议取消”“这场会不开了”等，未明确要求删除或撤销完成标记时使用。本机读取唯一匹配任务的实际状态，未完成则提议删除，已完成则只撤销完成标记并保留日程。不要追问两者选哪一个。',
@@ -70,13 +71,14 @@ export function toolDefinition(tool: AssistantTool) {
   return typeof tool === 'string' ? { name: tool, ...planToolRegistry[tool] } : tool
 }
 
-export function availableTools(app?: AppInfo): PlanTool[] {
+export function availableTools(app?: AppInfo, delegated = false): PlanTool[] {
   if (!app?.builtin || app.id !== 'plan' || !app.enabled || !app.assistant || !app.permissions.includes('storage.read'))
     return []
   const tools = app.assistantTools ?? []
   return tools.filter(
-    (name): name is PlanTool => typeof name === 'string' &&
-      (name !== 'plan_cancel_task' || (tools.includes('plan_delete_task') && tools.includes('plan_reopen_task'))) &&
+    (name): name is PlanTool => typeof name === 'string' && allowed(app, name, delegated) &&
+      (name !== 'plan_cancel_task' || (tools.includes('plan_delete_task') && tools.includes('plan_reopen_task') &&
+        allowed(app, 'plan_delete_task', delegated) && allowed(app, 'plan_reopen_task', delegated))) &&
       (name === 'plan_find_tasks' || app.permissions.includes('storage.write'))
   )
 }
@@ -85,10 +87,23 @@ export function toolsForApp(app: AppInfo, delegated = false): AssistantTool[] {
   if (!app.enabled || !app.assistant || app.id === 'x-feed' || (app.builtin && app.id === 'reader')) return []
   if (app.builtin && app.id === 'notebook') {
     if (!app.permissions.includes('storage.read') || !app.permissions.includes('storage.write')) return []
-    return (app.assistantTools ?? []).filter(tool => typeof tool !== 'string' && (!delegated || tool.name === 'notebook_create'))
+    return (app.assistantTools ?? []).filter(tool => typeof tool !== 'string' && allowed(app, tool.name, delegated) && (!delegated || tool.name === 'notebook_create'))
   }
-  if (app.builtin && app.id === 'plan') return availableTools(app)
-  return (app.assistantTools ?? []).filter(tool => typeof tool !== 'string')
+  if (app.builtin && app.id === 'plan') return availableTools(app, delegated)
+  return (app.assistantTools ?? []).filter(tool => typeof tool !== 'string' && allowed(app, tool.name, delegated))
+}
+
+export function defaultPolicy(app: AppInfo): AssistantPolicy {
+  const original = { ...app, policy: undefined }
+  const delegated = toolsForApp(original, true).map(toolName)
+  return {
+    enabled: true,
+    invitations: true,
+    tools: Object.fromEntries(toolsForApp(original).map(tool => {
+      const name = toolName(tool)
+      return [name, { scope: delegated.includes(name) ? 2 : 1, approval: tool !== 'plan_find_tasks' }]
+    })),
+  }
 }
 
 export function validDate(value: unknown) {

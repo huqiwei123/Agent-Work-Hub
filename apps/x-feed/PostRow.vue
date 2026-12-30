@@ -114,7 +114,7 @@ function preview(images: Media[], index: number) {
         >
           <I name="bookmark" :style="{ fill: post.saved ? 'currentColor' : 'none' }" :size="17" />
         </button>
-        <button title="AI 解读" @click="emit('ai', '解读')"><I name="spark" :size="18" /></button>
+        <button data-assistant-entry title="AI 解读" @click="emit('ai', '解读')"><I name="spark" :size="18" /></button>
       </div>
     </div>
   </article>
