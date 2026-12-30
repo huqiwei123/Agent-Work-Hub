@@ -1,4 +1,5 @@
 import { newConnection, type Connection } from '../../packages/shared/agent'
+import { assistantEnabled, type AssistantPolicy } from '../../packages/shared/assistantPolicy'
 import { feedSession } from './feed'
 import { feedId, isFeed } from '../../packages/shared/feed'
 import { defineStore } from 'pinia'
@@ -26,7 +27,7 @@ import {
 } from './preferences'
 import { dayKey, type AppInfo, type Catalog, type Item, type PlanCategory, type UninstallOptions } from '../../packages/shared/model'
 import type { SplitEdge } from '../../packages/ui/splitEdge'
-const pages = ['home', 'widgetBoard', 'market', 'bot', 'folder']
+const pages = ['home', 'widgetBoard', 'market', 'bot', 'folder', 'agentManager']
 export const call = window.desktop.call
 export const signedOut = localStorage.getItem('awh:signedOut') === '1'
 export function setSignedOut(value: boolean) {
@@ -43,10 +44,10 @@ export function icon(id: string): string {
 export const useHub = defineStore('hub', () => {
   const connections = ref<Connection[]>([])
   const model = computed<Connection>(() => connections.value.find(c => c.primary) ?? newConnection())
-  const feed = feedSession(connections, model)
   const apps = ref<AppInfo[]>([]),
     issues = ref<string[]>([]),
     root = ref('')
+  const feed = feedSession(connections, model, computed(() => apps.value.find(a => a.id === feedId)?.policy?.model))
   const active = ref('home'),
     tabs = ref(['plan']),
     detached = ref(new Set<string>()),
@@ -189,7 +190,7 @@ export const useHub = defineStore('hub', () => {
   const loaded = computed(() => apps.value.filter((a) => a.enabled))
   const activeApp = computed(() => loaded.value.find((app) => app.id === active.value))
   const floatingAssistant = computed(() => device.general.value.floatingAssistant && !rightOpen.value &&
-    !!activeApp.value?.assistant && !page.value && !modal.value && !diagramId.value && !detached.value.has(active.value))
+    assistantEnabled(activeApp.value) && !page.value && !modal.value && !diagramId.value && !detached.value.has(active.value))
   function instructionsFor(connection: string) {
     const a = agent.value,
       p = profile.value
@@ -470,6 +471,11 @@ export const useHub = defineStore('hub', () => {
     await saveFavorites(favorites.value).catch(fail)
     if (sidebarOrder.value.includes(app.id)) await saveSidebarOrder(sidebarApps.value)
   }
+  async function saveAssistant(app: AppInfo, policy: AssistantPolicy) {
+    const updated = await call('saveAssistant', app.id, app.hash, JSON.parse(JSON.stringify(policy)), app.policyRevision)
+    const index = apps.value.findIndex(a => a.id === app.id && a.hash === app.hash)
+    if (index >= 0) apps.value[index] = updated
+  }
   function configureApp(id: string) {
     if (!enabled(id)) return
     status.value = ''
@@ -512,7 +518,7 @@ export const useHub = defineStore('hub', () => {
     await put(id, list)
   }
   function ask(text = '') {
-    if (activeApp.value && !activeApp.value.assistant) return toast('该应用未接入 AWH 智能体。')
+    if (activeApp.value && !assistantEnabled(activeApp.value)) return toast('该应用未接入 AWH 智能体。')
     request.value = text.trim()
     token.value++
     if (activeApp.value) {
@@ -623,7 +629,7 @@ export const useHub = defineStore('hub', () => {
             toast(data.name + ' 发布了 ' + data.count + ' 条新推文')
           }
           if (active.value !== id) return
-          if (action === 'feed-ai' && !activeApp.value?.assistant) return toast('该应用未接入 AWH 智能体。')
+          if (action === 'feed-ai' && data.task !== '翻译' && !assistantEnabled(activeApp.value)) return toast('该应用未接入 AWH 智能体。')
           if (action === 'feed-connect' || action === 'feed-ai') {
             feed.connection.value = action === 'feed-connect' ? data : undefined
             feed.prompt.value = action === 'feed-ai' ? data : undefined
@@ -639,7 +645,7 @@ export const useHub = defineStore('hub', () => {
         if (action === 'edit') edit(id, data)
         if (id === 'plan' && action === 'plan-folded' && typeof data === 'boolean') setTimelineFolded('plan', data)
         if (id === 'plan' && (action === 'newTodo' || action === 'timelineTask')) edit(id, data, action)
-        if (action === 'assistant' && active.value === id && activeApp.value?.assistant)
+        if (action === 'assistant' && active.value === id && activeApp.value && assistantEnabled(activeApp.value))
           ask(activeApp.value.builtin && id === 'plan' ? '帮我安排今天的工作' : '')
       }
     } catch (e) {
@@ -655,6 +661,7 @@ export const useHub = defineStore('hub', () => {
     configAppId,
     planCategories,
     configureApp,
+    saveAssistant,
     profile,
     agent,
     share,

@@ -39,6 +39,7 @@ const sharing = { name: '称呼', occupation: '职业', bio: '个人简介' }
 const page = computed(() => s.page!)
 const current = computed(() => pages[page.value])
 const returnLabel = computed(() => {
+  if (s.active === 'agentManager') return '返回智能体管理'
   if (s.active === 'bot') return '返回智能体'
   if (s.active === 'widgetBoard') return '返回组件台'
   if (s.active === 'market' && !s.modal) return '返回应用市场'

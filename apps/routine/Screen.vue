@@ -212,7 +212,7 @@ onUnmounted(window.awh.listen(({ type, payload }) => {
           @click="changeTab(name)">{{ name }}</button>
       </GlassTrack>
       <div class="r create-actions">
-        <button class="btn" title="智能创建" aria-label="智能创建" @click="assistant"><I name="spark" :size="17" /><span>智能创建</span></button>
+        <button class="btn" data-assistant-entry title="智能创建" aria-label="智能创建" @click="assistant"><I name="spark" :size="17" /><span>智能创建</span></button>
         <button class="btn primary" aria-label="新建习惯" @click="create()"><I name="plus" :size="17" /><span>新建习惯</span></button>
       </div>
     </div>

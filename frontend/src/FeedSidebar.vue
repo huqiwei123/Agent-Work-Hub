@@ -148,7 +148,7 @@ async function send() {
         </button>
       </section>
     </div>
-    <small v-if="!floating && !s.feed.model?.id" class="muted">请先在「设置 → 模型连接」中配置模型。</small>
+    <small v-if="!floating && !s.feed.model?.id" class="muted">{{ s.activeApp?.policy?.model ? '指定连接已失效，请在智能体管理中重新选择。' : '请先在「设置 → 模型连接」中配置模型。' }}</small>
     <form class="compose" @submit.prevent="send">
       <ComposerMenu v-if="token && !dictating" ref="menu" :key="token[0]" source="x-feed" :files="files" :assistants-only="!floating" :token="token" @choose="choose" @dismiss="token = undefined" />
       <ChatAttachments ref="drops" v-model="attachments" @ready="field?.focus()">

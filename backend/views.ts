@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import appTheme from '../packages/ui/app-theme.css?raw'
 import dialogs from '../packages/ui/dialog.css?raw'
 import scrollbars from '../packages/ui/scrollbars.css?raw'
+import { assistantEnabled } from '../packages/shared/assistantPolicy'
 import type { AppCall, AppInfo, Bounds } from '../packages/shared/model'
 import { forTurn, titlePageSize, type Connection, type NotebookQuery, type ReadingContent, type ReadingPreview, type Turn } from '../packages/shared/agent'
 import type { CollaborationDraft } from '../packages/shared/collaboration'
@@ -94,14 +95,14 @@ export class AppViews {
       },
       (quote, open) => {
         const entry = this.entries.get('browser')
-        if (!entry?.info.builtin || !entry.info.enabled || !entry.info.assistant || !entry.view.getVisible()) return
+        if (!entry?.info.builtin || !assistantEnabled(entry.info) || !entry.view.getVisible()) return
         if (!open) return emit('browser-selection', quote)
         entry.window?.close()
         this.activatePane('browser')
         emit('browser-quote', quote)
         emit('action', { id: 'browser', type: 'assistant' })
       },
-      message => emit('error', message))
+      message => emit('error', message), () => assistantEnabled(this.entries.get('browser')?.info))
     const lock = () => {
       this.tell('vault', 'lock', null)
       this.tell('notebook', 'lock', null)
@@ -379,7 +380,7 @@ export class AppViews {
       } else if (type === 'countdown' && entry.info.widget?.type === 'countdown') {
         const state = readCountdown(data)
         if (state) emit('countdown', { id: entry.info.id, hash: entry.info.hash, state })
-      } else if (entry.info.builtin || (type === 'assistant' && entry.info.enabled && entry.info.assistant && entry.view.getVisible())) {
+      } else if (entry.info.builtin || (type === 'assistant' && assistantEnabled(entry.info) && entry.view.getVisible())) {
         // Side panels live in the workspace renderer. Return the view before dispatching their action.
         if (entry.window && ['assistant', 'reader-show-notes', 'notebook-show-annotations', 'feed-panel', 'feed-connect', 'feed-ai'].includes(type))
           entry.window.close()
@@ -443,7 +444,7 @@ export class AppViews {
   }
   readArticle(id: string, hash: string, preview: ReadingPreview, app: 'reader' | 'pdf') {
     const entry = this.active(app, hash)
-    if (!entry.info.builtin || !entry.info.assistant || !preview?.version) throw Error(app === 'pdf' ? '请先打开 PDF。' : '请先打开文章。')
+    if (!entry.info.builtin || !assistantEnabled(entry.info) || !preview?.version) throw Error(app === 'pdf' ? '请先打开 PDF。' : '请先打开文章。')
     entry.question?.finish()
     return new Promise<ReadingContent>((resolve, reject) => {
       const timer = setTimeout(() => entry.question?.finish(), 60000)
@@ -461,7 +462,7 @@ export class AppViews {
   }
   readNotebook(turn: Turn, preview: ReadingPreview, connection: Connection) {
     const entry = this.active('notebook', turn.appHash!)
-    if (!entry.info.builtin || !entry.info.assistant || !entry.info.permissions.includes('storage.read') || !preview?.version)
+    if (!entry.info.builtin || !assistantEnabled(entry.info) || !entry.info.permissions.includes('storage.read') || !preview?.version)
       throw Error('请先打开笔记、文件夹或全部文档。')
     const model = forTurn(connection, turn.model, turn.effort, turn.fast)
     if (entry.retrieval) entry.modelTasks?.get(entry.retrieval.id)?.abort()
@@ -519,7 +520,7 @@ export class AppViews {
     }
     return reply
   }
-  async confirmCollaboration(source: string, ticket: string, data: any) {
+  async confirmCollaboration(source: string, ticket: string, data: any, auto?: { revision?: string }) {
     const entry = this.entries.get(source)
     const offer = entry?.offers?.get(ticket)
     if (!entry || !offer) throw Error('协作草稿已失效，请重新提问。')
@@ -533,15 +534,15 @@ export class AppViews {
       if (data.hash !== hash || (name !== tool &&
           !(tool === 'plan_cancel_task' && ['plan_delete_task', 'plan_reopen_task'].includes(name))))
         throw Error('协作任务已变化。')
-      const rows = await this.request(schedule ? 'confirmSchedule' : 'confirmTask', data)
+      const rows = await this.request(schedule ? 'confirmSchedule' : 'confirmTask', data, { delegated: true, requested: tool, auto })
       this.tell(id, 'refresh', rows)
       return rows
     }
     if (data.tool !== tool) throw Error('协作工具已变化。')
-    return this.confirmTool(id, hash, data, entry)
+    return this.confirmTool(id, hash, data, entry, auto)
   }
-  async confirmTool(id: string, hash: string, call: AppCall & { turnId?: string }, source?: Entry) {
-    const action: AppCall = await this.request('confirmAppTool', id, hash, call, !!source)
+  async confirmTool(id: string, hash: string, call: AppCall & { turnId?: string }, source?: Entry, auto?: { revision?: string }) {
+    const action: AppCall = await this.request('confirmAppTool', id, hash, call, !!source, auto)
     if (source) {
       await this.open(id)
       if (this.active(source.info.id, source.info.hash) !== source) throw Error('来源应用已变化。')
@@ -681,6 +682,17 @@ export class AppViews {
     if (!wc.isDestroyed()) {
       wc.session.protocol.unhandle('awh')
       wc.close({ waitForBeforeUnload: false })
+    }
+  }
+  updateAssistant(info: AppInfo) {
+    for (const entry of this.entries.values()) {
+      if (entry.info.id === info.id) {
+        entry.info = info
+        entry.view.webContents.send('awh-assistant', assistantEnabled(info))
+        entry.offers?.clear()
+      } else {
+        for (const [ticket, offer] of entry.offers ?? []) if (offer.id === info.id) entry.offers!.delete(ticket)
+      }
     }
   }
   sync(apps: AppInfo[]) {
@@ -900,7 +912,7 @@ export class AppViews {
       if (path === '/styles.css') return new Response(css, { headers: { 'Content-Type': 'text/css' } })
       if (path === '/')
         return new Response(
-          `<!doctype html><html lang="zh-CN" data-awh-theme="${this.themeFor(info)}"${this.reduce ? ' data-awh-reduce' : ''}><meta charset="UTF-8">
+          `<!doctype html><html lang="zh-CN"${info.policy?.enabled === false ? ' data-awh-assistant-off' : ''} data-awh-theme="${this.themeFor(info)}"${this.reduce ? ' data-awh-reduce' : ''}><meta charset="UTF-8">
           <meta name="color-scheme" content="${office ? 'light' : 'light dark'}">
           <link rel="stylesheet" href="/styles.css"><style>${appTheme}\n${scrollbars}\n${feed ? dialogs : ''}</style>
           <body><div id="app"></div><script type="module" src="/main.js"></script></body></html>`,
@@ -921,7 +933,10 @@ export class AppViews {
     })
     const wc = view.webContents
     // A theme change can race the initial navigation, before the preload is listening.
-    wc.on('dom-ready', () => wc.send('awh-theme', this.themeFor(info), this.reduce))
+    wc.on('dom-ready', () => {
+      wc.send('awh-theme', this.themeFor(info), this.reduce)
+      if (info.assistant) wc.send('awh-assistant', assistantEnabled(this.entries.get(id)?.info))
+    })
     this.entries.set(id, { view, info, boardImages, ready: false, queue: [], lifetime })
     wc.setWindowOpenHandler(() => ({ action: 'deny' }))
     wc.on('will-navigate', (e) => e.preventDefault())

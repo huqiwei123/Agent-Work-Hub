@@ -67,7 +67,7 @@ try {
   await ask.fill('帮我总结这篇文章，@')
   const menu = panel.getByRole('listbox', { name: '选择助手' })
   await menu.waitFor()
-  assert.equal(await menu.getByText('阅读助手').count(), 0)
+  assert.equal(await menu.getByText('阅读助手', { exact: true }).count(), 0)
   assert.ok((await menu.boundingBox()).y < (await ask.boundingBox()).y)
   await menu.getByText('笔记助手').click()
   await ask.pressSequentially('写入到笔记中')

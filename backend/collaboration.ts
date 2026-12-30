@@ -51,7 +51,7 @@ export async function collaborate(job: Collaboration) {
     const event = { type: 'tool' as const, id: 'assistant-' + index, name, detail: app.name }
     report({ ...event, state: 'running' })
     report({ type: 'thinking' })
-    return { app, tools, name, system, prompt, event }
+    return { app, tools, name, system, prompt, event, revision: app.policyRevision }
   }
   function accept(step: ReturnType<typeof begin>, reply: AssistantReply) {
     signal.throwIfAborted()
@@ -68,8 +68,8 @@ export async function collaborate(job: Collaboration) {
       const tool = 'tool' in reply.action ? reply.action.tool : reply.action.name
       if (reply.toolText) answers.push('**' + name + '**\n\n' + reply.toolText)
       report({ type: 'tool', id: 'proposal-' + proposals.length, name: tool, state: 'waiting' })
-      proposals.push({ id: app.id, hash: app.hash, action: reply.action })
-      answer = (reply.toolText ?? '') + '待用户确认的草稿：' + JSON.stringify(reply.action)
+      proposals.push({ id: app.id, hash: app.hash, revision: step.revision, action: reply.action })
+      answer = (reply.toolText ?? '') + '尚未执行的草稿：' + JSON.stringify(reply.action)
       calls.push({ name: tool, state: 'waiting', offset: (name + '：' + answer).length })
     } else {
       answer = reply.text.trim()

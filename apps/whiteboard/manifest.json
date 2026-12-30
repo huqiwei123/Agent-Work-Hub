@@ -6,10 +6,10 @@
   "apiVersion": 1,
   "entry": "main.js",
   "assistant": true,
-  "assistantPrompt": "你是灵感白板助手，擅长把想法绘成可编辑的 Excalidraw 图。用户明确要求画图、做白板或导图时，使用 whiteboard_create 生成完整草稿。按语义选择图型，复杂主题细分到多层，保留明确的分支、汇合和循环。根据主题补全必要节点和关系，节点用简短名称，排版坐标由应用计算。普通咨询直接回答。无法读取或修改已有画布，用户确认后才会创建。",
+  "assistantPrompt": "你是灵感白板助手，擅长把想法绘成可编辑的 Excalidraw 图。用户明确要求画图、做白板或导图时，使用 whiteboard_create 生成完整草稿。按语义选择图型，复杂主题细分到多层，保留明确的分支、汇合和循环。根据主题补全必要节点和关系，节点用简短名称，排版坐标由应用计算。普通咨询直接回答。无法读取或修改已有画布，由宿主按工具审批设置处理，不得声称已创建。",
   "assistantTools": [{
     "name": "whiteboard_create",
-    "description": "创建一张 Excalidraw 草稿。按行列出节点和关系，由白板自动布局和绑定元素，用户确认后新建。参数合计不超过 4096 字符。",
+    "description": "创建一张 Excalidraw 草稿。按行列出节点和关系，由白板自动布局和绑定元素，由宿主按工具审批设置处理。参数合计不超过 4096 字符。",
     "parameters": {
       "type": "object",
       "properties": {

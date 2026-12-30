@@ -10,6 +10,7 @@ import Market from './Market.vue'
 import Modal from './Modal.vue'
 import Assistant from './Assistant.vue'
 import FloatingAssistant from './FloatingAssistant.vue'
+import AgentManager from './AgentManager.vue'
 import FileCenter from './FileCenter.vue'
 import { useAgent } from './agent'
 import SidebarApps from './SidebarApps.vue'
@@ -83,6 +84,7 @@ const nav = [
   ['market', 'store', '应用市场'],
   ['bot', 'bot', '智能体'],
   ['folder', 'folder', '文件中心'],
+  ['agentManager', 'agents', '智能体管理'],
 ]
 const title = (id: string) => s.find(id)?.name
 function go(id: string) {
@@ -543,6 +545,7 @@ onMounted(async () => {
         <Market v-else-if="s.active === 'market'" />
         <Assistant v-else-if="s.active === 'bot' && agent.loaded" />
         <FileCenter v-else-if="s.active === 'folder'" />
+        <AgentManager v-else-if="s.active === 'agentManager'" />
         <div v-else-if="s.activeApp" ref="host" class="surface app-view" :data-split="s.pair?.axis">
           <template v-if="s.pair">
             <div class="split-pane" :style="{ flexGrow: s.pair.ratio }">

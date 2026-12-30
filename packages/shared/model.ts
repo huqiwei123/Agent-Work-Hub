@@ -56,6 +56,9 @@ export type Manifest = {
   cardBackground?: { light: string; dark?: string }
 }
 export type AppInfo = Manifest & {
+  policy?: import('./assistantPolicy.ts').AssistantPolicy
+  policyRevision?: string
+  promptChanged?: boolean
   builtin: boolean
   enabled: boolean
   hash: string

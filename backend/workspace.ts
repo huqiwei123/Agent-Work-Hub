@@ -26,6 +26,8 @@ import { appToolSchema, modelAppTool, validateAppCall } from './appTools.ts'
 import { creativeApps, isCreativeApp, mediaKey, mediaPrefix, noteImagePrefix, usesImages, type BoardReference } from '../packages/shared/creative.ts'
 import type { Boards } from '../apps/whiteboard/scene.ts'
 import { feedId } from '../packages/shared/feed.ts'
+import { policyFor, policyKey, type SavedPolicy } from './assistantSettings.ts'
+import { assistantEnabled, canInvite, defaultPrompt, requiresApproval, type AssistantPolicy } from '../packages/shared/assistantPolicy.ts'
 import { applyChange, availableTools, taskFields, toolsForApp, type TaskChange } from '../packages/shared/planActions.ts'
 import { checkBackgrounds, checkWidgets, defaultWidgets } from '../packages/shared/widgets.ts'
 
@@ -245,6 +247,7 @@ export class Workspace {
   appsDir: string
   data: string
   trusted: string
+  private assistantFile: string
   root: string
   builtin: string
   bundles = new Map<string, Bundle>()
@@ -256,7 +259,9 @@ export class Workspace {
     this.config = directory(dir, 'config')
     this.appsDir = directory(dir, 'apps')
     this.data = directory(dir, 'data')
-    this.trusted = join(device, 'access-' + createHash('sha256').update(root).digest('hex') + '.json')
+    const key = createHash('sha256').update(root).digest('hex')
+    this.trusted = join(device, 'access-' + key + '.json')
+    this.assistantFile = join(device, 'assistants-' + key + '.json')
   }
   historyPath() {
     const dir = directory(this.root, '.awh')
@@ -377,6 +382,7 @@ export class Workspace {
     const issues: string[] = []
     const enabled = json(this.stateFile, null)
     const trust = json(this.trusted, {})
+    const policies: Record<string, SavedPolicy> = json(this.assistantFile, {})
     const next = new Map<string, Bundle>()
     for (const base of [this.builtin, this.appsDir]) {
       const builtin = base === this.builtin
@@ -400,6 +406,12 @@ export class Workspace {
           const hash = appHash(builtin, manifest, js, css)
           const approved = Array.isArray(enabled) && enabled.includes(id) && trust[id] === hash
           const info: AppInfo = { ...manifest, builtin, enabled: builtin || approved, hash }
+          const saved = policies[policyKey(info)]
+          if (info.enabled && info.assistant && saved) {
+            info.policy = policyFor(info, saved.policy, saved.hash !== hash)
+            info.policyRevision = saved.revision
+            info.promptChanged = !!info.policy.prompt && saved.original !== defaultPrompt(info)
+          }
           const icon = readIcon(location)
           if (icon) info.iconImage = 'data:image/png;base64,' + icon.toString('base64')
           if (manifest.cardBackground) {
@@ -433,15 +445,34 @@ export class Workspace {
     if (!b?.info.enabled) throw Error('应用已停用，请重新加载')
     return b
   }
-  planTools() {
-    return availableTools(this.bundles.get('plan')?.info)
+  saveAssistant(id: string, hash: string, value: AssistantPolicy, revision?: string) {
+    const { info } = this.app(id)
+    const all: Record<string, SavedPolicy> = json(this.assistantFile, {})
+    const key = policyKey(info)
+    if (!info.assistant || hash !== info.hash || all[key]?.revision !== revision)
+      throw Error('应用或设置已变化，请重新打开配置。')
+    const policy = policyFor(info, value)
+    const next = crypto.randomUUID()
+    all[key] = { hash, policy, revision: next, original: defaultPrompt(info) }
+    save(this.assistantFile, all)
+    Object.assign(info, { policy, policyRevision: next, promptChanged: false })
+    return info
+  }
+  checkExecution(id: string, requested: string, resolved: string, delegated: boolean, auto?: { revision?: string }) {
+    const { info } = this.app(id)
+    if (!toolsForApp(info, delegated).some(t => (typeof t === 'string' ? t : t.name) === requested) ||
+        (auto && (info.policyRevision !== auto.revision || requiresApproval(info, requested, resolved))))
+      throw Error('工具范围或审批设置已变化，请重新提问。')
+  }
+  planTools(delegated = false) {
+    return availableTools(this.bundles.get('plan')?.info, delegated)
   }
   assistantContext(id: string, hash?: string, delegated = false) {
     if (id === 'bot') return { prompt: '', tools: [] }
     const { info } = this.app(id)
-    if (info.hash !== hash || !info.assistant)
+    if (info.hash !== hash || !assistantEnabled(info) || (delegated && !canInvite(info)))
       throw Error('应用或智能体接入设置已变化，请重新打开助手。')
-    const prompt = info.assistantPrompt?.trim() || '你是「' + info.name + '」的专属助手。围绕这个应用回答问题，仅使用本轮提供的工具。'
+    const prompt = info.policy?.prompt ?? defaultPrompt(info)
     const tools = toolsForApp(info, delegated).map(tool => typeof tool === 'string' ? tool : modelAppTool(info, tool))
     return { prompt, tools }
   }
@@ -451,18 +482,18 @@ export class Workspace {
   confirmAppTool(id: string, hash: string, call: { tool: string; args: unknown }, delegated = false) {
     return validateAppCall(this.assistantContext(id, hash, delegated).tools, call.tool, call.args)
   }
-  confirmTask(change: TaskChange) {
+  confirmTask(change: TaskChange, delegated = false) {
     const name = 'tasks' in change ? 'plan_create_tasks' :
       change.operation?.name ?? (change.original ? 'plan_update_task' : 'plan_create_task')
-    if (!this.planTools().includes(name) || this.app('plan').info.hash !== change.hash)
+    if (!this.planTools(delegated).includes(name) || this.app('plan').info.hash !== change.hash)
       throw Error('工作规划或授权已变化，请重新生成草稿。')
     // The service handles one command at a time. Merge into the latest rows, not the chat snapshot.
     const rows = applyChange(this.storage('plan', false), change)
     this.storage('plan', true, rows)
     return rows
   }
-  confirmSchedule(change: { hash: string; day: string; before: Item[]; draft: Item[] }) {
-    if (!this.planTools().includes('plan_schedule_today') || this.app('plan').info.hash !== change.hash)
+  confirmSchedule(change: { hash: string; day: string; before: Item[]; draft: Item[] }, delegated = false) {
+    if (!this.planTools(delegated).includes('plan_schedule_today') || this.app('plan').info.hash !== change.hash)
       throw Error('工作规划或授权已变化，请重新排程。')
     const rows: Item[] = this.storage('plan', false)
     if (change.day !== dayKey() || JSON.stringify(rows) !== JSON.stringify(change.before))

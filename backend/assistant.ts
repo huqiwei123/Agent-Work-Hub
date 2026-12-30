@@ -145,7 +145,7 @@ export async function chat(config: Config, text: string, instructions?: string, 
   const system = [
     instructions,
     context && !context.workshop && '当前页面为' + surface + '，本地日期为' + (context.today ?? dayKey()) + '。' +
-      (tools.length ? '判断是否需要工具，按用户意图选择本轮工具和参数，每轮最多调用一个工具。写入须由用户确认，禁止声称已执行。' : '本轮仅可对话，不能操作应用。') +
+      (tools.length ? '判断是否需要工具，按用户意图选择本轮工具和参数，每轮最多调用一个工具。由宿主按工具审批设置处理，禁止声称已执行。' : '本轮仅可对话，不能操作应用。') +
       (intake || '') +
       (plan && tools.length ? '工作场景中未注明上下午的1至6点默认下午，明确时间以用户为准。' +
         '查询和修改须按用户给出的标题和日期定位。缺少必要信息时询问用户。' : ''),

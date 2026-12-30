@@ -97,7 +97,7 @@ const placeholder = computed(() => {
     return commands.value.length || cli.value ? '提出修改要求、@ 提及文件、输入 / 运行命令' : '提出问题、@ 提及文件'
   }
   if (browser.value) return '划选网页文字自动引用，右键引用图片，$ 引用文件'
-  if (notebook.value) return '输入消息，$ 引用笔记或文件，@ 助手，/ 工具'
+  if (notebook.value) return '输入消息，$ 引用笔记或文件，@ 助手' + (commands.value.length ? '，/ 工具' : '')
   if (commands.value.length) return '输入消息，$ 文件，@ 助手，/ 工具' + (cli.value ? '或技能' : '')
   if (reader.value) return '向' + assistantName.value + '提问，$ 引用文件'
   if (props.compact) return '输入消息，$ 引用文件，@ 选择助手'
@@ -416,7 +416,7 @@ function retry(index: number) {
               <div v-if="msg.toolText">{{ msg.toolText }}</div>
               <ChatTool v-if="msg.tool" :name="msg.tool" :detail="msg.normalized || appName" :state="msg.toolState">
                 <div v-if="msg.status === 'error'">处理失败</div>
-                <div v-else-if="msg.tool === 'plan_find_tasks'">已在本机查询，结果未发送给模型。</div>
+                <div v-else-if="msg.tool === 'plan_find_tasks' && msg.toolState === 'done'">已在本机查询，结果未发送给模型。</div>
                 <div v-else-if="msg.date">{{ msg.tool === 'plan_delete_task' ? '已删除' : '已写入' }} {{ msg.date }}</div>
                 <div v-else-if="msg.change || msg.draft?.length">尚未写入工作规划</div>
               </ChatTool>
@@ -457,6 +457,12 @@ function retry(index: number) {
               @confirm="a.confirm(chat, msg, $event)"
               @cancel="a.cancel(chat, msg, '已取消，笔记未更改。')"
             />
+            <div v-else-if="msg.query" class="chatcard app-call">
+              <b>查询任务</b>
+              <div>{{ msg.query.date || '全部日期' }} · {{ msg.query.keyword || '全部标题' }}</div>
+              <button class="btn primary" :disabled="!!chat.running" @click="a.confirm(chat, msg)">确认查询</button>
+              <button class="btn" :disabled="!!chat.running" @click="a.cancel(chat, msg, '已取消查询。')">取消</button>
+            </div>
             <div v-else-if="msg.appCall" class="chatcard app-call">
               <b>{{ appName }} · {{ toolDescription(msg.appCall.tool) }}</b>
               <div v-for="(value, key) in msg.appCall.args" :key="key">{{ key }}　{{ value }}</div>

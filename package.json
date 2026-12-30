@@ -15,7 +15,7 @@
     "build": "node scripts/voice.mjs && pnpm apps && electron-vite build",
     "start": "electron .",
     "test": "node --test tests/*.test.mjs",
-    "e2e": "node tests/desktop.mjs && node tests/workshop-desktop.mjs && node tests/agent-desktop.mjs && node tests/floating-assistant-desktop.mjs && node tests/pdf-desktop.mjs && node tests/office-desktop.mjs && node tests/tokenUsage-desktop.mjs && node tests/feed-desktop.mjs && node tests/routine-desktop.mjs && node tests/notebook-desktop.mjs && node tests/creative-desktop.mjs && node tests/reader-media-desktop.mjs && node tests/xmind-desktop.mjs && node tests/browser-desktop.mjs && node tests/fitness-desktop.mjs",
+    "e2e": "node tests/desktop.mjs && node tests/workshop-desktop.mjs && node tests/agent-desktop.mjs && node tests/floating-assistant-desktop.mjs && node tests/assistant-management-desktop.mjs && node tests/pdf-desktop.mjs && node tests/office-desktop.mjs && node tests/tokenUsage-desktop.mjs && node tests/feed-desktop.mjs && node tests/routine-desktop.mjs && node tests/notebook-desktop.mjs && node tests/creative-desktop.mjs && node tests/reader-media-desktop.mjs && node tests/xmind-desktop.mjs && node tests/browser-desktop.mjs && node tests/fitness-desktop.mjs",
     "pack:win": "pnpm build && electron-builder --win --x64 --dir",
     "release:mac": "pnpm build && electron-builder --mac dmg --arm64 --x64 --config.mac.identity=- --publish never",
     "release:win": "pnpm build && electron-builder --win nsis --x64 --publish never"

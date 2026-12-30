@@ -1,25 +1,11 @@
-<script lang="ts">
-import type { CollaborationDraft } from '../../packages/shared/collaboration'
-import type { Item } from '../../packages/shared/model'
-import { findTasks, proposeChange, toolsForApp, type TaskChange } from '../../packages/shared/planActions'
-
-export type CollaborationPreview = CollaborationDraft & {
-  change?: TaskChange
-  schedule?: { hash: string; day: string; before: Item[]; draft: Item[] }
-  busy?: boolean
-  result?: string
-}
-</script>
-
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { ToolState } from '../../packages/shared/chatActivity'
-import { schedule } from '../../packages/shared/schedule'
-import { habitArgs, habitFromArgs } from '../../packages/shared/routineDraft'
-import { boardFromArgs } from '../../apps/whiteboard/draft'
+import { toolsForApp } from '../../packages/shared/planActions'
+import { executeProposal, type CollaborationPreview } from './collaborationActions'
 import { noteMarkdown } from '../../apps/notebook/noteMarkdown'
 import ChatText from './ChatText.vue'
-import { call, useHub } from './store'
+import { useHub } from './store'
 import { errorText } from './agent'
 import AssistantBadge from './AssistantBadge.vue'
 import BoardProposal from './BoardProposal.vue'
@@ -35,29 +21,6 @@ const app = computed(() => s.find(p.id))
 const action = p.action
 const tool = 'tool' in action && app.value ? toolsForApp(app.value, true)
   .find(t => typeof t !== 'string' && t.name === action.tool) : undefined
-function prepare() {
-  if (p.result || p.change || p.schedule) return
-  if (!app.value?.enabled || app.value.hash !== p.hash) throw Error('目标应用已变化，请重新提问。')
-  if ('tool' in action) {
-    if (!tool) throw Error('目标应用工具已不可用。')
-    if (p.id === 'whiteboard') boardFromArgs(action.args)
-    if (p.id === 'routine') action.args = habitArgs(habitFromArgs(action.args))
-  } else if (action.name === 'plan_find_tasks') p.result = findTasks(s.items.plan, action.args).text
-  else if (action.name === 'plan_schedule_today') {
-    const draft = schedule(s.tasks, s.today, new Date(), s.habits)
-    if (!draft.length) p.result = '今天没有可安排的任务或空闲时间。'
-    else p.schedule = { hash: p.hash, day: s.today, before: JSON.parse(JSON.stringify(s.items.plan)), draft }
-  } else p.change = proposeChange(s.items.plan, action, p.hash)
-}
-if (!p.result) {
-  try {
-    prepare()
-    if (p.result) emit('state', 'done')
-  } catch (e) {
-    p.result = errorText(e)
-    emit('state', 'failed')
-  }
-}
 function cancel() {
   if (p.busy) return
   p.result = '已取消，未执行操作。'
@@ -68,12 +31,7 @@ async function confirm() {
   p.busy = true
   emit('state', 'running')
   try {
-    const data = JSON.parse(JSON.stringify(p.change ?? p.schedule ?? action))
-    const result = await call('confirmCollaboration', s.active, p.ticket, data)
-    if (p.change || p.schedule) {
-      s.items.plan = result
-      p.result = '已更新工作规划。'
-    } else p.result = result
+    await executeProposal(p)
     emit('state', 'done')
   } catch (e) {
     p.result = errorText(e)
@@ -109,6 +67,14 @@ async function confirm() {
         </div>
       </div>
     </template>
+    <div v-else-if="action.name === 'plan_find_tasks'" class="chatcard preview">
+      <b>查询任务</b>
+      <div>{{ action.args.date || '全部日期' }} · {{ action.args.keyword || '全部标题' }}</div>
+      <div class="r">
+        <button class="btn" :disabled="p.busy" @click="cancel">取消</button>
+        <button class="btn primary" :disabled="p.busy" @click="confirm">确认查询</button>
+      </div>
+    </div>
     <div v-else-if="p.schedule" class="chatcard preview">
       <div v-for="item in p.schedule.draft" :key="item.id">{{ item.time }}　{{ item.title }}</div>
       <div class="r">

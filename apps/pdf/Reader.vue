@@ -308,7 +308,7 @@ onUnmounted(() => {
     <button title="查找文字 (Ctrl+F)" class="tool" @click="find"><Search /></button>
     <button title="打印 (Ctrl+P)" class="tool" :disabled="busy" @click="printAll"><Printer /></button>
     <button title="另存为 (Ctrl+S)" class="tool" :disabled="busy" @click="save"><Download /></button>
-    <button class="solid" title="PDF 阅读助手" @click="ask"><Sparkles />阅读助手</button>
+    <button class="solid" data-assistant-entry title="PDF 阅读助手" @click="ask"><Sparkles />阅读助手</button>
   </header>
   <div class="bar tools">
     <button title="切换侧栏" class="tool" :aria-pressed="panel" @click="panel = !panel"><PanelLeft /></button>
