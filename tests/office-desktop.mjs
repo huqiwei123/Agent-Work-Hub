@@ -108,7 +108,7 @@ try {
   await view.keyboard.press('Control+End')
   await view.keyboard.press('Enter')
   await view.keyboard.insertText('需要')
-  await view.keyboard.press('Control+b')
+  await view.keyboard.press('ControlOrMeta+b')
   await view.keyboard.insertText('替换的内容')
   await tool('查找和替换').click()
   await view.getByPlaceholder('查找文字').fill('需要替换')
