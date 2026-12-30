@@ -188,6 +188,8 @@ export const useHub = defineStore('hub', () => {
     token = ref(0)
   const loaded = computed(() => apps.value.filter((a) => a.enabled))
   const activeApp = computed(() => loaded.value.find((app) => app.id === active.value))
+  const floatingAssistant = computed(() => device.general.value.floatingAssistant && !rightOpen.value &&
+    !!activeApp.value?.assistant && !page.value && !modal.value && !diagramId.value && !detached.value.has(active.value))
   function instructionsFor(connection: string) {
     const a = agent.value,
       p = profile.value
@@ -714,6 +716,7 @@ export const useHub = defineStore('hub', () => {
     favorites,
     saveFavorites,
     activeApp,
+    floatingAssistant,
     tasks,
     widgets,
     widgetBackgrounds,

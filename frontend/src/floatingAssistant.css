@@ -1,0 +1,184 @@
+/* The native child is only as tall as its visible controls. */
+html:has(.float-chat), body:has(.float-chat) { background: transparent !important; overflow: hidden }
+.float-chat {
+  --surface: light-dark(#fafbfe, #2e3440);
+  --raised: light-dark(#fff, #3b4252);
+  --line: light-dark(#cbd3e1, #434c5e);
+  --text: light-dark(#273345, #eceff4);
+  --shadow: 0 6px 15px #03081433, 0 2px 4px #03081424;
+  --paper: var(--surface);
+  --border: var(--line);
+  --chat-height: min(var(--drawer, var(--default-height)), var(--room));
+  --panel: min(440px, var(--room));
+  position: absolute;
+  inset: auto 0 0;
+  padding: 12px 20px 20px;
+  color: var(--text);
+  -webkit-font-smoothing: auto;
+  font: 14px/1.5 'Weibei SC', 'Kaiti SC', 'STKaiti', 'KaiTi', system-ui, sans-serif;
+}
+.float-chat :is(button, input, textarea) { font-family: inherit; color: inherit }
+.float-chat :is(button, svg) { flex-shrink: 0 }
+.float-chat :is(button:hover, button:focus-visible) { color: light-dark(#2964be, #91c8ff) }
+.float-chat .small .chat, .float-chat .small .body, .float-chat section.feedchat {
+  padding: 0; margin: 0; gap: 0; overflow: visible; color: inherit;
+}
+.float-chat .agent.small { overflow: visible; container-type: normal }
+.float-chat .body, .float-chat .feedchat { display: flex; flex-direction: column }
+.float-chat :is(.agent.small, .feedchat) form.compose {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center;
+  gap: 0 14px; margin: 0; padding: 6px 16px; min-height: 40px;
+  border-radius: 18px; border: 1px solid var(--line); box-shadow: var(--shadow);
+  background: var(--surface); color: var(--text);
+}
+.float-chat .compose > :is(.chat-attachments, .attachment-note, div:not(.r, .float-strength, .model-menu, .suggestions)) {
+  grid-column: 1 / -1; font-size: 12px;
+}
+.float-chat .compose .chat-attachments:not(:empty) { margin: 4px 0; padding: 0 }
+.float-chat .compose > .float-start { grid-area: 2 / 1; gap: 4px; margin-inline: -6px; color: inherit }
+.float-start button { display: grid; place-items: center; width: 24px; height: 26px; border-radius: 8px }
+.float-start button:hover { background: var(--menu-hover) }
+.float-chat.folded { padding: 10px 0 20px }
+.float-chat.folded > :not(.float-expand) { display: none }
+.float-expand {
+  display: grid; place-items: center; width: 36px; height: 36px; margin: auto;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 50%;
+  box-shadow: var(--shadow); touch-action: none;
+}
+.float-expand:active { cursor: grabbing }
+.float-chat .compose > :is(.draft, .fields) { grid-area: 2 / 2; min-width: 0; margin: 0 }
+.float-chat .compose .draft, .float-chat .compose .draft :is(textarea,input) {
+  font-size: 14px; line-height: 22px; font-weight: 600; border-radius: 0;
+  min-height: 22px; max-height: 110px; padding: 0; margin: 0; color: inherit;
+}
+.float-chat .compose .draft :is(input,textarea)::placeholder { color: var(--text); opacity: .94 }
+.float-chat .compose .float-controls { grid-area: 2 / 3; gap: 8px; color: inherit }
+.float-chat .float-model { font-size: 12px; font-weight: 600; gap: 5px; line-height: 22px; max-width: 34vw }
+.float-model .cut { min-width: 0 }
+.float-chat .float-strength .powered { color: #ffbf00 }
+.float-chat .float-handle, .float-chat .float-resize {
+  position: absolute; height: 12px; opacity: 0; transition: opacity .12s; touch-action: none;
+}
+.float-chat .float-handle { bottom: 10px; left: calc(50% - 24px); width: 48px; cursor: grab }
+.float-chat .float-handle:active { cursor: grabbing }
+.float-chat .float-resize { top: 5px; inset-inline: 10%; cursor: ns-resize }
+.float-chat:hover .float-handle, .float-chat .float-resize:is(:hover,:active) { opacity: 1 }
+.float-resize::before, .float-handle::before { display: block; content: ''; background: light-dark(#8a96ab,#d8dee9); margin: auto; width: 32px; height: 4px; border-radius: 3px }
+.float-chat .float-strength, .float-chat .model-menu.float-models,
+.float-chat .history.reader, .float-chat .temporary {
+  --paper: var(--raised); border-radius: 12px; background: var(--raised); color: var(--text);
+  box-shadow: var(--shadow); border: 1px solid var(--line);
+}
+.float-chat .float-strength, .float-chat .model-menu.float-models {
+  position: absolute; inset: auto 12px 100% auto; width: min(331px, 100% - 24px);
+  margin: 0; padding: 8px; font-size: 13px; z-index: 2;
+}
+.float-chat:has(.float-models) { padding-top: calc(min(195px, var(--panel)) + 14px) }
+.float-chat:has(.float-strength) { padding-top: 120px }
+.float-chat:has(.suggestions:popover-open, dialog[open]) { padding-top: min(326px, var(--room)) }
+.float-chat[data-sheet=chat]:has(.suggestions:popover-open, dialog[open]) { padding-top: max(12px, min(326px, var(--room)) - var(--chat-height)) }
+.float-chat .model-menu.float-models { height: min(195px, var(--panel)); display: block; overflow: hidden }
+.float-chat .float-models .columns { height: 100% }
+.float-chat .float-models .column { max-height: 100%; flex: 1 }
+.float-chat .float-models .heading { background: var(--raised); padding: 2px 6px 4px; color: inherit; line-height: 15px }
+.float-chat .float-models .providers:has(+ .models) { width: 29px; flex: none; border-color: var(--line) }
+.float-chat .float-models .providers:has(+ .models) .option {
+  position: relative; justify-content: center; padding: 0; font-size: 0; min-height: 28px; margin-bottom: 2px;
+}
+.float-chat .float-models .providers .option[aria-pressed=true]::before {
+  content: ''; position: absolute; left: -5px; width: 2px; background: currentColor; height: 20px; border-radius: 2px;
+}
+.float-chat .float-models .providers .option[aria-pressed=true] { color: inherit; background: transparent; box-shadow: inset 0 0 0 1px #7294b8 }
+.float-chat .float-models .models .option { text-align: left; line-height: 16px; height: 39px; color: inherit; font-size: 12px }
+.float-chat .float-models .models button.option:not(:hover) { background: transparent }
+.float-chat .float-models .models .option:focus-visible { outline-offset: -2px }
+.float-chat .float-models .option small { display: block; color: inherit; font-size: 12px }
+.float-chat .float-models .models button.option { padding-block: 3px }
+.float-chat .float-models .models [aria-pressed=true] svg { color: #45c990 }
+.float-chat .float-strength { width: min(271px, 100% - 24px); text-align: center; padding: 14px 15px; line-height: 1.4 }
+.float-strength .r button { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 8px }
+.float-strength .r button:first-child { border: 1px solid #6787ac }
+.float-strength strong { font-size: 15px; color: light-dark(#2964be, #79beff) }
+.float-chat .float-strength small { display: block; font-size: 11px; color: inherit }
+.float-chat .compose .float-strength input[type=range] {
+  display: block; appearance: none; cursor: pointer; width: calc(100% - 10px); height: 27px;
+  margin: 11px auto 4px; padding: 0; border-radius: 20px; border: 0;
+  background: linear-gradient(to right,#1584ff var(--progress),transparent var(--progress)), #939bac40 !important;
+}
+.float-strength input::-webkit-slider-runnable-track {
+  margin-inline: 0;
+  background: radial-gradient(circle,#ffffff70 1.5px,transparent 2px) center / calc(100% / var(--steps)) 100%;
+}
+.float-strength input::-webkit-slider-thumb {
+  appearance: none; width: 30px; height: 30px; background: white; border-radius: 50%; box-shadow: 0 3px 8px #0004;
+}
+.float-chat .history.reader, .float-chat .temporary {
+  max-height: var(--panel); height: auto; margin-bottom: 6px; padding: 0; overflow: hidden;
+}
+.float-chat .history.reader div.search {
+  height: 47px; flex: none; border: 0; border-radius: 0; padding: 0 14px 0 20px;
+  border-bottom: 1px solid var(--line) !important; background: none; color: inherit;
+}
+.float-chat .history .search input { font-size: 13px; color: inherit; border-radius: 0 }
+.float-chat .history .search input::placeholder { color: inherit }
+.float-chat .history.reader .scroll { flex: 1 1 auto }
+.float-chat .history.reader .group { padding: 8px 24px 8px 13px; color: inherit; font-weight: 600 }
+.float-chat .history.reader .scroll .topic {
+  height: 50px; padding: 0 13px; margin: 0; gap: 12px; border-bottom: 1px solid var(--line); border-radius: 0;
+  background: transparent; color: var(--text);
+}
+.float-chat .history.reader .scroll .topic:is(:hover,:focus-within) { background: #8993a328 }
+.float-chat .history .topic:not(:hover, :focus-within) > button:not(.title) { opacity: 0 }
+.float-chat .history.reader .title { padding: 0; gap: 10px; color: inherit; font-size: 13px }
+.float-chat .history .title small { display: block; font-size: 11px }
+.float-chat .float-preview {
+  display: block; width: 90%; margin: 0 auto; height: 30px; padding: 4px 12px;
+  background: var(--surface); color: inherit; text-align: left; font-size: 13px;
+  border: 1px solid var(--line); border-bottom: 0; border-radius: 12px 12px 0 0;
+}
+.float-chat:not([data-sheet=chat]) :is(.thread,[role=log]) { display: none }
+.float-chat[data-sheet=chat] :is(.thread,[role=log]) {
+  height: var(--chat-height); flex: none; margin: 0 5%; padding: 16px 56px 18px 14px;
+  background: var(--surface); box-shadow: var(--shadow); border: 1px solid var(--line);
+  border-bottom: none; border-radius: 12px 12px 0 0; color: inherit;
+}
+.float-chat .thread .message { font-size: 16px; line-height: 1.6 }
+.float-chat .thread .message > .reply, .float-chat [role=log] section > strong { display: none }
+.float-chat :is(.chat,.feedchat) .chat-question {
+  background: light-dark(#e9edf6,#20242d); color: inherit; padding: 12px 14px;
+  margin: 10px 0 12px auto; border-radius: 9px; max-width: 95%;
+}
+.turn-nav {
+  position: absolute; top: 12px; right: calc(5% + 35px); height: var(--chat-height);
+  display: flex; flex-direction: column; align-items: center;
+  gap: clamp(2px, var(--chat-height) / 10 - 10px, 5px); padding: min(var(--chat-height) / 30, 8px) 0;
+}
+.turn-steps {
+  display: grid; grid-template-rows: repeat(5, minmax(16px, 32px)); gap: inherit;
+  margin-block: auto; padding-inline: 2px; overflow-y: auto; scrollbar-width: none;
+}
+.turn-steps > button, .float-chat .directory {
+  border: 1px solid var(--line); background: var(--surface); border-radius: 13px;
+}
+.turn-nav .float-pin, .turn-steps > button { width: 32px; display: grid; place-items: center }
+.turn-nav .float-pin { height: min(var(--chat-height) / 6, 28px); border-radius: 10px }
+.turn-nav .float-pin:hover { background: var(--menu-hover) }
+.turn-nav .float-pin[aria-pressed=true] { background: var(--raised); color: light-dark(#2964be, #91c8ff) }
+.turn-steps > button { outline-offset: -2px }
+.turn-steps > button svg { width: 17px; height: min(100%, 17px) }
+.turn-steps > button[aria-expanded=true] { background: var(--raised); outline: 2px solid #638ab5 }
+.float-chat:has(.suggestions:popover-open) .turn-nav { display: none }
+.float-chat .temporary { padding: 16px; overflow: auto }
+.float-chat .directory {
+  position: absolute; right: 40px; top: 50%; transform: translateY(-50%);
+  padding: 10px; width: min(260px, 100vw - 124px); max-height: min(290px, var(--chat-height));
+  box-shadow: var(--shadow); text-align: left; font-size: 13px;
+}
+.directory strong { padding: 4px }
+.float-chat :is(.directory,.temporary) button.cut { display: block; width: 100%; text-align: left; padding: 6px 4px }
+@media (max-width: 520px) {
+  .float-chat[data-sheet=chat] :is(.thread,[role=log]) { margin-inline: 0 }
+  .float-chat .turn-nav { right: 37px }
+  .float-chat .float-model { max-width: 32vw }
+  .float-chat .float-model span + span { display: none }
+}

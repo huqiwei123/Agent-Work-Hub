@@ -68,8 +68,12 @@ const tabs = computed<Tab[]>(() => {
   if (app.value?.assistant) result.push('assistant')
   return result
 })
-defineExpose({ hasTabs: computed(() => tabs.value.length > 0) })
+defineExpose({ hasTabs: computed(() => tabs.value.length > 0), toggle })
 const selected = reactive<Record<string, Tab>>({})
+function toggle() {
+  if (s.floatingAssistant) selected[s.active] = 'assistant'
+  s.rightOpen = !s.rightOpen
+}
 const current = computed(() => tabs.value.includes(selected[s.active]) ? selected[s.active] : tabs.value[0])
 
 const drawer = shallowRef<HTMLElement>()

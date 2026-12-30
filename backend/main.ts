@@ -189,7 +189,10 @@ async function start() {
     feed.reset()
     void request('cancelAll').catch(() => {}).finally(() => setTimeout(() => service.kill(), 600))
   })
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  win.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    if (url !== 'about:blank' || frameName !== 'awh-assistant') return { action: 'deny' }
+    return { action: 'allow', createWindow: options => views.createAssistant(options) }
+  })
   win.webContents.on('will-navigate', (e) => {
     if (!devURL || e.url !== new URL(devURL).href) e.preventDefault()
   })
@@ -197,6 +200,7 @@ async function start() {
   win.webContents.on('did-start-navigation', (event) => {
     if (!event.isMainFrame || event.isSameDocument) return
     backup = undefined
+    views.closeAssistant()
     views.tabDrag(false)
     feed.reset()
     connections.reset()
@@ -329,6 +333,8 @@ async function start() {
         return
       case 'place':
         return views.place(id, data, value)
+      case 'floatingAssistant':
+        return views.placeAssistant(id, data, value)
       case 'tabDrag':
         return views.tabDrag(id === true)
       case 'splitPreview':

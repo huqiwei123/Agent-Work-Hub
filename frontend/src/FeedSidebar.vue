@@ -18,7 +18,7 @@ import { referenceToken } from './noteReferences'
 import ConfirmDialog from './ConfirmDialog.vue'
 import AssistantBadge from './AssistantBadge.vue'
 
-defineProps<{ tab: string }>()
+defineProps<{ tab: string; floating?: boolean }>()
 const s = useHub()
 const a = computed(() => s.feed.preview?.author)
 const input = toRef(s.feed, 'draft')
@@ -115,7 +115,7 @@ async function send() {
   </section>
   <section v-else class="feedchat" v-on="drops?.events ?? {}">
     <ConfirmDialog ref="confirmation" />
-    <div class="r fields">
+    <div v-if="!floating" class="r fields">
         <button class="sm" :disabled="s.feed.working || dictating || attaching || drops?.busy" @click="s.feed.conversation = []">
         <I name="edit" :size="15" />新对话
       </button>
@@ -148,9 +148,9 @@ async function send() {
         </button>
       </section>
     </div>
-    <small v-if="!s.feed.model?.id" class="muted">请先在「设置 → 模型连接」中配置模型。</small>
+    <small v-if="!floating && !s.feed.model?.id" class="muted">请先在「设置 → 模型连接」中配置模型。</small>
     <form class="compose" @submit.prevent="send">
-      <ComposerMenu v-if="token && !dictating" ref="menu" :key="token[0]" source="x-feed" :files="files" assistants-only :token="token" @choose="choose" @dismiss="token = undefined" />
+      <ComposerMenu v-if="token && !dictating" ref="menu" :key="token[0]" source="x-feed" :files="files" :assistants-only="!floating" :token="token" @choose="choose" @dismiss="token = undefined" />
       <ChatAttachments ref="drops" v-model="attachments" @ready="field?.focus()">
         <span v-for="file in files" :key="file.id" class="chat-reference" :title="file.path">
           <I name="file" :size="15" /><span class="cut">{{ file.path }}</span>
@@ -158,17 +158,18 @@ async function send() {
             @click="files = files.filter(f => f !== file)"><I name="close" :size="14" /></button>
         </span>
       </ChatAttachments>
+      <slot name="floating-tools" />
       <div class="r fields">
         <ComposerText v-show="!dictating" draft single-line class="sp" :text="input" source="x-feed">
-          <input ref="field" @input="change" @keydown="menu?.handleKey($event)" @blur="token = undefined" @click="token = undefined"
-            aria-autocomplete="list" :aria-controls="menu?.id" :aria-activedescendant="menu?.activeId" v-model="input" :readonly="attaching" placeholder="继续提问，$ 引用文件" aria-label="继续提问" />
+          <input ref="field" @input="change" @keydown="menu?.handleKey($event)" @blur="menu?.leave($event)" @click="token = undefined"
+            aria-autocomplete="list" :aria-controls="menu?.id" :aria-activedescendant="menu?.activeId" v-model="input" :readonly="attaching" :placeholder="floating ? '提出问题、@ 提及文件' : '继续提问，$ 引用文件'" aria-label="继续提问" />
         </ComposerText>
-        <VoiceInput v-if="!s.feed.working && !attaching" v-model="dictating" :field="field" />
-        <button v-show="!dictating" class="btn primary" :disabled="!s.feed.model?.id || s.feed.working || attaching || drops?.busy || !chatInput(input, attachments)" title="发送">
+        <VoiceInput v-if="!floating && !s.feed.working && !attaching" v-model="dictating" :field="field" />
+        <button v-show="!dictating && !floating" class="btn primary" :disabled="!s.feed.model?.id || s.feed.working || attaching || drops?.busy || !chatInput(input, attachments)" title="发送">
           <I name="arrow" />
         </button>
       </div>
-      <div v-if="!dictating && s.feed.model?.id" class="r choices">
+      <div v-if="!floating && !dictating && s.feed.model?.id" class="r choices">
         <ModelPicker compact :session="{ connection: s.feed.model.id, model: s.feed.model.model, effort: s.feed.choice?.effort,
           fast: s.feed.choice ? s.feed.choice.fast : s.feed.model.defaultFast,
           running: s.feed.working, messages: s.feed.conversation }"

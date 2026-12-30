@@ -69,6 +69,10 @@ export class AppViews {
   entries = new Map<string, Entry>()
   private window: BrowserWindow
   private primary?: Pane
+  private assistant?: WebContentsView
+  private assistantHeight = 0
+  private assistantOffset = { x: 0, y: 0 }
+  private assistantFolded = false
   private secondary?: Pane
   private preview?: WebContentsView
   private dragging?: AbortController
@@ -84,7 +88,10 @@ export class AppViews {
       state => this.tell('browser', 'browser-state', state),
       login => void this.reviewLogin(login).catch(() => emit('error', '无法打开密码箱，未保存此次登录')),
       () => this.activatePane('browser'),
-      pages => emit('browser-pages', pages),
+      pages => {
+        this.placeAssistant()
+        emit('browser-pages', pages)
+      },
       (quote, open) => {
         const entry = this.entries.get('browser')
         if (!entry?.info.builtin || !entry.info.enabled || !entry.info.assistant || !entry.view.getVisible()) return
@@ -745,6 +752,58 @@ export class AppViews {
     if (this.secondary?.id !== id || this.reading || this.entries.get(id)?.window) return
     this.emit('pane-focus', id)
   }
+  // The host renders its existing chat into this same-origin, transparent child.
+  // Native app views remain live underneath, including their selection and tools.
+  createAssistant(options: Electron.BrowserWindowConstructorOptions) {
+    this.closeAssistant()
+    const view = new WebContentsView(options)
+    this.assistant = view
+    view.setBackgroundColor('#00000000')
+    view.setVisible(false)
+    const wc = view.webContents
+    wc.setWindowOpenHandler(() => ({ action: 'deny' }))
+    wc.on('will-navigate', e => e.preventDefault())
+    wc.once('destroyed', () => {
+      if (this.assistant === view) this.assistant = undefined
+    })
+    this.window.contentView.addChildView(view)
+    return wc
+  }
+  closeAssistant() {
+    if (!this.assistant) return
+    const view = this.assistant
+    this.assistant = undefined
+    this.assistantHeight = 0
+    this.window.contentView.removeChildView(view)
+    view.webContents.close()
+  }
+  placeAssistant(height = this.assistantHeight, offset = this.assistantOffset, folded = this.assistantFolded) {
+    const view = this.assistant
+    if (!view || ![height, offset?.x, offset?.y].every(Number.isFinite)) return
+    this.assistantHeight = height
+    this.assistantOffset = offset
+    this.assistantFolded = folded
+    const pane = this.primary
+    if (height <= 0 || this.reading || !pane || !this.entries.get(pane.id)?.info.assistant) {
+      view.setVisible(false)
+      return
+    }
+    const { x, y, width, height: available } = pane.rect
+    const scale = this.window.webContents.getZoomFactor()
+    const fullWidth = Math.min(width, Math.round(744 * scale))
+    const w = folded ? Math.min(width, Math.round(56 * scale)) : fullWidth
+    const h = Math.min(available, Math.ceil(height * scale))
+    const root = this.window.contentView
+    if (root.children.at(-1) !== view) root.addChildView(view)
+    if (view.webContents.getZoomFactor() !== scale) view.webContents.setZoomFactor(scale)
+    // Keep the compact button over the leftmost control; release the rest of the native hit area.
+    const origin = Math.round((width - fullWidth) / 2 + (folded ? 15 * scale : 0))
+    const left = Math.min(width - w, Math.max(0, origin + Math.round(offset.x)))
+    const top = Math.min(available - h, Math.max(0, available - h + Math.round(offset.y)))
+    view.setBounds({ x: x + left, y: y + top, width: w, height: h })
+    view.setVisible(true)
+    return { x: left - origin, y: top - (available - h) }
+  }
   place(id: string, rect?: Bounds, other?: Pane) {
     this.primary = rect ? { id, rect } : undefined
     this.secondary = rect ? other : undefined
@@ -759,6 +818,7 @@ export class AppViews {
       this.layout(entry, this.reading ? undefined : pane?.rect)
     }
     this.fitReader()
+    this.placeAssistant()
   }
   private layout(entry: Entry, rect?: Bounds) {
     const { view, info } = entry

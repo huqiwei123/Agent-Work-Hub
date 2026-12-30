@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
-import { Archive, ArchiveRestore, Pencil, Pin, PinOff, Trash2 } from 'lucide-vue-next'
+import { Archive, ArchiveRestore, MessageSquare, Pencil, Pin, PinOff, Plus, Trash2 } from 'lucide-vue-next'
 import { dayKey, offset } from '../../packages/shared/model'
 import I from '../../packages/ui/Icon.vue'
 import ConfirmDialog from './ConfirmDialog.vue'
@@ -8,7 +8,7 @@ import ChatTitleEditor from './ChatTitleEditor.vue'
 import { useHub } from './store'
 import { useAgent } from './agent'
 
-const props = defineProps<{ open: boolean; reader: boolean }>()
+const props = defineProps<{ open: boolean; reader: boolean; floating?: boolean }>()
 const emit = defineEmits<{ choose: []; rename: [] }>()
 const s = useHub()
 const a = useAgent()
@@ -26,6 +26,7 @@ const rows = computed(() => {
   const week = offset(s.today, -7)
   const result = []
   for (const row of a.list) {
+    if (props.floating && row.app !== s.active) continue
     if (!!row.archived !== archived.value) continue
     let match = ''
     if (term && !row.title.toLowerCase().includes(term)) {
@@ -42,7 +43,8 @@ const rows = computed(() => {
     const day = dayKey(date)
     const group = archived.value ? '已归档' : row.pinned ? '置顶' : day === s.today ? '今天'
       : day === yesterday ? '昨天' : day >= week ? '过去 7 天' : '更早'
-    const time = day >= yesterday ? date.toTimeString().slice(0, 5)
+    const time = props.floating ? (date.getMonth() + 1) + '月' + date.getDate() + '日'
+      : day >= yesterday ? date.toTimeString().slice(0, 5)
       : day >= week ? '周' + '日一二三四五六'[date.getDay()] : day.slice(5).replace('-', '/')
     result.push({ row, group, time, match })
   }
@@ -113,13 +115,18 @@ async function remove(row: Session) {
 <template>
   <aside v-if="open" class="history" :class="{ reader }" aria-label="会话列表">
     <button v-if="!reader" title="新对话" class="btn new" @click="choose()"><I name="edit" :size="17" />新建对话</button>
-    <label v-if="!reader || a.list.length" class="search">
-      <I name="search" :size="15" />
-      <input ref="search" v-model="filter" aria-label="搜索对话" placeholder="搜索对话" />
-    </label>
+    <component :is="floating ? 'div' : 'label'" v-if="!reader || a.list.length || floating" class="search">
+      <I v-if="!floating" name="search" :size="15" />
+      <input ref="search" v-model="filter" aria-label="搜索对话" :placeholder="floating ? '搜索会话' : '搜索对话'" />
+      <button v-if="floating" :title="archived ? '返回历史对话' : '已归档'" @click="toggleArchive"><Archive :size="15" /></button>
+    </component>
     <div class="scroll sp">
+      <template v-if="floating">
+        <div class="r group"><span class="sp">{{ s.activeApp?.name }}</span><button title="新对话" @click="choose()"><Plus :size="16" /></button></div>
+        <div class="group">{{ archived ? '已归档' : 'SESSIONS' }}</div>
+      </template>
       <template v-for="({ row, group, time, match }, index) in rows" :key="row.id">
-        <div v-if="group !== rows[index - 1]?.group" class="group r">
+        <div v-if="!floating && group !== rows[index - 1]?.group" class="group r">
           <Pin v-if="row.pinned" :size="13" />{{ group }}
         </div>
         <div
@@ -134,14 +141,25 @@ async function remove(row: Session) {
               class="r sp title"
               :title="row.title + ' · ' + a.modelLabel(row)"
               :aria-current="a.selected === row ? 'true' : undefined"
+              :disabled="floating && archived"
               @click="choose(row)"
             >
+              <component v-if="floating" :is="row.pinned ? Pin : MessageSquare" :size="16" />
               <span v-if="row.running" class="dot" aria-label="正在生成"></span>
               <span class="sp">
                 <span class="cut">{{ row.title }}</span>
-                <small v-if="reader || match" class="cut muted">{{ reader ? a.modelLabel(row) : match }}</small>
+                <small v-if="floating" class="cut">{{ match || time }}</small>
+                <small v-else-if="reader || match" class="cut muted">{{ reader ? a.modelLabel(row) : match }}</small>
               </span>
             </button>
+            <template v-if="floating">
+              <button v-if="!archived" :title="row.pinned ? '取消置顶' : '置顶'" @click="a.updateChat(row, { pinned: !row.pinned })">
+                <component :is="row.pinned ? PinOff : Pin" :size="14" />
+              </button>
+              <button :title="archived ? '取消归档' : '归档'" :disabled="!!row.running" @click="a.updateChat(row, { archived: !archived })">
+                <component :is="archived ? ArchiveRestore : Archive" :size="15" />
+              </button>
+            </template>
             <button
               v-if="reader"
               class="rename"

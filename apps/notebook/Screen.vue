@@ -142,6 +142,7 @@ const year = ref(new Date().getFullYear())
 const autoComplete = ref(false)
 const spellcheck = ref(false)
 const outlineRuler = ref(false)
+const floatingAssistant = ref(false)
 const defaultCover = ref('ink')
 const defaultFont = ref('')
 const defaultSize = ref(fontSizes.base)
@@ -162,6 +163,7 @@ onUnmounted(window.awh.listen(({ type, payload }) => {
     outlineRuler.value = payload.outlineRuler === true
   }
   if (type === 'notebook-settings') {
+    floatingAssistant.value = payload.floatingAssistant === true
     autoComplete.value = payload.autoComplete === true
     defaultCover.value = payload.cover ?? 'ink'
     defaultFont.value = payload.font
@@ -1372,7 +1374,7 @@ onWidget(({ action, id }) => {
 </script>
 
 <template>
-  <div class="notebook" :class="{ 'dragging-note': noteDrag, 'focus-mode': focusMode }" @dragend.capture="endNoteDrag"
+  <div class="notebook" :class="{ 'dragging-note': noteDrag, 'focus-mode': focusMode, 'floating-assistant': floatingAssistant }" @dragend.capture="endNoteDrag"
     @dragenter.capture="shortcutDrop" @dragover.capture="shortcutDrop" @drop.capture="stopDragAssist(); shortcutDrop($event)"
     @pointerdown.capture="begin">
     <div v-if="sidebar && !focusMode" class="shade" @click="sidebar = false"></div>

@@ -319,6 +319,10 @@ async function save(exit = false) {
                     role="switch"
                     v-model="d.general.assistant"
                 /></label>
+                <label class="setting">
+                  <span>悬浮对话框<small>在支持助手的应用中，收起右侧栏时显示，展开时隐藏。</small></span>
+                  <input type="checkbox" role="switch" aria-label="悬浮对话框" v-model="d.general.floatingAssistant" />
+                </label>
               </template>
               <template v-else-if="page === 'appearance'">
                 <h2>主题</h2>

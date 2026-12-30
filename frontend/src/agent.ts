@@ -152,7 +152,7 @@ export const useAgent = defineStore('agent', () => {
   const selected = computed(() => (s.activeApp ? (side[s.active] ?? page.value) : page.value))
   const sidebar = computed(() => {
     const app = s.activeApp
-    if (app?.assistant && s.rightOpen && !s.page && !s.modal && selected.value.app === app.id) return app
+    if (app?.assistant && (s.rightOpen || s.floatingAssistant) && !s.page && !s.modal && selected.value.app === app.id) return app
   })
   const connection = computed(() => s.connections.find((c) => c.id === selected.value.connection))
   const tools = computed(() => sidebar.value ? toolsForApp(sidebar.value) : [])
@@ -168,6 +168,10 @@ export const useAgent = defineStore('agent', () => {
   const scope = () => 'awh:conversation:' + s.root
   const snapshot = () => JSON.stringify([s.find('plan')?.hash, dayKey(), s.items.plan, s.habits])
   function enter(chat: Session) {
+    if (s.floatingAssistant && chat.app === s.active && !scoped(chat.app)) {
+      side[s.active] = chat
+      return
+    }
     if (scoped(chat.app)) {
       if (reader.value && chat.app === s.active && chat.article === reading.value?.id) {
         side[s.active] = chat

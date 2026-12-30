@@ -6,7 +6,7 @@ export const effortLabels = { none: '关闭', minimal: '极低', low: '低', med
 export type Effort = keyof typeof effortLabels
 export const apiEfforts: Effort[] = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh']
 export const claudeEfforts: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max']
-export type CliModel = { id: string; label: string; isDefault: boolean; efforts?: Effort[]; defaultEffort?: Effort; fast?: boolean }
+export type CliModel = { id: string; label: string; description?: string; isDefault: boolean; efforts?: Effort[]; defaultEffort?: Effort; fast?: boolean }
 export type CliSkill = { name: string; description: string }
 export type CodexProgram = { path: string; version: string; source: string }
 export function newConnection() {

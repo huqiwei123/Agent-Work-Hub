@@ -1,5 +1,12 @@
+<script lang="ts">
+import { ref } from 'vue'
+
+// Keep the toolbar state across notes and split panes in this window.
+const formatCollapsed = ref(false)
+</script>
+
 <script setup lang="ts">
-import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, shallowRef, toRaw, triggerRef, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, shallowReactive, shallowRef, toRaw, triggerRef, watch } from 'vue'
 import { Editor, Node, ResizableNodeView, type JSONContent } from '@tiptap/core'
 import { closeHistory } from '@tiptap/pm/history'
 import { NodeSelection, Plugin, type Transaction } from '@tiptap/pm/state'
@@ -9,7 +16,7 @@ import { TableKit } from '@tiptap/extension-table'
 import { DragHandle } from '@tiptap/extension-drag-handle'
 import {
   BetweenHorizontalEnd, BetweenHorizontalStart, BetweenVerticalEnd, BetweenVerticalStart, Columns3,
-  Captions, Link2, Paperclip, MessageSquarePlus, PanelTop, Rows3, Smile, Table2, TableCellsMerge, TableCellsSplit, Trash2,
+  Captions, ChevronsLeft, ChevronsRight, Link2, Paperclip, MessageSquarePlus, PanelTop, Rows3, Smile, Table2, TableCellsMerge, TableCellsSplit, Trash2,
 } from 'lucide-vue-next'
 import { mediaKey, type BoardReference, type NotebookOutline } from '../../packages/shared/creative'
 import BoardCard from './BoardCard.vue'
@@ -925,32 +932,40 @@ defineExpose({
     <BoardCard :board="previews.get(target.id)" :status="previewStatus" />
   </Teleport>
   <input ref="file" hidden type="file" accept="image/png,image/jpeg,image/webp" @change="choosePhoto" @cancel="pickedPhoto = undefined" />
-  <div v-if="editor" v-show="!note.readOnly && selected && (active || popupOpen)" class="format-bar r" role="toolbar" aria-label="格式" @mousedown.prevent>
-    <WritingAI v-if="!localEdition" ref="ai" :editor="editor" :automatic="autoComplete && !note.readOnly" :note="note" :notes="notes" @notify="emit('notify', $event)" />
-    <button title="插入块" class="blue" @click="toggleMenu"><I name="plus" :size="20" /></button>
-    <button title="添加批注" :disabled="!canAnnotate" @click="annotation?.open()"><MessageSquarePlus :size="18" /></button>
-    <i />
-    <button v-for="[key, name, icon] in marks" :key="key" :title="name" :aria-pressed="markActive(editor, key)"
-      @click="toggleFormat(editor, key)">
-      <span v-if="icon.length === 1" :class="key">{{ icon }}</span><I v-else :name="icon" />
+  <div v-if="editor" v-show="!note.readOnly && selected && (active || popupOpen)" class="format-bar"
+    role="toolbar" aria-label="格式" aria-orientation="vertical" @mousedown.prevent>
+    <button class="format-toggle" :title="formatCollapsed ? '展开格式工具条' : '收起格式工具条'"
+      :aria-expanded="!formatCollapsed" @click="formatCollapsed = !formatCollapsed">
+      <ChevronsLeft v-if="formatCollapsed" :size="17" />
+      <ChevronsRight v-else :size="17" />
     </button>
-    <i />
-    <Colors v-if="selected && !note.readOnly" :editor="editor" :in-table="!!cells || editor.isActive('table')"
-      :cell-selection="!!cells" :color="editor.getAttributes('textStyle').color" @popup="popupOpen = $event" />
-    <button title="网页链接" :aria-pressed="editor.isActive('link')" @click="apply('link')"><Link2 :size="18" /></button>
-    <button title="任务清单" :aria-pressed="editor.isActive('taskList')" @click="apply('task')"><I name="tasks" /></button>
-    <button title="插入表情" popovertarget="body-emoji"><Smile :size="18" /></button>
-    <button v-if="editor.isActive('table')" title="表格操作" popovertarget="table-actions" class="blue"><Table2 :size="18" /></button>
-    <button v-else title="插入表格" @click="apply('table')"><Table2 :size="18" /></button>
-    <button title="图片" @click="apply('image')"><I name="image" /></button>
-    <button v-if="editor.state.selection instanceof NodeSelection && editor.isActive('photo')" title="图片题注"
-      @click="rich?.open('photo', editor.state.selection.from)"><Captions :size="18" /></button>
-    <button v-if="!localEdition" title="附件" @click="apply('attachment')"><Paperclip :size="18" /></button>
-    <button title="链接文档" @click="apply('card')"><I name="cards" /></button>
-    <button v-if="!localEdition" title="引用白板" @click="apply('whiteboard')"><I name="board" /></button>
-    <i />
-    <button title="撤销" :disabled="!editor.can().undo()" @click="editor.chain().focus().undo().run()"><I name="undo" /></button>
-    <button title="重做" :disabled="!editor.can().redo()" @click="editor.chain().focus().redo().run()"><I name="redo" /></button>
+    <div v-show="!formatCollapsed" class="format-actions">
+      <WritingAI v-if="!localEdition" ref="ai" :editor="editor" :automatic="autoComplete && !note.readOnly" :note="note" :notes="notes" @notify="emit('notify', $event)" />
+      <button title="插入块" class="blue" @click="toggleMenu"><I name="plus" :size="20" /></button>
+      <button title="添加批注" :disabled="!canAnnotate" @click="annotation?.open()"><MessageSquarePlus :size="18" /></button>
+      <i />
+      <button v-for="[key, name, icon] in marks" :key="key" :title="name" :aria-pressed="markActive(editor, key)"
+        @click="toggleFormat(editor, key)">
+        <span v-if="icon.length === 1" :class="key">{{ icon }}</span><I v-else :name="icon" />
+      </button>
+      <i />
+      <Colors v-if="selected && !note.readOnly" :editor="editor" :in-table="!!cells || editor.isActive('table')"
+        :cell-selection="!!cells" :color="editor.getAttributes('textStyle').color" @popup="popupOpen = $event" />
+      <button title="网页链接" :aria-pressed="editor.isActive('link')" @click="apply('link')"><Link2 :size="18" /></button>
+      <button title="任务清单" :aria-pressed="editor.isActive('taskList')" @click="apply('task')"><I name="tasks" /></button>
+      <button title="插入表情" popovertarget="body-emoji"><Smile :size="18" /></button>
+      <button v-if="editor.isActive('table')" title="表格操作" popovertarget="table-actions" class="blue"><Table2 :size="18" /></button>
+      <button v-else title="插入表格" @click="apply('table')"><Table2 :size="18" /></button>
+      <button title="图片" @click="apply('image')"><I name="image" /></button>
+      <button v-if="editor.state.selection instanceof NodeSelection && editor.isActive('photo')" title="图片题注"
+        @click="rich?.open('photo', editor.state.selection.from)"><Captions :size="18" /></button>
+      <button v-if="!localEdition" title="附件" @click="apply('attachment')"><Paperclip :size="18" /></button>
+      <button title="链接文档" @click="apply('card')"><I name="cards" /></button>
+      <button v-if="!localEdition" title="引用白板" @click="apply('whiteboard')"><I name="board" /></button>
+      <i />
+      <button title="撤销" :disabled="!editor.can().undo()" @click="editor.chain().focus().undo().run()"><I name="undo" /></button>
+      <button title="重做" :disabled="!editor.can().redo()" @click="editor.chain().focus().redo().run()"><I name="redo" /></button>
+    </div>
   </div>
   <EmojiPicker v-if="selected && editor && !note.readOnly" id="body-emoji" ref="emojiPicker" :editor="editor"
     :inline="localEdition || encrypted" :note="note" @beforetoggle="popupOpen = $event.newState === 'open'" @pick="insertEmoji" />
