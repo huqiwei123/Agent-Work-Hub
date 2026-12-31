@@ -22,6 +22,11 @@ test('封面使用用户指定的模型，OpenAI 对话模型要求生图工具�
   assert.equal(direct.body.model, 'gpt-image-2')
   assert.equal(direct.body.n, 1)
   assert.ok(direct.body.prompt.includes(excerpt))
+  const square = imageRequest(config, excerpt, '画一张贴图', true)
+  assert.equal(square.body.tools[0].size, '1024x1024')
+  const sheet = imageRequest({ ...config, model: 'gpt-image-2' }, excerpt, '绘制九帧分镜', true)
+  assert.equal(sheet.body.size, '1024x1024')
+  assert.match(sheet.body.prompt, /绘制九帧分镜/)
 })
 
 test('只使用生图结果的原始图片，不执行代码或接受任意路径', async () => {

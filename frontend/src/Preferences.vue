@@ -291,7 +291,7 @@ async function save(exit = false) {
                 <label class="setting"
                   >启动时打开<select v-model="d.general.startup">
                     <option>工作台首页</option>
-                    <option>上次打开的标签页</option>
+                    <option value="上次打开的标签页">恢复上次的标签页和分屏布局</option>
                     <option>应用市场</option>
                   </select></label
                 >

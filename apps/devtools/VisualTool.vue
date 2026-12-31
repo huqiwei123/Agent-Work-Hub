@@ -4,11 +4,13 @@ import { Copy, Download, FileImage, Link, Unlink } from 'lucide-vue-next'
 import QRCode from 'qrcode'
 import { copyText, exportAs, fail, messageOf, pickFiles } from '../../packages/sdk/desk'
 import { canvasBlob, dataUrl, imageTypes } from '../../packages/sdk/images'
+import PhotoViewer from '../../packages/ui/PhotoViewer.vue'
 
-const { qr } = defineProps<{ qr: boolean }>()
+const { qr, file: incoming } = defineProps<{ qr: boolean; file?: File }>()
 const input = defineModel<string>({ required: true })
 const source = shallowRef<ImageBitmap>()
 const name = ref('')
+const viewing = ref(false)
 const width = ref(0)
 const height = ref(0)
 const size = ref(0)
@@ -24,11 +26,14 @@ const mime = computed(() => qr ? 'image/png' : 'image/' + format.value)
 const suffix = computed(() => qr ? 'png' : format.value)
 const human = (n: number) => n > 1048576 ? (n / 1048576).toFixed(2) + ' MB' : (n / 1024).toFixed(1) + ' KB'
 let generation = 0
+let selection = 0
 async function select(file?: File) {
   if (!file) return
+  const token = ++selection
   try {
-    if (!imageTypes.split(',').includes(file.type) || file.size > 32 * 1024 * 1024) throw Error('请选择 32 MB 以内的静态图片')
+    if ((!imageTypes.split(',').includes(file.type) && file.type !== 'image/bmp') || file.size > 32 * 1024 * 1024) throw Error('请选择 32 MB 以内的静态图片')
     const bitmap = await createImageBitmap(file)
+    if (token !== selection) return bitmap.close()
     source.value?.close()
     source.value = bitmap
     name.value = file.name
@@ -81,7 +86,8 @@ async function save() {
   await exportAs((qr ? '二维码' : name.value.replace(/\.[^.]+$/,'') + '-转换') + '.' + suffix.value,
     new Uint8Array(await result.value.blob.arrayBuffer()))
 }
-onUnmounted(() => source.value?.close())
+watch(() => incoming, file => select(file), { immediate: true })
+onUnmounted(() => { selection++; source.value?.close() })
 </script>
 
 <template>
@@ -117,7 +123,11 @@ onUnmounted(() => source.value?.close())
     </section>
     <section class="tile preview">
       <p v-if="error" class="warn">{{ error }}</p>
-      <template v-else-if="result"><img :src="result.url" alt="处理结果" /><small class="subtle">{{ human(result.blob.size) }}</small></template>
+      <template v-else-if="result">
+        <button type="button" title="预览图片" style="cursor:zoom-in" @click="viewing = true"><img :src="result.url" alt="处理结果" /></button>
+        <small class="subtle">{{ human(result.blob.size) }}</small>
+        <PhotoViewer v-if="viewing" :items="[{ src: result.url, name: name || '处理结果' }]" :start="0" @close="viewing = false" />
+      </template>
       <div v-else class="blank-slate"><FileImage /><p>{{ qr ? '等待输入内容' : '拖入图片，预览处理结果' }}</p></div>
     </section>
   </div>

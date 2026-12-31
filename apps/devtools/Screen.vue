@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { usePageHistory } from '../../packages/sdk/navigation'
 import { onWidget } from '../../packages/sdk/widget'
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, shallowRef } from 'vue'
 import { ArrowLeft, Bookmark, ChevronRight, Cpu, Grid2X2, History, LockKeyhole, Search, Trash2, Wrench, X } from 'lucide-vue-next'
 import Desk from '../../packages/ui/Desk.vue'
-import { editingText } from '../../packages/sdk/desk'
+import { onDocument } from '../../packages/sdk/openDocument'
+import { devTool } from '../../packages/shared/office'
+import { confirmAction, editingText } from '../../packages/sdk/desk'
 import { catalog, detect, groups, toolFor, type Preferences, type ToolId } from './catalog'
 import Transformer from './Transformer.vue'
 import TextView from './TextView.vue'
@@ -52,6 +54,28 @@ function pick(id: ToolId, value?: string) {
   active.value = id
   data.recent = [id, ...data.recent.filter(k => k !== id)].slice(0,15)
 }
+const image = shallowRef<File>()
+const opened = reactive(new Map<ToolId, { name: string; text: string }>())
+onDocument('devtools', async ({ name, bytes }, current) => {
+  const tool = devTool(name)
+  if (!tool) throw Error('没有适用的工具')
+  if (tool === 'image') {
+    const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase()
+    image.value = new File([bytes.slice()], name, { type: 'image/' + (ext === 'jpg' ? 'jpeg' : ext) })
+  } else {
+    if (bytes.length > 3 * 1024 ** 2) throw Error('请选择 3 MiB 以内的文本文件')
+    let text: string
+    try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes) }
+    catch { throw Error('请使用 UTF-8 文本文件') }
+    if (text.includes('\0')) throw Error('文件包含二进制内容')
+    if (values[tool] && values[tool] !== opened.get(tool)?.text && values[tool] !== text) {
+      if (!await confirmAction('替换当前输入', '打开「' + name + '」会替换' + toolFor(tool).title + '中的输入。', '打开') || !current()) return
+    }
+    opened.set(tool, { name, text })
+    values[tool] = text
+  }
+  pick(tool)
+})
 function favorite(id: ToolId) {
   data.favorites = data.favorites.includes(id) ? data.favorites.filter(k => k !== id) : [...data.favorites, id]
 }
@@ -99,7 +123,7 @@ onWidget(({ id }) => {
       <template v-if="current">
         <button class="icon-btn" title="返回工具列表" @click="active = undefined"><ArrowLeft /></button>
         <component :is="current.icon" :style="{ color: colors[current.index] }" />
-        <h1>{{ current.title }}</h1><span class="grow" />
+        <h1>{{ current.title }}</h1><small v-if="opened.has(current.id)" class="cut subtle">{{ opened.get(current.id)?.name }}</small><span class="grow" />
         <button class="icon-btn" :aria-pressed="data.favorites.includes(current.id)" title="固定到常用" @click="favorite(current.id)">
           <Bookmark :fill="data.favorites.includes(current.id) ? 'currentColor' : 'none'" />
         </button>
@@ -113,7 +137,7 @@ onWidget(({ id }) => {
     </template>
     <div v-if="active" :key="active" class="tool-work scroll stack grow">
       <TextView v-if="active === 'markdown' || active === 'diff'" v-model="input" v-model:second="second" :markdown="active === 'markdown'" />
-      <VisualTool v-else-if="active === 'qr' || active === 'image'" v-model="input" :qr="active === 'qr'" />
+      <VisualTool v-else-if="active === 'qr' || active === 'image'" v-model="input" :qr="active === 'qr'" :file="active === 'image' ? image : undefined" />
       <RegexTool v-else-if="active === 'regex'" v-model="input" />
       <TimeTool v-else-if="active === 'date'" v-model="input" />
       <HashTool v-else-if="active === 'hash'" v-model="input" />

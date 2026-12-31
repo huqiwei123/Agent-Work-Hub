@@ -2,14 +2,54 @@ import { safeStorage } from 'electron'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { apiModels, endpoint, providerName, type Connection } from '../packages/shared/agent'
+import { featureConnection, featureKeys, features, updateFeature, type Feature, type FeatureChoice, type FeatureModels } from '../packages/shared/featureModels'
 
 type Stored = Connection & { encrypted?: string }
 export class Connections {
   private file: string
   private rows: Stored[]
+  private featureFile: string
+  private choices: FeatureModels
   constructor(device: string) {
     this.file = join(device, 'model-connections.json')
     this.rows = existsSync(this.file) ? JSON.parse(readFileSync(this.file, 'utf8')) : []
+    this.featureFile = join(device, 'feature-models.json')
+    this.choices = existsSync(this.featureFile) ? JSON.parse(readFileSync(this.featureFile, 'utf8')) : {}
+  }
+  get featureModels() {
+    return this.choices
+  }
+  notebookModelLabels() {
+    const rows = this.list()
+    const labels: Partial<Record<Feature, string>> = {}
+    for (const key of featureKeys) {
+      if (features[key].app !== 'notebook') continue
+      const c = featureConnection(rows, this.choices, key)
+      labels[key] = c ? c.name + ' · ' + (c.model || '自动选择') : this.choices[key] ? '模型已失效' : '未配置模型'
+    }
+    return labels
+  }
+  private rememberedChoices(choices: FeatureModels) {
+    const disk = { ...choices }
+    for (const key of featureKeys) {
+      if (this.rows.some(row => !row.remember && row.id === disk[key]?.connection)) delete disk[key]
+    }
+    return disk
+  }
+  saveFeatureModel(feature: Feature, choice: FeatureChoice | null) {
+    const next = updateFeature(this.list(), this.choices, feature, choice)
+    writeFileSync(this.featureFile + '.tmp', JSON.stringify(this.rememberedChoices(next)), { mode: 0o600 })
+    renameSync(this.featureFile + '.tmp', this.featureFile)
+    this.choices = next
+    return next
+  }
+  forFeature(feature: Feature) {
+    const selected = featureConnection(this.list(), this.choices, feature)
+    if (!selected) {
+      if (!this.choices[feature]) throw Error('请先在设置中添加智能体模型连接。')
+      throw Error('「' + features[feature].label + '」的连接或模型已失效，请在「设置 → 模型连接 → 功能默认模型」中重新选择。')
+    }
+    return { ...this.resolve(selected.id), model: selected.model }
   }
   list() {
     return this.rows.map(({ encrypted, ...row }, i) => ({
@@ -20,6 +60,7 @@ export class Connections {
     }))
   }
   reset() {
+    this.choices = this.rememberedChoices(this.choices)
     this.rows = this.rows.filter((r) => r.remember).map((r) => ({ ...r, key: '' }))
   }
   resolve(input: string | Connection) {

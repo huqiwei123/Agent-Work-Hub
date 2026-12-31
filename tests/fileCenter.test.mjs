@@ -31,24 +31,110 @@ function setup(t) {
   return { root, write, open, library: open() }
 }
 
+test('内部文件按工作空间分层，移动和重命名文件夹不影响旧引用', async t => {
+  const { library, write, open, root } = setup(t)
+  const { added: [old] } = await library.upload([write('资料.txt', '正文')])
+  const ref = { id: old.id, path: old.name, version: (await library.preview(old.id)).version, start: 0, end: 2 }
+  const projects = library.saveDirectory('', '项目', '')
+  const draft = library.saveDirectory('', '草稿', projects.id)
+  const other = library.saveDirectory('', '草稿', '')
+  assert.throws(() => library.saveDirectory('', ' 草稿 ', projects.id), /同名/)
+  assert.throws(() => library.saveDirectory('', '../外部', ''), /有效/)
+  assert.throws(() => library.saveDirectory('', '资料', 'local:bad'), /有效/)
+  assert.throws(() => library.saveDirectory(projects.id, '项目', draft.id), /子文件夹/)
+  assert.throws(() => library.saveDirectory(other.id, '草稿', projects.id), /同名/)
+  assert.throws(() => library.removeDirectory(projects.id), /不为空/)
+  library.moveFile(old.id, draft.id)
+  const { added: [file] } = await library.upload([write('新建.txt', '上传')], draft.id)
+  assert.throws(() => library.removeDirectory(draft.id), /不为空/)
+  library.saveDirectory(draft.id, '定稿', other.id)
+  const again = open()
+  assert.equal(again.directories().find(f => f.id === draft.id).parent, other.id)
+  assert.equal(again.directories().find(f => f.id === draft.id).name, '定稿')
+  assert.equal(again.list().filter(f => f.directory === draft.id).length, 2)
+  assert.deepEqual(open(join(root, '独立')).directories(), [])
+  const { text } = await again.attach('问题', [ref], false)
+  assert.match(text, /正文/)
+  assert.doesNotMatch(text, /草稿|定稿/)
+  again.moveFile(old.id, '')
+  again.delete(file.id)
+  again.removeDirectory(draft.id)
+  assert.equal(again.list()[0].directory, undefined)
+  assert.throws(() => again.moveFile(old.id, draft.id), /有效/)
+  assert.equal((await again.preview(old.id)).version, ref.version)
+})
+
+test('本机目录保留原有层级、空文件夹和同名子目录，不能成为整理或上传目标', async t => {
+  const { library, root, write } = setup(t)
+  const dir = join(root, '外部')
+  mkdirSync(join(dir, '空文件夹'), { recursive: true })
+  for (const group of ['产品', '运营']) {
+    mkdirSync(join(dir, group, '计划'), { recursive: true })
+    write('外部/' + group + '/计划/安排.md', group)
+  }
+  const rootId = 'local:' + library.folders.link(dir)
+  const { directories, files } = await library.folders.list(true)
+  assert.equal(directories.length, 6)
+  assert.equal(directories.find(d => d.name === '空文件夹').parent, rootId)
+  for (const file of files) {
+    const parent = directories.find(d => d.id === file.directory)
+    const group = directories.find(d => d.id === parent.parent)
+    assert.equal(parent.name, '计划')
+    assert.equal(group.parent, rootId)
+    assert.equal(group.name, (await library.preview(file.id)).text)
+    assert.throws(() => library.moveFile(file.id, ''), /标识/)
+    assert.throws(() => library.saveDirectory(parent.id, '改名', ''), /有效/)
+    assert.throws(() => library.removeDirectory(parent.id), /有效/)
+    await assert.rejects(library.upload([write('文件.md', '上传')], parent.id), /有效/)
+  }
+  assert.deepEqual(library.list(), [])
+})
+
 test('办公应用仅能按 ID 读取对应格式的文件中心副本和有效的关联文件', async t => {
   const { library, root, write } = setup(t)
-  const { added: [word, excel, text] } = await library.upload([
-    write('文档.DOCX', 'word'), write('表格.xlsx', 'excel'), write('普通.txt', 'plain'),
+  const { added: [word, excel, text, legacy] } = await library.upload([
+    write('文档.DOCX', 'word'), write('表格.xlsx', 'excel'), write('普通.txt', 'plain'), write('旧文档.DOC', 'legacy'),
   ])
   assert.equal(new TextDecoder().decode((await library.office(word.id, 'word')).bytes), 'word')
+  assert.equal((await library.office(legacy.id, 'word')).name, '旧文档.DOC')
+  await assert.rejects(library.office(legacy.id, 'excel'), /该格式/)
   assert.equal((await library.office(excel.id, 'excel')).name, '表格.xlsx')
   await assert.rejects(library.office(word.id, 'excel'), /该格式/)
   await assert.rejects(library.office(excel.id, 'word'), /该格式/)
-  await assert.rejects(library.office(text.id, 'word'), /该格式/)
+  assert.equal((await library.office(text.id, 'word')).name, '普通.txt')
+  await assert.rejects(library.office(text.id, 'devtools'), /该格式/)
   await assert.rejects(library.office(text.id, undefined), /该格式/)
   const folder = join(root, '导入数据')
   mkdirSync(folder)
   write('导入数据/预算.csv', '数量,名称')
+  write('导入数据/说明.doc', 'doc')
   library.folders.link(folder)
-  const { files: [csv] } = await library.folders.list()
+  const { files } = await library.folders.list(true)
+  const csv = files.find(f => f.name.endsWith('.csv'))
+  const doc = files.find(f => f.name.endsWith('.doc'))
+  assert.equal((await library.office(doc.id, 'word')).name, '说明.doc')
   assert.equal((await library.office(csv.id, 'excel')).name, '预算.csv')
   await assert.rejects(library.office(csv.id, 'word'), /该格式/)
+})
+
+test('文件分发复核目标应用，关联目录仅在文件中心列出不能引用的导图与白板', async t => {
+  const { library, root, write } = setup(t)
+  const dir = join(root, '图表')
+  mkdirSync(dir)
+  for (const name of ['图.XMind', '稿.excalidraw', '日志.md', '图.png', '无关.bin'])
+    write('图表/' + name, name)
+  const folder = library.folders.link(dir)
+  const { files } = await library.folders.list(true)
+  assert.equal(files.length, 4)
+  assert.equal((await library.folders.list()).files.length, 2)
+  for (const [name, app] of [['图.XMind','xmind'],['稿.excalidraw','whiteboard'],['日志.md','devtools'],['图.png','image-editor']]) {
+    const { id } = files.find(f => f.name === name)
+    assert.equal((await library.office(id, app)).name, name)
+    await assert.rejects(library.office(id, 'excel'), /该格式/)
+    await assert.rejects(library.office(id, 'notebook'), /该格式/)
+  }
+  library.folders.unlink(folder)
+  await assert.rejects(library.office(files.find(f => f.name === '图.XMind').id, 'xmind'), /取消关联/)
 })
 
 test('关联目录按设备和工作空间保存，仅按需读取原件，复制、同步与修改接口不可用', async t => {
@@ -116,6 +202,54 @@ test('关联目录拒绝内部文件、链接、越界标识和失效路径，�
   assert.match((await library.folders.list()).folders[0].warning, /不可用/)
   library.folders.unlink(id)
   assert.deepEqual((await library.folders.list()).folders, [])
+})
+
+test('播放超过文档上限的视频只读所需分块，拒绝伪装、越界、删除和变更', async t => {
+  const { library, write } = setup(t)
+  const mib = 1024 ** 2
+  const bytes = Buffer.alloc(33 * mib + 11, 7)
+  bytes.write('ftypisom', 4)
+  bytes.fill(81, 33 * mib)
+  const { added: [movie, fake, empty, text] } = await library.upload([
+    write('样片.MP4', bytes), write('损坏.webm', 'private'), write('空.mov', ''), write('内容.txt', bytes.subarray(0, 12)),
+  ])
+  const { version } = await library.videoInfo(movie.id)
+  assert.equal(library.syncFile(movie.id), undefined)
+  await assert.rejects(library.videoInfo(fake.id), /格式/)
+  await assert.rejects(library.videoInfo(empty.id), /为空/)
+  await assert.rejects(library.videoInfo(text.id), /支持的视频/)
+  await assert.rejects(library.office(movie.id, 'video-player'), /格式/)
+  for (const index of [-1, 1.5, 34, Infinity]) assert.equal(await library.videoChunk(movie.id, version, index), undefined)
+  assert.equal(await library.videoChunk(movie.id, 'old', 1), undefined)
+  assert.equal((await library.videoChunk(movie.id, version, 0)).bytes.length, mib)
+  assert.deepEqual((await library.videoChunk(movie.id, version, 33)).bytes, Buffer.alloc(11, 81))
+  library.rename(movie.id, '改名.MP4')
+  assert.equal((await library.videoInfo(movie.id)).version, version)
+  library.delete(movie.id)
+  assert.equal(await library.videoChunk(movie.id, version, 0), undefined)
+})
+
+test('关联视频不复制、不可作为助手引用，替换文件或取消关联后不能继续读旧版本', async t => {
+  const { library, root, write } = setup(t)
+  const dir = join(root, '录像')
+  mkdirSync(dir)
+  const bytes = Buffer.from('1a45dfa300010203', 'hex')
+  const path = write('录像/会议.mkv', bytes)
+  const folder = library.folders.link(dir)
+  const { files: [{ id }] } = await library.folders.list(true)
+  assert.equal((await library.folders.list()).files.length, 0)
+  const first = await library.videoInfo(id)
+  assert.equal(first.name, '会议.mkv')
+  assert.deepEqual((await library.videoChunk(id, first.version, 0)).bytes, bytes)
+  writeFileSync(path, Buffer.concat([bytes, bytes]))
+  assert.equal(await library.videoChunk(id, first.version, 0), undefined)
+  const second = await library.videoInfo(id)
+  assert.notEqual(second.version, first.version)
+  library.folders.unlink(folder)
+  assert.equal(await library.videoChunk(id, second.version, 0), undefined)
+  await assert.rejects(library.videoInfo(id), /取消关联/)
+  assert.equal(library.list().length, 0)
+  assert.deepEqual(readFileSync(path), Buffer.concat([bytes, bytes]))
 })
 
 test('笔记媒体按文件 ID 分块读取，拒绝非媒体、越界和已删除文件', async t => {

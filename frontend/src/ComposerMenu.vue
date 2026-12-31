@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from 'vue'
-import type { CliSkill, Connection, LibraryFile, LinkedFiles, NoteChoice, NoteReference, Source } from '../../packages/shared/agent'
+import type { CliSkill, Connection, LibraryFile, LibraryFolder, LinkedFiles, NoteChoice, NoteReference, Source } from '../../packages/shared/agent'
+import { folderPaths } from './libraryFolders'
 import I from '../../packages/ui/Icon.vue'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
 import { errorText } from './agent'
@@ -22,6 +23,10 @@ const filter = ref('全部')
 const search = ref(props.token.slice(1))
 watch(() => props.token, token => { search.value = token.slice(1) })
 const library = ref<LibraryFile[]>([])
+const paths = ref(new Map<string, string>())
+function location(file: LibraryFile) {
+  return file.folder || paths.value.get(file.directory ?? '')
+}
 const notes = ref<NoteChoice[]>([])
 const citing = computed(() => props.token.startsWith('$'))
 const includeNotes = computed(() => citing.value && props.source === 'notebook')
@@ -31,8 +36,8 @@ const status = ref('')
 const index = ref(0)
 const visible = ref(100)
 const mention = computed(() => props.token.startsWith('@'))
-const commands = computed(() => !mention.value && !citing.value && props.tools?.length && s.activeApp && props.source === s.activeApp.id
-  ? toolOptions(s.activeApp, props.tools) : [])
+const commands = computed(() => !mention.value && !citing.value && props.tools?.length && s.sidebarApp && props.source === s.sidebarApp.id
+  ? toolOptions(s.sidebarApp, props.tools) : [])
 const menuLabel = computed(() => {
   if (citing.value) return includeNotes.value ? '引用笔记或文件' : '引用文件'
   if (mention.value) return props.assistantsOnly ? '选择助手' : props.source ? '选择助手或引用文件' : '引用文件'
@@ -53,7 +58,7 @@ const options = computed(() => {
   const fileRows = library.value.filter(f =>
     (filter.value === '全部' || filter.value === (f.folder ? '本机' : '文件中心')) &&
     !props.files.some(source => source.id === f.id) &&
-    (f.name.toLowerCase().includes(query) || f.folder?.toLowerCase().includes(query)))
+    (f.name.toLowerCase().includes(query) || location(f)?.toLowerCase().includes(query)))
     .map((file): Option => ({ name: file.name, file }))
   if (includeNotes.value && (filter.value === '全部' || filter.value === '笔记')) {
     const excluded = new Set(props.references?.map(row => row.id))
@@ -104,6 +109,8 @@ onMounted(async () => {
     if (loadFiles) {
       library.value = await call('files')
       if (citing.value) {
+        const directories: LibraryFolder[] = await call('libraryFolders')
+        paths.value = folderPaths(new Map(directories.map(f => [f.id, f])))
         const linked: LinkedFiles = await call('linkedFiles')
         library.value = library.value.concat(linked.files)
         if (!linked.files.length && linked.folders.some(f => f.warning)) {
@@ -182,7 +189,7 @@ defineExpose({ id, activeId, handleKey, leave })
     </div>
     <div ref="list" :id="id" role="listbox" :aria-label="menuLabel" class="menu-panel results scroll" @scroll="more">
       <button v-for="(row, i) in options.slice(0, visible)" :key="row.file ? 'file:' + row.file.id : row.tool ? 'tool:' + row.tool : row.note?.id ?? row.app?.id ?? row.name" :id="id + '-' + i"
-        type="button" role="option" :aria-selected="index === i" tabindex="-1" :title="row.file?.folder ? row.file.folder + '/' + row.name : row.note ? row.note.folder + ' / ' + row.name : row.description || row.name"
+        type="button" role="option" :aria-selected="index === i" tabindex="-1" :title="row.file && location(row.file) ? location(row.file) + '/' + row.name : row.note ? row.note.folder + ' / ' + row.name : row.description || row.name"
         @mousemove="index = i" @click="choose(row)">
         <AssistantBadge v-if="row.app" :app="row.app" icon-only />
         <I v-else-if="row.file || row.note" name="file" :size="17" />
@@ -193,7 +200,7 @@ defineExpose({ id, activeId, handleKey, leave })
         <span v-else class="cut">{{ row.name }}</span>
         <span v-if="row.app" class="cut muted app-label">{{ row.app.name }}</span>
         <span v-if="row.note" class="cut muted app-label note-folder">笔记{{ row.note.folder ? ' · ' + row.note.folder : '' }}</span>
-        <span v-if="row.file && citing" class="cut muted app-label file-label">{{ row.file.folder ? '本机 · ' + row.file.folder : '文件中心' }}</span>
+        <span v-if="row.file && citing" class="cut muted app-label file-label">{{ row.file.folder ? '本机' : '文件中心' }}<template v-if="location(row.file)"> · {{ location(row.file) }}</template></span>
         <small v-if="row.description" class="cut">{{ row.description }}</small>
       </button>
       <div v-if="!options.length" role="status">{{ emptyMessage }}</div>

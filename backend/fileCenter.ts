@@ -3,10 +3,11 @@ import { openSync, closeSync, readSync, writeFileSync, constants, lstatSync, mkd
 import { copyFile, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { attachmentImageLimit, contextLimit, type ChatAttachment, type LibraryFile, type Source } from '../packages/shared/agent.ts'
-import { checkSize, documentApp, type OfficeApp } from '../packages/shared/office.ts'
+import { attachmentImageLimit, contextLimit, type ChatAttachment, type LibraryFile, type LibraryFolder, type Source } from '../packages/shared/agent.ts'
+import { checkSize, documentApp, isFileTool, type FileTool, type OfficeApp } from '../packages/shared/office.ts'
+import { videoMime } from '../packages/shared/video.ts'
 import { fileContent, fileLayout } from './fileContent.ts'
-import { externalPath, LinkedFolders } from './linkedFolders.ts'
+import { externalPath, fileReader, LinkedFolders } from './linkedFolders.ts'
 import { videoChunkSize, videoTypes } from './appVideo.ts'
 
 const playable = new Map([...videoTypes, ['mp3', 'audio/mpeg'], ['wav', 'audio/wav'], ['flac', 'audio/flac'],
@@ -77,6 +78,12 @@ export class FileCenter {
       if (lstatSync(path, { throwIfNoEntry: false })) regular(path)
       const db = new DatabaseSync(path)
       db.exec('CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, size INTEGER, created INTEGER)')
+      db.exec(`CREATE TABLE IF NOT EXISTS library_folders (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE, parent TEXT NOT NULL, UNIQUE(parent, name)
+      )`)
+      // Existing copies stay at the root. Moving a file only changes its catalog entry.
+      if (!db.prepare("SELECT 1 FROM pragma_table_info('files') WHERE name='directory'").get())
+        db.exec('ALTER TABLE files ADD COLUMN directory TEXT REFERENCES library_folders(id)')
       this.catalog = db
     }
     return this.catalog
@@ -86,7 +93,51 @@ export class FileCenter {
     this.catalog?.close()
   }
   list() {
-    return this.db.prepare('SELECT id,name,size,created FROM files ORDER BY created DESC, rowid DESC').all() as LibraryFile[]
+    const files = this.db.prepare('SELECT id,name,size,created,directory FROM files ORDER BY created DESC, rowid DESC').all()
+    for (const file of files) if (file.directory === null) delete file.directory
+    return files as LibraryFile[]
+  }
+
+  directories() {
+    return this.db.prepare('SELECT id,name,parent FROM library_folders').all() as LibraryFolder[]
+  }
+
+  private directory(id: string) {
+    const row = this.db.prepare('SELECT id,name,parent FROM library_folders WHERE id=?').get(id)
+    if (!row) throw Error('请选择文件中心内的有效文件夹')
+    return row as LibraryFolder
+  }
+
+  saveDirectory(id: string, value: string, parent: string) {
+    const name = value.trim()
+    if (name.length > 255) throw Error('文件夹名称过长')
+    validName(name)
+    if (id) this.directory(id)
+    const seen = new Set<string>()
+    for (let key = parent; key !== ''; key = this.directory(key).parent) {
+      if (key === id || seen.has(key)) throw Error('不能移入自身或子文件夹')
+      seen.add(key)
+    }
+    if (this.db.prepare('SELECT 1 FROM library_folders WHERE parent=? AND name=? AND id<>?').get(parent, name, id))
+      throw Error('当前位置已有同名文件夹')
+    const key = id || randomUUID()
+    this.db.prepare(`INSERT INTO library_folders(id,name,parent) VALUES(?,?,?)
+      ON CONFLICT(id) DO UPDATE SET name=excluded.name, parent=excluded.parent`).run(key, name, parent)
+    return { id: key, name, parent }
+  }
+
+  removeDirectory(id: string) {
+    this.directory(id)
+    if (this.db.prepare('SELECT 1 FROM library_folders WHERE parent=?').get(id) ||
+        this.db.prepare('SELECT 1 FROM files WHERE directory=?').get(id))
+      throw Error('文件夹不为空，请先移出其中的文件和子文件夹')
+    this.db.prepare('DELETE FROM library_folders WHERE id=?').run(id)
+  }
+
+  moveFile(id: string, directory: string) {
+    this.info(id)
+    if (directory !== '') this.directory(directory)
+    this.db.prepare('UPDATE files SET directory=? WHERE id=?').run(directory || null, id)
   }
   info(id: string) {
     if (!id) throw Error('旧版引用已失效，请上传文件并重新选择')
@@ -111,6 +162,38 @@ export class FileCenter {
         if (readSync(fd, bytes, 0, bytes.length, offset) === bytes.length) return { mime, size, bytes }
       } finally { closeSync(fd) }
     } catch { return undefined } // Deleted or unavailable library file.
+  }
+
+  private async videoFile(id: string) {
+    const entry = id.startsWith('local:') ? undefined : this.info(id)
+    const file = entry ? { name: entry.name, ...fileReader(join(this.dir, id)) } : await this.folders.resolve(id)
+    if (entry && file.size !== entry.size) throw Error('文件大小已变化，请核对文件中心')
+    const mime = videoMime(file.name)
+    if (!mime) throw Error('请选择支持的视频文件')
+    const version = createHash('sha256').update(id + ':' + file.stamp).digest('hex')
+    return { ...file, mime, version }
+  }
+
+  async videoInfo(id: string) {
+    const { name, size, read, version, mime } = await this.videoFile(id)
+    if (!size) throw Error('视频文件为空')
+    const header = read(0, Math.min(size, 12))
+    const valid = mime === 'video/webm' || mime === 'video/matroska'
+      ? header.toString('hex', 0, 4) === '1a45dfa3'
+      : ['ftyp', 'moov', 'mdat', 'wide', 'free', 'skip'].includes(header.toString('latin1', 4, 8))
+    if (!valid) throw Error('视频格式与扩展名不符，或文件已损坏')
+    return { name, version }
+  }
+
+  async videoChunk(id: string, version: string, part: number) {
+    if (!Number.isSafeInteger(part) || part < 0) return
+    try {
+      const file = await this.videoFile(id)
+      const offset = part * videoChunkSize
+      if (version !== file.version || offset >= file.size) return
+      const bytes = file.read(offset, Math.min(videoChunkSize, file.size - offset))
+      return { mime: file.mime, size: file.size, bytes }
+    } catch { return undefined } // Permission revoked, or the file disappeared during playback.
   }
 
   syncFile(id: string) {
@@ -169,7 +252,8 @@ export class FileCenter {
     return { name, ...data }
   }
 
-  async upload(files: ExternalFile[]) {
+  async upload(files: ExternalFile[], directory = '') {
+    if (directory !== '') this.directory(directory)
     const added: LibraryFile[] = []
     const failed: string[] = []
     for (const source of files) {
@@ -193,8 +277,8 @@ export class FileCenter {
           for (let i = 2; exists.get(name); i++) name = basename(original, ext) + ' (' + i + ')' + ext
           const size = regular(target).size
           const created = Date.now()
-          db.prepare('INSERT INTO files VALUES (?,?,?,?)').run(id, name, size, created)
-          added.push({ id, name, size, created })
+          db.prepare('INSERT INTO files (id,name,size,created,directory) VALUES (?,?,?,?,?)').run(id, name, size, created, directory || null)
+          added.push({ id, name, size, created, ...(directory && { directory }) })
         } catch (error) {
           unlinkSync(target)
           throw error
@@ -244,9 +328,9 @@ export class FileCenter {
     return { name, size: regular(path).size, read: () => readFileSync(path) }
   }
 
-  async office(id: string, app: OfficeApp) {
+  async office(id: string, app: OfficeApp | FileTool) {
     const { name, size, read } = await this.resolve(id)
-    if ((app !== 'word' && app !== 'excel') || documentApp(name) !== app)
+    if ((app !== 'word' && app !== 'excel' && !isFileTool(app)) || documentApp(name) !== app)
       throw Error('此应用无法打开该格式')
     checkSize(size)
     return { name, bytes: new Uint8Array(read()) }

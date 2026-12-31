@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref, shallowRef } from 'vue'
 import { Check, Link2, Sparkles, X } from 'lucide-vue-next'
 import { label, type Note } from './book'
 import type { Graph } from './graph'
+import { modelLabels } from './modelLabels'
 import { canConnect, parseSuggestions, shortlist, suggestionRequest, type Suggestion } from './graphSuggestions'
 
 const props = defineProps<{
@@ -88,7 +89,7 @@ async function accept(target: Note) {
         </div>
       </template>
       <p v-else-if="!candidates.length">没有尚未关联的其他笔记。</p>
-      <p v-else>将向默认模型发送来源笔记和 {{ candidates.length }} 篇候选笔记的标题、标签及每篇最多 120 字的正文开头。</p>
+      <p v-else>将向「{{ modelLabels.links || '默认模型' }}」发送来源笔记和 {{ candidates.length }} 篇候选笔记的标题、标签及每篇最多 120 字的正文开头。</p>
       <p v-if="error" role="alert">{{ error }}</p>
       <div class="actions">
         <button v-if="pending" class="btn" @click="reset">停止分析</button>

@@ -9,6 +9,7 @@ import I from '../../packages/ui/Icon.vue'
 import { useHub, call } from './store'
 import { errorText, fileReference, useAgent } from './agent'
 import ChatHistory from './ChatHistory.vue'
+import BranchButton from '../../packages/ui/BranchButton.vue'
 import ChatTitleEditor from './ChatTitleEditor.vue'
 import AssistantBadge from './AssistantBadge.vue'
 import { type LibraryFile, type NoteChoice, type Source, chatInput, contextLimit, selectionLines, sourceName } from '../../packages/shared/agent'
@@ -29,22 +30,28 @@ import ComposerText from './ComposerText.vue'
 import { slashToken, toolOptions } from './toolCommands'
 import ModelPicker from './ModelPicker.vue'
 import VoiceInput from './VoiceInput.vue'
+import ConversationRail from '../../packages/ui/ConversationRail.vue'
 
 const props = defineProps<{ compact?: boolean; floating?: boolean }>()
 const s = useHub(),
   a = useAgent()
 const chat = computed(() => a.selected)
+const railEntries = computed(() => chat.value.messages.map((message, i) => ({
+  id: message.time + '-' + i,
+  title: message.ask || message.files[0]?.path || '附件',
+  preview: (message.answer || message.progress || '').slice(0, 400),
+})))
 const reader = computed(() => Boolean(props.compact && a.reader))
-const pdf = computed(() => reader.value && s.active === 'pdf')
-const notebook = computed(() => reader.value && s.active === 'notebook')
-const browser = computed(() => reader.value && s.active === 'browser')
+const pdf = computed(() => reader.value && s.sidebarId === 'pdf')
+const notebook = computed(() => reader.value && s.sidebarId === 'notebook')
+const browser = computed(() => reader.value && s.sidebarId === 'browser')
 const assistantName = computed(() => notebook.value ? '笔记助手' : '阅读助手')
 function askExample(question: string) {
   chat.value.text = question
   submit()
 }
-const routine = computed(() => props.compact && s.activeApp?.builtin && s.activeApp.id === 'routine')
-const whiteboard = computed(() => props.compact && s.activeApp?.builtin && s.activeApp.id === 'whiteboard')
+const routine = computed(() => props.compact && s.sidebarApp?.builtin && s.sidebarApp.id === 'routine')
+const whiteboard = computed(() => props.compact && s.sidebarApp?.builtin && s.sidebarApp.id === 'whiteboard')
 const mapTools = computed(() => props.compact ? a.tools.flatMap(tool =>
   typeof tool !== 'string' && tool.preview === 'mindmap' ? [tool.name] : []) : [])
 function fillExample(prompt: string) {
@@ -86,11 +93,14 @@ const picking = ref(false),
 const menu = ref<InstanceType<typeof ComposerMenu>>()
 const match = ref<{ token: string; start: number }>()
 const attaching = ref(false)
+const branchBusy = computed(() => dictating.value || attaching.value || drops.value?.busy ||
+  (chat.value.inherited ? chat.value.running === 'saving' : !!chat.value.running))
 const drops = ref<InstanceType<typeof ChatAttachments>>()
 const cli = computed(() => !reader.value && a.connection?.kind !== 'api' ? a.connection : undefined)
 const commands = computed(() => props.compact ? a.tools : [])
-const options = computed(() => s.activeApp ? toolOptions(s.activeApp, commands.value) : [])
+const options = computed(() => s.sidebarApp ? toolOptions(s.sidebarApp, commands.value) : [])
 const placeholder = computed(() => {
+  if (chat.value.running && chat.value.messages.at(-1)?.status === 'pending') return '输入补充或修正，按 Enter 立即发送'
   if (props.floating) {
     if (reader.value && !a.reading) return browser.value ? '打开网页后即可提问' : pdf.value ? '打开 PDF 后即可提问'
       : notebook.value ? '打开普通笔记或文件夹后即可提问' : '打开文章后即可提问'
@@ -132,7 +142,7 @@ watch(
 )
 watch(() => {
   const last = chat.value.messages.at(-1)
-  return [last?.answer, last?.steps?.length, last?.progress]
+  return [last?.answer, last?.steps?.length, last?.progress, last?.proposals?.length]
 }, scroll, { flush: 'post' })
 watch(
   () => [chat.value.running, chat.value.messages.length],
@@ -157,7 +167,7 @@ function changeText(event: Event) {
   if (notebook.value && chat.value.noteReferences.length)
     chat.value.noteReferences = activeReferences(field.value, chat.value.noteReferences)
   const token = slash && (commands.value.length || (cli.value && slash === prefix))
-    ? slash : referenceToken(prefix, chat.value.skill) || assistantToken(prefix, s.loaded, props.compact ? s.active : undefined)
+    ? slash : referenceToken(prefix, chat.value.skill) || assistantToken(prefix, s.loaded, props.compact ? s.sidebarId : undefined)
   match.value = !picking.value && token ? { token, start: end - token.length } : undefined
 }
 function keyDown(event: KeyboardEvent) {
@@ -260,7 +270,7 @@ function retry(index: number) {
   <section class="agent" :class="{ small: compact }" v-on="!picking && drops ? drops.events : {}">
     <ConfirmDialog ref="confirmation" />
     <button
-      v-if="!compact && history"
+      v-if="!compact && history && !chat.inherited"
       class="dismiss"
       aria-label="收起会话列表"
       @click="history = false"
@@ -268,14 +278,19 @@ function retry(index: number) {
     <ChatHistory
       v-if="!compact"
       ref="chatHistory"
-      :open="history"
+      :open="history && !chat.inherited"
       :reader="false"
       @choose="collapseHistory"
       @rename="editing = true"
     />
     <div class="chat" :class="{ welcome }" :key="chat.id" @keydown.esc="closeSideHistory">
-      <div v-if="compact && !floating" class="chat-tools r">
+      <div v-if="chat.inherited && !floating" class="r branch-bar" :class="compact ? 'chat-tools' : 'toolbar'">
+        <BranchButton :inherited="chat.inherited.length" :disabled="branchBusy" @click="a.toggleBranch" />
+        <span class="cut">已继承 {{ chat.inherited.length }} 轮 · 关闭后丢弃</span>
+      </div>
+      <div v-else-if="compact && !floating" class="chat-tools r">
         <button class="sm" title="新对话" @click="a.start()"><I name="edit" :size="16" />新对话</button>
+        <BranchButton :disabled="branchBusy" @click="a.toggleBranch" />
         <template v-if="reader">
           <button ref="historyToggle" class="sm" :title="browser ? '离开此网页后清除对话' : notebook ? '当前范围的对话' : '本文对话'"
             :aria-expanded="history" aria-controls="side-history" popovertarget="side-history">
@@ -298,7 +313,7 @@ function retry(index: number) {
           </template>
         </template>
       </div>
-      <div v-if="!floating && (!compact || chat.messages.length)" class="toolbar r">
+      <div v-if="!floating && !chat.inherited && (!compact || chat.messages.length)" class="toolbar r">
         <button v-if="!compact" title="切换会话列表" @click="history = !history"><I name="panel" /></button>
         <ChatTitleEditor v-if="editing" :chat="chat" @close="editing = false" />
         <button v-else-if="chat.messages.length" class="r chat-title" title="重命名当前对话" @click="editing = true">
@@ -308,6 +323,7 @@ function retry(index: number) {
         <b v-else class="cut">新建对话</b>
         <template v-if="!compact">
           <span class="sp"></span>
+          <BranchButton :disabled="branchBusy" @click="a.toggleBranch" />
           <button v-if="!history" title="新对话" @click="a.start()"><I name="edit" /></button>
           <button class="chat-options" title="对话选项" @click="chatHistory?.showMenu($event)"><I name="more" /></button>
         </template>
@@ -326,16 +342,17 @@ function retry(index: number) {
           @close="closePicker()"
         />
         <div v-else-if="welcome" v-show="!floating" class="greeting">
-          <AssistantBadge v-if="compact && s.activeApp" :app="s.activeApp" :size="42" icon-only />
+          <AssistantBadge v-if="compact && s.sidebarApp" :app="s.sidebarApp" :size="42" icon-only />
           <I v-else name="spark" class="blue" :size="48" />
-          <h2 v-if="browser">{{ !a.reading ? '打开网页后即可提问' : chat.web?.selection ? '想了解这段话的什么？' : '想了解这个网页的什么？' }}</h2>
+          <h2 v-if="chat.inherited">想沿着哪个方向继续聊？</h2>
+          <h2 v-else-if="browser">{{ !a.reading ? '打开网页后即可提问' : chat.web?.selection ? '想了解这段话的什么？' : '想了解这个网页的什么？' }}</h2>
           <h2 v-else-if="notebook">{{ !a.reading ? '打开普通笔记、文件夹或全部文档' : a.reading.count === 0 ? '想写一篇什么笔记？' : a.reading.count ? '想从笔记中找什么？' : a.reading.selection ? '想怎么处理选中的内容？' : '想怎样处理这篇笔记？' }}</h2>
           <h2 v-else-if="pdf">{{ !a.reading ? '打开 PDF 后即可提问' : a.reading.selection ? '想了解选中内容的什么？' : '想了解这份 PDF 的什么？' }}</h2>
           <h2 v-else-if="reader">{{ !a.reading ? '打开一篇文章开始提问' : a.reading.selection ? '想了解这段话的什么？' : '想了解这篇文章的什么？' }}</h2>
           <h2 v-else-if="whiteboard">想画点什么？</h2>
           <h2 v-else-if="mapTools.length">想把什么画成导图？</h2>
           <h2 v-else>{{ routine ? '想养成什么习惯？' : '今天想做点什么？' }}</h2>
-          <div class="r shortcuts" :inert="dictating">
+          <div v-if="!chat.inherited" class="r shortcuts" :inert="dictating">
             <button v-if="notebook && a.reading && !chat.text" class="btn" @click="fillExample('帮我新建一篇笔记，内容是')">新建笔记</button>
             <template v-if="notebook && a.reading?.count && !chat.text">
               <button class="btn" @click="fillExample('帮我找出提到以下内容的笔记：')">查找笔记</button>
@@ -388,9 +405,9 @@ function retry(index: number) {
           ref="area"
           @scroll="area && (following = area.scrollHeight - area.scrollTop - area.clientHeight < 60)"
         >
-          <div v-for="(msg, index) in chat.messages" :key="index" class="message">
+          <div v-for="(msg, index) in chat.messages" :key="index" class="message" data-rail-row>
             <div v-if="!index" class="reply r">
-              <AssistantBadge v-if="compact && s.activeApp" :app="s.activeApp" />
+              <AssistantBadge v-if="compact && s.sidebarApp" :app="s.sidebarApp" />
               <template v-else><I class="blue" name="spark" :size="20" />AWH 助手</template>
             </div>
             <div class="bubble chat-question">
@@ -401,7 +418,7 @@ function retry(index: number) {
                   <span v-if="f.selectedLines">已选 {{ f.selectedLines }} 行</span>
                 </button>
               </div>
-              <ComposerText :text="msg.ask" :source="compact ? s.active : undefined" :options="options" :skill="msg.skill" :references="msg.noteReferences" />
+              <ComposerText :text="msg.ask" :source="compact ? s.sidebarId : undefined" :options="options" :skill="msg.skill" :references="msg.noteReferences" />
             </div>
             <ChatReply
               :notebook
@@ -426,7 +443,7 @@ function retry(index: number) {
             <template v-if="compact">
               <CollaborationCard v-for="(p, i) in msg.proposals" :key="p.ticket" :proposal="p" @state="a.updateProposal(chat, msg, i, $event)" />
             </template>
-            <p v-if="msg.appHash && !compact" class="muted">请在「{{ appName }}」的助手侧栏中确认。</p>
+            <p v-if="!compact && (msg.appHash || msg.proposals?.some(p => !p.result))" class="muted">请在「{{ appName }}」的助手侧栏中确认。</p>
             <RoutineProposal
               v-else-if="routine && msg.appCall?.tool === createHabitTool"
               v-model:args="msg.appCall.args"
@@ -490,7 +507,7 @@ function retry(index: number) {
               @picture="(url, src) => a.loadedPicture(msg, url, src)"
               @confirm="a.writeReply(chat, msg, $event)" @cancel="msg.noteReply.open = false"
             />
-            <span v-if="msg.status === 'stopped'" class="muted">已停止</span>
+            <span v-if="msg.status === 'stopped'" class="muted">{{ msg.redirected ? '已收到后续指示' : '已停止' }}</span>
             <div v-if="compact && msg.draft?.length" class="chatcard">
               <b>今日日程草稿 · {{ msg.draft.length }} 项</b>
               <div class="evt" v-for="e in msg.draft" :key="e.id">
@@ -533,9 +550,12 @@ function retry(index: number) {
             </div>
           </div>
         </div>
+        <ConversationRail v-if="!picking && !floating && chat.messages.length"
+          :area="area" :entries="railEntries" :compact="compact" :ephemeral="browser"
+          :scope="s.root + ':' + chat.id" />
         <form v-if="floating || !reader || a.reading" class="compose" @submit.prevent="submit">
           <ComposerMenu v-if="match && !dictating" ref="menu" :key="match.token[0] + chat.connection"
-            :source="compact ? s.active : undefined" :assistants-only="reader && !floating"
+            :source="compact ? s.sidebarId : undefined" :assistants-only="reader && !floating"
             :token="match.token" :files="chat.files" :references="chat.noteReferences" :tools="commands" :cli="match.start === 0 ? cli : undefined"
             @choose="choose" @dismiss="match = undefined" />
           <ChatAttachments :key="chat.id" ref="drops" v-model="chat.attachments" @update:model-value="chat.warning = ''"
@@ -565,7 +585,7 @@ function retry(index: number) {
               <span v-if="a.reading.selection" class="chat-reference article-quote" :title="a.reading.selection">
                 <TextSelect :size="15" aria-hidden="true" />
                 {{ pdf ? (a.reading.pictures ? '已框选区域' : '已选文字') : '已选 ' + selectionLines(a.reading.selection) + ' 行' }}
-                <button type="button" class="remove" title="清除选文" @click="call('tell', s.active, s.active + '-clear-selection')">
+                <button type="button" class="remove" title="清除选文" @click="call('tell', s.sidebarId, s.sidebarId + '-clear-selection')">
                   <I name="close" :size="14" />
                 </button>
               </span>
@@ -595,8 +615,8 @@ function retry(index: number) {
               </template>
             </div>
           </ChatAttachments>
-          <slot name="floating-tools" />
-          <ComposerText draft :text="chat.text" :source="compact ? s.active : undefined" :options="options" :skill="chat.skill" :references="chat.noteReferences">
+          <slot name="floating-tools" :branch-busy="branchBusy" />
+          <ComposerText draft :text="chat.text" :source="compact ? s.sidebarId : undefined" :options="options" :skill="chat.skill" :references="chat.noteReferences">
             <textarea
               ref="input"
               :rows="floating ? 1 : 2"
@@ -647,10 +667,13 @@ function retry(index: number) {
                 <span class="stop"></span>
               </button>
               <button
-                v-else
+                v-if="!chat.running || chatInput(chat.text, chat.attachments)"
                 class="send"
-                title="发送"
-                  :disabled="!chatInput(chat.text, chat.attachments) || tooLong || picking || attaching || drops?.busy || !!chat.running"
+                type="submit"
+                :title="chat.running ? '立即发送补充或修正' : '发送'"
+                aria-label="发送"
+                :disabled="!chatInput(chat.text, chat.attachments) || tooLong || picking || attaching || drops?.busy ||
+                  (!!chat.running && (chat.running === 'saving' || chat.messages.at(-1)?.status !== 'pending'))"
               >
                 <I name="arrow" />
               </button>
@@ -690,6 +713,8 @@ function retry(index: number) {
   height: 38px;
   font-size: 14px;
 }
+.branch-bar > span { font-size: 12px; color: var(--secondary) }
+.chat-tools { flex-wrap: wrap; row-gap: 2px }
 .chat-title {
   min-width: 0;
   gap: 8px;
@@ -709,6 +734,7 @@ function retry(index: number) {
   anchor-name: --chat-current;
 }
 .body {
+  position: relative;
   margin: 0 auto;
   max-width: 820px;
   display: flex;
@@ -754,6 +780,10 @@ h2 {
   padding: 10px 0;
   font-size: 15px;
 }
+.body > .conversation-rail { --rail-left: 0px; }
+.body > .thread:has(+ .conversation-rail) { margin-left: 42px; }
+.small .body > .conversation-rail { --rail-left: -10px; }
+.small .body > .thread:has(+ .conversation-rail) { margin-left: 16px; }
 .message .reply {
   color: light-dark(#925f15, #ebcb8b);
   font-size: 14px;

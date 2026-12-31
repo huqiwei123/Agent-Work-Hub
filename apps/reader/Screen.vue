@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAssistantPage } from '../../packages/sdk/assistantPage'
 import { usePageHistory } from '../../packages/sdk/navigation'
 import { useStarDrag } from '../../packages/ui/starDrag'
 import { onWidget } from '../../packages/sdk/widget'
@@ -116,6 +117,11 @@ const filtered = computed(() => {
   return rows.sort((a, b) => data.newest ? b.time - a.time : a.time - b.time)
 })
 const selected = computed(() => filtered.value.find(i => i.id === active.value))
+const readingPane = ref<InstanceType<typeof ReadingPane>>()
+useAssistantPage(() => ({
+  view: title.value, title: readingPane.value?.articleTitle ?? selected.value?.title,
+  selection: readingPane.value?.selection.slice(0, 300),
+}))
 watch(selected, story => {
   if (!story) fullscreen.value = false
 })
@@ -576,7 +582,7 @@ onWidget(({ action, id }) => {
             </div>
           </div>
         </section>
-        <ReadingPane v-if="selected" v-model:fullscreen="fullscreen" :data="data" :item="selected" :prev="index > 0" :next="index < filtered.length - 1"
+        <ReadingPane v-if="selected" ref="readingPane" v-model:fullscreen="fullscreen" :data="data" :item="selected" :prev="index > 0" :next="index < filtered.length - 1"
           :loading="loadingArticles.has(selected.id)"
           :translating="translations.has(selected.id)" @translate="translate(selected, $event)" @stop="stopTranslation(selected)"
           @step="step" @back="active = ''" @refresh-media="loadArticle(selected, true)" />

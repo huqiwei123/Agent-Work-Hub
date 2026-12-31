@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onUnmounted, ref, shallowRef, watch } from 'vue'
+import BranchButton from '../../packages/ui/BranchButton.vue'
 import { ArrowLeft, ArrowUp, History, Paperclip, Plus, Square, WandSparkles } from 'lucide-vue-next'
 import type { Effort, Source } from '../../packages/shared/agent'
 import type { AppInfo } from '../../packages/shared/model'
@@ -52,6 +53,38 @@ const dialog = ref<InstanceType<typeof ConfirmDialog>>()
 const log = ref<HTMLElement>()
 const width = ref(35)
 const plain = (value: unknown) => JSON.parse(JSON.stringify(value))
+function snapshot() {
+  return { messages: messages.value, text: text.value, files: files.value, art: art.value, draft: draft.value,
+    original: original.value, prior: prior.value, error: error.value, connection: connection.value,
+    model: model.value, effort: effort.value, fast: fast.value, withData: withData.value }
+}
+const parent = shallowRef<ReturnType<typeof snapshot>>()
+function toggleBranch() {
+  const saved = parent.value
+  if (!saved) {
+    if (busy.value) return
+    parent.value = snapshot()
+    messages.value = messages.value.slice()
+    art.value = { ...art.value }
+    if (draft.value) draft.value = plain(draft.value)
+    prior.value = undefined
+    text.value = error.value = ''
+    files.value = []
+    return
+  }
+  stop()
+  messages.value = saved.messages
+  text.value = saved.text
+  files.value = saved.files
+  art.value = saved.art
+  draft.value = saved.draft
+  prior.value = saved.prior
+  error.value = saved.error
+  withData.value = saved.withData
+  choose(saved.connection, saved.model, saved.effort, saved.fast)
+  original.value = saved.original
+  parent.value = undefined
+}
 let disposed = false
 watch(() => s.model.id, () => {
   if (!messages.value.length && !provider.value) choose(s.model.id, s.model.model, undefined, s.model.defaultFast)
@@ -107,6 +140,7 @@ async function showHistory() {
   catch (e) { error.value = errorText(e) }
 }
 async function saveHistory(app = selected.value?.id) {
+  if (parent.value) return
   await call('workshopHistory', plain({
     id: conversation.value, app, connection: connection.value, updated: Date.now(),
     messages: messages.value.map(m => ({ ...m, steps: savedSteps(m.steps) })),
@@ -148,8 +182,10 @@ async function send(generate = false, instruction = '') {
   try {
     if (current && !original.value) {
       const source: Project = await call('workshopSource', target.value)
+      if (running.value !== requestId) return
       if (source.js.length + source.css.length > 120000 &&
         !await ask('继续发送源码', '该应用的源码较大，可能经过打包或压缩，修改能力受限。发送完整源码可能增加模型费用。')) return
+      if (running.value !== requestId) return
       original.value = source
     }
     if (running.value !== requestId) return
@@ -209,6 +245,7 @@ async function publish(install: boolean, restore = false) {
   } finally { saving.value = false }
 }
 async function back() {
+  if (parent.value) return toggleBranch()
   if (history.value) { history.value = undefined; return }
   if (draft.value && !await ask('离开工坊', '未导入的草稿将丢弃，保留对话记录。')) return
   emit('back')
@@ -219,11 +256,13 @@ async function back() {
   <section class="content studio surface">
     <ConfirmDialog ref="dialog" />
     <div class="r top">
-      <button class="btn" :disabled="saving" @click="back"><ArrowLeft :size="16" />{{ history ? '返回' : '应用市场' }}</button>
+      <button class="btn" :disabled="saving || confirming" @click="back"><ArrowLeft :size="16" />{{ parent ? '返回原对话' : history ? '返回' : '应用市场' }}</button>
       <h1>应用工坊</h1>
       <span class="muted cut sp">{{ history ? '历史记录' : picker ? '修改应用' : selected?.name ?? '创建应用' }}</span>
-      <button v-if="!history" class="btn" :disabled="busy" @click="showHistory"><History :size="16" />历史记录</button>
-      <button class="btn" :disabled="busy" @click="start()"><Plus :size="16" />新建对话</button>
+      <BranchButton v-if="!history && !picker" :inherited="parent?.messages.length"
+        :disabled="saving || confirming || picking || (!parent && busy)" @click="toggleBranch" />
+      <button v-if="!history && !parent" class="btn" :disabled="busy" @click="showHistory"><History :size="16" />历史记录</button>
+      <button v-if="!parent" class="btn" :disabled="busy" @click="start()"><Plus :size="16" />新建对话</button>
     </div>
     <div v-if="history" class="library scroll">
       <p v-if="!history.length" class="muted">暂无开发记录</p>
@@ -254,7 +293,7 @@ async function back() {
               试试「记录每日饮水，查看每周趋势」
             </button>
             <button v-if="!selected" class="btn" @click="emit('back'); s.show('create')">使用清单模板</button>
-            <button v-else class="btn" @click="start()">重新选择应用</button>
+            <button v-else-if="!parent" class="btn" @click="start()">重新选择应用</button>
             <template v-if="previous">
               <label><input type="checkbox" v-model="withData" /> 同时恢复备份数据和配置</label>
               <button class="btn" @click="publish(!!selected?.enabled, true)">恢复 v{{ previous }}</button>

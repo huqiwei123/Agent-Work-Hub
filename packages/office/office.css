@@ -22,6 +22,8 @@ html[data-desk=excel] { --accent:#08774d; --bright:#61d6a6 }
 .office-entry button:first-child { display:flex; gap:12px; align-items:center; flex:1; min-width:0; padding:14px 0 }
 .office-entry b { flex:1; white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
 .office-entry svg { color:var(--blue) }
+.office-entry .icon-btn[aria-pressed=true] { background:var(--tint) }
+.office-entry .icon-btn:not(:hover,:focus-visible,[aria-pressed=true]) svg { color:var(--muted) }
 .office-head { padding:8px 14px; gap:4px; border-bottom:1px solid var(--border); background:var(--paper) }
 .office .office-head input { background:transparent; border-color:transparent; font-size:15px; font-weight:600; width:clamp(125px,23vw,420px); padding:5px 8px }
 .office-head input:hover, .office-head input:focus { border-color:var(--border) }
@@ -46,6 +48,19 @@ html[data-desk=excel] { --accent:#08774d; --bright:#61d6a6 }
 .office .color:focus-within { outline:2px solid var(--blue) }
 .office .color::after { content:''; position:absolute; bottom:1px; height:3px; width:17px; background:var(--swatch); pointer-events:none }
 @media(max-width:740px) { .office-head small { display:none } .home-head { padding:14px } .office-head { padding-inline:6px } }
+@media(max-width:560px) {
+  .home-head,.shelf-bar { flex-wrap:wrap }
+  .home-head .grow { flex-basis:25% }
+  .shelf-bar .office-search { width:100%; min-width:0 }
+  .office-home { padding:12px }
+  .office-entry small { display:none }
+  .office-head .office-logo,.office-head .grow { display:none }
+  .office .office-head input { min-width:0; flex:1; padding-inline:4px }
+  .office-head .solid { padding-inline:9px; margin-left:0 }
+  .office-head .solid svg { display:none }
+  .office-head { gap:1px }
+  .office-status { padding-inline:8px; gap:8px }
+}
 @media print {
   html, body, #app, .office { display:block; height:auto; overflow:visible; color-scheme:light; background:white }
   .office-head, .ribbon, .office-status, .office-busy, #app > :not(.office) { display:none !important }

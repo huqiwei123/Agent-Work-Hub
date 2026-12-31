@@ -9,8 +9,8 @@ import { createServer } from 'node:http'
 import { week } from '../packages/shared/model.ts'
 import { layoutInstruction } from '../packages/shared/chatLayout.ts'
 const require = createRequire(import.meta.url)
-const otherApps = ['灵感收集', '信息订阅', '灵感白板', '项目管理', '开发工具箱', '个人记账', 'X 订阅', '浏览器', '网页收藏', '密码箱',
-  '每日周报', '健身计划', '番茄时钟', 'XMind', 'PDF', 'Word', 'Excel']
+const otherApps = ['图像处理', '视频播放器', '灵感收集', '信息订阅', '灵感白板', '项目管理', '开发工具箱', '个人记账', 'X 订阅', '浏览器', '网页收藏', '密码箱',
+  '每日周报', '健身计划', '番茄时钟', 'XMind', 'PDF', 'Word', 'Excel', 'Codex']
 const officialApps = ['工作规划', '习惯打卡', '笔记本', ...otherApps]
 const otherWidgets = otherApps.flatMap(name => {
   if (name === 'X 订阅') return ['最新动态', 'X 订阅动态']
@@ -1168,8 +1168,7 @@ async function verifyTabMenu() {
   assert.deepEqual(await titles(), ['习惯打卡'])
   await page.reload()
   await pin.waitFor()
-  await select('工作规划', '关闭所有标签页')
-  await tab('工作规划').waitFor({ state: 'detached' })
+  assert.deepEqual(await titles(), ['习惯打卡'])
   assert.deepEqual(await select('习惯打卡', '取消固定标签页'), ['取消固定标签页'])
   await page.getByLabel('关闭习惯打卡').waitFor()
   await tab('习惯打卡').locator('.cut').click()
@@ -1720,12 +1719,12 @@ try {
   await checkDropdown(startup, 'light')
   await startup.press('Space')
   await page.locator('select:open').waitFor()
-  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('ArrowUp')
   await page.keyboard.press('Enter')
-  assert.equal(await startup.inputValue(), '上次打开的标签页')
+  assert.equal(await startup.inputValue(), '工作台首页')
   await checkDropdown(startup, 'long')
   await pref.getByRole('button', { name: '取消', exact: true }).click()
-  assert.equal(await startup.inputValue(), '工作台首页')
+  assert.equal(await startup.inputValue(), '上次打开的标签页')
   await category('外观')
   const backgrounds = pref.getByRole('group', { name: '窗口背景' })
   const background = (name) => backgrounds.getByRole('button', { name })

@@ -68,9 +68,12 @@ async function open(source: File | string) {
     props.data.records[key] ??= { page: 1, marks: [], bookmarks: [] }
     current.value = { pdf, bytes, name, key }
     loading.value = false
+    const reference = typeof source === 'string' ? source :
+      await window.awh.builtin('pdfReference', { file: source, digest: key }).catch(() => '')
+    if (run === generation) window.awh.request('pdf-session', reference)
   } catch (e) {
     if (run !== generation) return
-    close()
+    home()
     fail(e)
   }
 }
@@ -85,10 +88,12 @@ function submitPassword() {
 }
 function home() {
   close()
+  window.awh.request('pdf-session', '')
   void refresh()
 }
 onUnmounted(window.awh.listen(({ type, payload }) => {
   if (type === 'pdf-open') pending = payload
+  else if (type === 'pdf-restore' && !pending && !current.value && !loading.value) pending = payload
   else if (type === 'app-visibility') visible = payload
   else return
   if (!visible) return

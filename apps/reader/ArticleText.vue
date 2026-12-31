@@ -4,6 +4,7 @@ import { Highlighter, LoaderCircle, NotebookPen, RefreshCw, Sparkles } from 'luc
 import { runs, type Block, type Highlight } from '../../packages/sdk/article'
 import { openLink } from '../../packages/sdk/desk'
 import ImagePreview from '../../packages/ui/ImagePreview.vue'
+import type { PreviewImage } from '../../packages/ui/PhotoViewer.vue'
 
 const { blocks, highlights, article } = defineProps<{ blocks: Block[]; highlights?: Highlight[]; article: string }>()
 const origin = computed(() => article?.startsWith('https://') && URL.canParse(article) ? new URL(article).origin : '')
@@ -21,7 +22,7 @@ onUnmounted(window.awh.listen(({ type, payload }) => {
 const emit = defineEmits<{ highlight: [items: Highlight[], write: boolean]; select: [text: string]; ask: [] }>()
 const element = ref<HTMLElement>()
 const selection = ref<Highlight[]>([])
-const preview = ref<{ src: string; name: string }>()
+const preview = ref<{ items: PreviewImage[]; start: number }>()
 // A missing URL has not been requested. An existing entry is pending (undefined), failed (null) or a data URL.
 const images = ref<Record<string, string | null | undefined>>({})
 const loading = new Map<string, Promise<void>>()
@@ -121,9 +122,24 @@ function sizePhoto(event: Event) {
   if (Math.max(img.naturalWidth, img.naturalHeight) <= 64 || (box?.length === 4 && Math.max(box[2], box[3]) <= 64))
     img.classList.add('glyph')
 }
-function show(src: string, name: string) {
+function show(src: string, index: number) {
   const image = images.value[src]
-  if (image) preview.value = { src: image, name }
+  if (image) {
+    const items = blocks.flatMap((block, i) => {
+      const url = block.src
+      if (!url || block.video) return []
+      return [{
+        src: images.value[url] || '', name: block.text || '文章配图', position: i,
+        async load() {
+          if (!images.value[url]) await load(url)
+          const data = images.value[url]
+          if (!data) throw Error('图片加载失败')
+          return data
+        },
+      }]
+    })
+    preview.value = { items, start: items.findIndex(p => p.position === index) }
+  }
   else if (image === null) load(src)
 }
 function select() {
@@ -150,7 +166,7 @@ function select() {
   selection.value = marks
 }
 watch(selection, rows => emit('select', rows.map(row => row.text).join('\n')))
-watch(() => blocks, () => { selection.value = [] })
+watch(() => blocks, () => { selection.value = []; preview.value = undefined })
 function save(write: boolean) {
   emit('highlight', selection.value, write)
   window.getSelection()?.removeAllRanges()
@@ -173,7 +189,7 @@ onUnmounted(() => document.removeEventListener('selectionchange', select))
         </div>
       </div>
       <button v-else-if="block.src" class="photo" :data-src="block.src" :title="block.site"
-        :disabled="images[block.src] === undefined" @click="show(block.src, block.text)">
+        :disabled="images[block.src] === undefined" @click="show(block.src, index)">
         <img v-if="images[block.src]" :src="images[block.src]!" :alt="block.text" @load="sizePhoto" @error="images[block.src] = null" />
         <span v-else-if="images[block.src] === null" class="line"><RefreshCw />{{ failures[block.src] || '图片加载失败' }}，点击重试</span>
         <span v-else class="line"><LoaderCircle class="spin" aria-label="图片加载中" /></span>

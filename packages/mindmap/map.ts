@@ -26,6 +26,7 @@ export type Topic = {
 }
 export type Relation = { from: string; to: string; label: string }
 export type Sheet = {
+  source?: string
   id: string
   name: string
   root: Topic

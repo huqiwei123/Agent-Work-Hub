@@ -3,13 +3,14 @@ import { computed, onUnmounted, ref } from 'vue'
 import I from '../../packages/ui/Icon.vue'
 import { feedId, official, parseFeed, redirectURI } from '../../packages/shared/feed'
 import { call, useHub } from './store'
+import { featureConnection } from '../../packages/shared/featureModels'
 
 const props = defineProps<{ provider?: 'official' | 'custom' }>()
 const emit = defineEmits<{ close: [] }>()
 const s = useHub()
 const kind = props.provider ?? s.feed.connection
 const ai = props.provider ? undefined : s.feed.prompt
-const model = ai?.task === '翻译' ? s.model : s.feed.model
+const model = ai?.task === '翻译' ? featureConnection(s.connections, s.featureModels, 'feedTranslate') : s.feed.model
 const modelHost = model && (URL.canParse(model.url) ? new URL(model.url).hostname : model.name)
 function close() {
   if (props.provider) emit('close')
@@ -51,7 +52,7 @@ async function submit(test = false) {
         const { id, text } = ai.posts[0]
         const data = { id, source: text, language: language.value, defaultLanguage: ai.language }
         if (cached.value) await s.feed.tell('translated', data)
-        else void call('feedTranslate', model.id, data).catch(s.fail)
+        else void call('feedTranslate', model.id, data, model.model).catch(s.fail)
         close()
         return
       }
@@ -61,7 +62,6 @@ async function submit(test = false) {
         : '用中文总结下列推文，标注来源序号。'
       const content = ai.posts.map((p, i) => '[' + (i + 1) + '] ' + p.text).join('\n\n')
       const conversation = s.feed.conversation
-      s.feed.working = true
       s.modal = ''
       s.rightOpen = true
       s.feed.panel = 'assistant'
@@ -70,14 +70,11 @@ async function submit(test = false) {
         posts: ai.posts,
         reply: '',
       })
+      const row = conversation.at(-1)!
       try {
-        const text = await s.feed.chat(instruction + '\n\n' + content)
-        if (conversation === s.feed.conversation) conversation.at(-1)!.reply = text
+        await s.feed.chat(instruction + '\n\n' + content)
       } catch (e) {
-        if (conversation === s.feed.conversation)
-          conversation.at(-1)!.reply = '请求失败，' + String(e)
-      } finally {
-        if (conversation === s.feed.conversation) s.feed.working = false
+        row.reply = '请求失败，' + String(e)
       }
     } else if (kind === 'import') {
       const response = await call('feedAuthorize', key.value)
@@ -140,6 +137,7 @@ async function submit(test = false) {
           }}），不附加个人资料或图片。
         </p>
       </template>
+      <p v-else-if="ai.task === '翻译' && s.featureModels.feedTranslate">请在「模型连接 → 功能默认模型」中重新选择推文翻译模型。尚未发送任何推文。</p>
       <p v-else>请先在工作台配置模型连接。尚未发送任何推文。</p>
     </template>
     <template v-else-if="kind === 'import'">

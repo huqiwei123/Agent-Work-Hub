@@ -77,7 +77,7 @@ function device(t, auth, scope = options) {
   const root = mkdtempSync(join(tmpdir(), 'awh-sync-test-'))
   const builtin = join(root, 'apps')
   mkdirSync(builtin)
-  for (const id of ['plan', 'notebook', 'fitness', 'ideas', 'vault', 'reader', 'whiteboard']) {
+  for (const id of ['plan', 'notebook', 'fitness', 'ideas', 'vault', 'reader', 'whiteboard', 'video-player']) {
     const dir = join(builtin, id)
     mkdirSync(dir)
     const permissions = ['storage.read', 'storage.write']
@@ -117,6 +117,18 @@ function reader(id, last, note = '') {
       read: false, later: false, favorite: false, note }],
   }
 }
+
+test('文件中心视频与内置播放器的续播位置只在本机保留', async t => {
+  remote(t)
+  const { ws, files, data } = device(t, await client().connect(true, password))
+  ws.storage('video-player', true, { version: 1, positions: [{ version: 'a'.repeat(64), time: 14 }] })
+  const { added: [clip] } = await files.upload([{ name: '本地片段.mp4', bytes: Buffer.from('0000ftypisom') }])
+  const snapshot = data.snapshot({ ...options, apps: true, files: true })
+  assert.equal(Object.hasOwn(snapshot, 'app:video-player'), false)
+  assert.equal(Object.hasOwn(snapshot, 'file:' + clip.id), false)
+  assert.equal(data.includes('app:video-player', { ...options, apps: true }), false)
+  assert.equal(ws.storage('video-player', false).positions[0].time, 14)
+})
 
 test('同一订阅按网址和文章键合并，不让刷新时间、随机 ID 或当前白板反复触发同步', async t => {
   const git = remote(t)

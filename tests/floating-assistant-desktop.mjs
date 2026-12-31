@@ -46,7 +46,7 @@ async function floating(open) {
   const surface = await next
   surface.setDefaultTimeout(5000)
   await surface.locator('.float-chat').waitFor()
-  await surface.waitForFunction(() => innerHeight === document.querySelector('.float-chat').offsetHeight)
+  await surface.waitForFunction(() => innerHeight === Math.ceil(document.querySelector('.float-chat').getBoundingClientRect().height))
   await checkVisible()
   return surface
 }
@@ -65,6 +65,14 @@ try {
   await field.fill('今天有什么任务')
   await field.press('Enter')
   await bar.locator('.message').waitFor()
+  await field.fill('返回后继续写')
+  await bar.getByRole('button', { name: '临时分支', exact: true }).click()
+  assert.equal(await field.inputValue(), '')
+  await field.fill('分支草稿')
+  await bar.getByRole('button', { name: '关闭临时分支' }).click()
+  assert.equal(await field.inputValue(), '返回后继续写')
+  await field.fill('')
+  await field.focus()
   await bar.getByTitle('对话目录').click()
   await bar.locator('.directory button').click()
   await bar.getByTitle('历史对话').click()
@@ -156,6 +164,12 @@ try {
   await bar.getByRole('listbox').waitFor()
   await go('X 订阅')
   await bar.getByLabel('继续提问').waitFor()
+  const feedField = bar.getByLabel('继续提问')
+  await feedField.fill('X 原会话草稿')
+  await bar.getByRole('button', { name: '临时分支', exact: true }).click()
+  assert.equal(await feedField.inputValue(), '')
+  await bar.getByRole('button', { name: '关闭临时分支' }).click()
+  assert.equal(await feedField.inputValue(), 'X 原会话草稿')
   for (const name of ['习惯打卡', '灵感白板', 'XMind', '浏览器', 'PDF', '信息订阅']) {
     await go(name)
     await page.locator('.sidebar .active').getByText(name, { exact: true }).waitFor()

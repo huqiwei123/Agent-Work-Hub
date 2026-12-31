@@ -6,6 +6,7 @@ import {
   Plus, Redo2, Scan, Smile, Sparkles, SquareDashed, Spline, StickyNote, Undo2, Upload, X,
 } from 'lucide-vue-next'
 import { copyOf, editingText, fail, notify } from '../../packages/sdk/desk'
+import { useAssistantPage } from '../../packages/sdk/assistantPage'
 import { canvasBlob } from '../../packages/sdk/images'
 import DeskDialog from '../../packages/ui/DeskDialog.vue'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
@@ -25,6 +26,10 @@ const current = computed(() => rows.value.find(r => r.item.id === selected.value
 const item = computed(() => current.value.item)
 const panel = ref('')
 const outline = ref(false)
+useAssistantPage(() => ({
+  view: outline.value ? '导图大纲' : '导图工作表', title: sheet.name,
+  selection: selected.value ? item.value.text.slice(0, 300) : undefined,
+}))
 const zen = ref(false)
 const modal = ref('')
 const connecting = ref(false)

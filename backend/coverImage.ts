@@ -53,11 +53,11 @@ export async function codexOutput({ thread, image }: Awaited<ReturnType<typeof c
   }
 }
 
-export function imageRequest(c: Connection, prompt: string, instructions: string, emoji = false) {
+export function imageRequest(c: Connection, prompt: string, instructions: string, square = false) {
   const url = new URL(endpoint(c))
   const model = c.model
-  const combined = instructions + (emoji ? '\n表情描述：' : '\n笔记摘录：') + prompt
-  const size = emoji ? '1024x1024' : '1536x1024'
+  const combined = instructions + (square ? '\n画面描述：' : '\n笔记摘录：') + prompt
+  const size = square ? '1024x1024' : '1536x1024'
   if ((/^gpt-image-/i.test(model) && !c.full) || url.origin === 'https://api.openai.com') {
     url.pathname = url.pathname.replace(/\/chat\/completions\/?$/, /^gpt-image-/i.test(model) ? '/images/generations' : '/responses')
   }
@@ -76,8 +76,8 @@ export function imageRequest(c: Connection, prompt: string, instructions: string
   ] } }
 }
 
-async function apiImage(c: Connection & Metered, prompt: string, instructions: string, signal: AbortSignal, emoji: boolean) {
-  const { url, body } = imageRequest(c, prompt, instructions, emoji)
+async function apiImage(c: Connection & Metered, prompt: string, instructions: string, signal: AbortSignal, square: boolean) {
+  const { url, body } = imageRequest(c, prompt, instructions, square)
   const response = await fetch(url, {
     method: 'POST', redirect: 'error', signal,
     headers: { 'Content-Type': 'application/json', ...(c.key && { Authorization: 'Bearer ' + c.key }) },
@@ -120,12 +120,12 @@ async function apiImage(c: Connection & Metered, prompt: string, instructions: s
   return inlineImage(result)
 }
 
-export async function generateNotebookImage(c: Connection, prompt: string, instructions: string, cwd: string, signal: AbortSignal, emoji = false) {
+export async function generateNotebookImage(c: Connection, prompt: string, instructions: string, cwd: string, signal: AbortSignal, square = false) {
   try {
     signal.throwIfAborted()
-    if (c.kind === 'api') return await apiImage(c, prompt, instructions, signal, emoji)
+    if (c.kind === 'api') return await apiImage(c, prompt, instructions, signal, square)
     if (c.kind !== 'codex') throw Error(noImageCapability)
-    const result = await codexImage(c, instructions + (emoji ? '\n表情描述：' : '\n笔记摘录：') + prompt, cwd, signal)
+    const result = await codexImage(c, instructions + (square ? '\n画面描述：' : '\n笔记摘录：') + prompt, cwd, signal)
     signal.throwIfAborted()
     return await codexOutput(result)
   } catch (error) {

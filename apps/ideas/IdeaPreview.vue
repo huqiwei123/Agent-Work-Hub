@@ -5,13 +5,11 @@ import { copyText, openLink } from '../../packages/sdk/desk'
 import DeskDialog from '../../packages/ui/DeskDialog.vue'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
 import ImagePreview from '../../packages/ui/ImagePreview.vue'
-import ZoomControls from '../../packages/ui/ZoomControls.vue'
 import IdeaText from './IdeaText.vue'
 import { titleOf, type Idea } from './library'
 
-const { item, multiple } = defineProps<{ item: Idea; multiple: boolean }>()
+const { item, multiple, pictures } = defineProps<{ item: Idea; multiple: boolean; pictures: Idea[] }>()
 const emit = defineEmits<{ close: []; edit: []; step: [n: number]; tag: [name: string] }>()
-const photo = ref<HTMLImageElement>()
 const large = ref(false)
 function keydown(e: KeyboardEvent) {
   if (large.value || e.altKey || e.ctrlKey || e.metaKey) return
@@ -28,14 +26,13 @@ onUnmounted(() => window.removeEventListener('keydown', keydown))
   <DeskDialog :title="item.title || (item.url ? titleOf(item) : item.kind + '灵感')" :width="item.image ? 890 : 680"
     preview @close="emit('close')">
     <template #head>
-      <ZoomControls v-if="item.image" :photo />
       <GlassTrack v-if="multiple" actions aria-label="浏览灵感">
         <button type="button" class="icon-btn" title="上一条" @click="emit('step', -1)"><ChevronLeft /></button>
         <button type="button" class="icon-btn" title="下一条" @click="emit('step', 1)"><ChevronRight /></button>
       </GlassTrack>
     </template>
     <div v-if="item.image" class="picture">
-      <img ref="photo" :src="item.image" :alt="titleOf(item)" draggable="false" />
+      <img :src="item.image" :alt="titleOf(item)" draggable="false" style="cursor:zoom-in" @click="large = true" />
     </div>
     <div class="stack readable">
       <button v-if="item.url" type="button" class="line accent" @click="openLink(item.url)">
@@ -58,7 +55,8 @@ onUnmounted(() => window.removeEventListener('keydown', keydown))
       <button type="button" class="action solid" @click="emit('edit')"><Pencil />编辑</button>
     </template>
   </DeskDialog>
-  <ImagePreview v-if="large" :src="item.image" :name="titleOf(item)" @close="large = false" />
+  <ImagePreview v-if="large" :items="pictures.map(i => ({ src: i.image, name: titleOf(i) }))"
+    :start="pictures.indexOf(item)" @close="large = false" />
 </template>
 
 <style scoped>

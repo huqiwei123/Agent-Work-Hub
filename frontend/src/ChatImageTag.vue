@@ -3,8 +3,11 @@ import { computed, ref, watch } from 'vue'
 import type { ChatAttachment, Source } from '../../packages/shared/agent'
 import I from '../../packages/ui/Icon.vue'
 import { call } from './store'
+import ChatImagePreview from './ChatImagePreview.vue'
 
-const props = defineProps<{ file: ChatAttachment | Source; disabled?: boolean }>()
+const props = defineProps<{ file: ChatAttachment | Source; disabled?: boolean; files?: ChatAttachment[] }>()
+const viewing = ref(false)
+const pictures = computed(() => props.files?.filter(f => f.image) ?? [])
 defineEmits<{ remove: [] }>()
 const name = computed(() => 'name' in props.file ? props.file.name : props.file.path)
 const tag = ref<HTMLElement>()
@@ -54,7 +57,9 @@ async function show() {
 <template>
   <span ref="tag" class="chat-reference image-tag" @mouseenter="show" @mouseleave="hide"
     @focusin="show" @focusout="hide" @keydown.esc.stop="hide">
-    <slot>图片</slot>
+    <slot><button type="button" title="预览图片" @click="hide(); viewing = true">图片</button></slot>
+    <ChatImagePreview v-if="viewing" :attachments="pictures" :selected="pictures.findIndex(f => f === file)"
+      @close="viewing = false" />
     <button type="button" class="remove" :disabled="disabled"
       :aria-label="('name' in file ? '移除附件 ' : '移除引用 ') + name" @click="$emit('remove')">
       <I name="close" :size="14" />

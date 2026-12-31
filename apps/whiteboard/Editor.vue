@@ -13,6 +13,7 @@ import type {
 import type { FileId } from '@excalidraw/excalidraw/element/types'
 import { copyOf, editingText, fail, isWebLink, openLink } from '../../packages/sdk/desk'
 import { inlineImage } from '../../packages/sdk/images'
+import { useAssistantPage } from '../../packages/sdk/assistantPage'
 import { toScene } from './convert'
 import { exportBoard, saveImages } from './export'
 import { bounds, type Board, type Boards } from './scene'
@@ -29,6 +30,13 @@ let lastHash: number
 let savedHash: number
 let view = ''
 let loaded = false
+useAssistantPage(() => {
+  const selected = api?.getAppState().selectedElementIds
+  const elements = api?.getSceneElements().filter(e => selected?.[e.id])
+  return { view: '当前白板', title: board.name,
+    selection: elements?.length ? '选中 ' + elements.length + ' 个元素，类型为 ' +
+      [...new Set(elements.map(e => e.type))].join('、') : undefined }
+})
 
 function overview() {
   if (!minimap || !api) return

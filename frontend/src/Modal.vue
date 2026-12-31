@@ -7,6 +7,8 @@ import UninstallOptions from './UninstallOptions.vue'
 import FeedDialog from './FeedDialog.vue'
 import WidgetPicker from './WidgetPicker.vue'
 import Help from './Help.vue'
+import { featureConnection } from '../../packages/shared/featureModels'
+import { errorText } from './agent'
 const s = useHub(),
   title: Record<string, string> = {
     logout: '退出登录',
@@ -25,6 +27,8 @@ watch(() => [edit?.time, edit?.end], () => {
   timeError.value = ''
 })
 const starters = ref('')
+const checklistModel = computed(() => featureConnection(s.connections, s.featureModels, 'checklist'))
+const suggestError = ref('')
 const removing = s.modal === 'removeApp'
 const removal = ref({ removeFiles: removing, removeData: false })
 const localName = ref(''),
@@ -103,20 +107,17 @@ async function remove() {
   s.modal = ''
 }
 async function suggest() {
-  if (!text.value.trim() || busy.value) return
+  const model = checklistModel.value
+  if (!model || !text.value.trim() || busy.value) return
   busy.value = true
+  suggestError.value = ''
   try {
-    const response = String(
-      await call(
-        'model',
-        s.model.id,
-        '为用户设计一个习惯或任务清单应用。第一行是应用名称，之后每行一项可以打卡的具体事项，最多12项。只需要纯文本，不使用编号或 Markdown。需求：' +
-          text.value
-      )
-    )
+    const response = String(await call('suggestChecklist', model.id, text.value, model.model))
     const [label, ...lines] = response.trim().split(/\r?\n/)
     localName.value = label.slice(0, 35)
     starters.value = lines.filter(Boolean).slice(0, 12).join('\n')
+  } catch (e) {
+    suggestError.value = errorText(e)
   } finally {
     busy.value = false
   }
@@ -210,15 +211,17 @@ async function suggest() {
         <p>
           首版使用清单模板，支持新增、搜索和打卡。确认创建后会在本地应用目录生成独立应用，安装前不会运行。
         </p>
-        <template v-if="s.model.id">
+        <template v-if="checklistModel">
+          <small class="cut">{{ checklistModel.name }} · {{ checklistModel.model || '自动选择' }}</small>
           <textarea v-model="text" placeholder="描述清单用途"></textarea
           ><button type="button" class="btn" :disabled="busy" @click="suggest">
             发送描述给模型并生成清单
           </button></template
         >
         <button v-else type="button" class="sm blue" @click="s.show('model')">
-          配置模型以使用 AI 生成清单
+          {{ s.featureModels.checklist ? '清单模型已失效，重新选择' : '配置模型以使用 AI 生成清单' }}
         </button>
+        <p v-if="suggestError" role="alert">{{ suggestError }}</p>
         <input v-model="localName" maxlength="35" placeholder="清单名称，如旅行准备" required /><textarea
           v-model="starters"
           rows="5"

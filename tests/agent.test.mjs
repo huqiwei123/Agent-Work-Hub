@@ -87,6 +87,13 @@ test('activity preserves event order, stops timers and keeps summaries out of sa
   assert.equal(steps[0].summary, '摘要')
 })
 
+test('未能交付的协作草稿不能继续显示等待确认', () => {
+  const steps = []
+  recordStep(steps, { type: 'tool', name: 'notebook_edit', id: 'proposal-0', state: 'waiting' })
+  finishSteps(steps, 'failed')
+  assert.equal(steps[0].state, 'failed')
+})
+
 test('对话接收纯图片、图文和流式图片，保留安全链接并拒绝本地文件', async t => {
   const base64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
   const url = 'data:image/png;base64,' + base64
@@ -320,6 +327,12 @@ else if (codex) {
           !params.developerInstructions.includes('image_generation') || params.developerInstructions.includes('只回复文字'))) process.exit(1)
       emit({id,result:{model:params.model,thread:{id:'abc'},sandbox:{type:'readOnly'},approvalPolicy:'never'}})
     }
+    if (method === 'turn/steer') {
+      if (params.threadId !== 'abc' || params.expectedTurnId !== 't' || params.input[0].text !== '改成绿色') process.exit(1)
+      emit({id,result:{turnId:'t'}})
+      emit({method:'item/agentMessage/delta',params:{delta:'绿色'}})
+      emit({method:'turn/completed',params:{turn:{status:'completed',id:'t'}}})
+    }
     if (method === 'turn/start') {
       if (params.threadId !== 'abc') process.exit(1)
       if (params.effort !== (params.input[0].text === '深度思考' ? 'high' : undefined)) process.exit(1)
@@ -332,6 +345,7 @@ else if (codex) {
       if (mode==='unavailable') return emit({method:'turn/completed',params:{turn:{status:'failed',
         error:{message:"The model is not supported when using Codex with a ChatGPT account."}}}})
       emit({id,result:{turn:{id:'t'}}})
+      if (params.input[0].text === '等待修正') return emit({method:'item/agentMessage/delta',params:{delta:'原方案'}})
       if (mode==='image') {
         const type = params.input[0].text
         if (type !== 'text') emit({
@@ -468,6 +482,16 @@ else if (codex) {
       assert.equal(imageReply.text, '看图')
       if (kind === 'codex') {
         assert.equal(result.model, 'cli-default')
+        const parts = [[], []]
+        let receiver = 0, steer, accepted
+        const corrected = await cliChat({ kind, path, model: '', onSteer: fn => { steer = fn } },
+          '等待修正', root, undefined, AbortSignal.timeout(5000), chunk => {
+            parts[receiver].push(chunk)
+            if (!receiver) accepted = steer('改成绿色', () => { receiver = 1 })
+          })
+        assert.equal(await accepted, true)
+        assert.deepEqual(parts, [['原方案'], ['绿色']])
+        assert.equal(corrected.text, '绿色')
         assert.equal((await run('指定模型', 'other')).model, 'other')
         writeFileSync(join(root, 'mode'), 'unavailable')
         await assert.rejects(run('不可用', 'old'), /old.*下拉列表/)

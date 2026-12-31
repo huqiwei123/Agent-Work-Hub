@@ -111,6 +111,9 @@ export function validateState(info: AppInfo, content: string) {
   }
   if (!info.builtin || (Array.isArray(value) && !value.length)) return
   if (info.id === 'vault') readVault(value)
+  if (info.id === 'video-player' && (value?.version !== 1 || !Array.isArray(value.positions) || value.positions.length > 100 ||
+      value.positions.some((p: any) => typeof p?.version !== 'string' || !/^[a-f0-9]{64}$/.test(p.version) ||
+        !Number.isFinite(p.time) || p.time < 0))) throw invalid()
   if (info.id === 'bookmarks') {
     if (value?.version !== 1 || !Array.isArray(value.items)) throw invalid()
     if (value.gallery !== undefined && typeof value.gallery !== 'boolean') throw invalid()
@@ -177,7 +180,7 @@ function readState(ws: Workspace, info: AppInfo, image: StatementSync, video: St
     for (const key of used) {
       const bytes = read.get(key)?.bytes
       if (!bytes) throw Error(info.name + ' 缺少图片，无法完整导出')
-      checkImage(bytes as Uint8Array)
+      checkImage(bytes as Uint8Array, info.id)
       image.run(info.id, key, bytes)
     }
     return content
@@ -188,7 +191,7 @@ function readState(ws: Workspace, info: AppInfo, image: StatementSync, video: St
 
 // These apps initialize from null or [] on first read. Empty task and habit lists are saved data.
 function usesPlaceholder(info: AppInfo) {
-  return info.builtin && (['notebook', 'vault', 'bookmarks', 'x-feed'].includes(info.id) ||
+  return info.builtin && (['notebook', 'vault', 'bookmarks', 'x-feed', 'video-player'].includes(info.id) ||
     isCreativeApp(info) || formerLocalApps.includes(info.id))
 }
 
@@ -315,7 +318,7 @@ function stageDatabase(archive: DatabaseSync, file: string, info: AppInfo, conte
       for (const { id, bytes } of archive.prepare('SELECT id, bytes FROM media WHERE app = ?').iterate(info.id)) {
         if (typeof id !== 'string' || !mediaKey.test(id) || !used.delete(id))
           throw Error('备份图片标识无效')
-        checkImage(bytes as Uint8Array)
+        checkImage(bytes as Uint8Array, info.id)
         add.run(id, bytes)
       }
       if (used.size) throw Error('备份缺少图片，请重新导出')

@@ -89,6 +89,7 @@ export class SyncData {
     if (!info?.enabled || !info.permissions.includes('storage.read') || !info.permissions.includes('storage.write')) return false
     if (!info.builtin) return scope.local.includes(id) &&
       (name === appKey(info) || (!!info.settings && name === 'option:' + id + ':' + info.hash))
+    if (id === 'video-player') return false // Playback positions refer only to local video versions.
     if (kind === 'sealed') return scope.sealed && scope.apps && name === 'sealed:notebook'
     if (kind === 'image') return scope.apps && usesImages(info)
     return name === appKey(info) && (id === 'vault' ? scope.sealed : scope.apps)
@@ -173,7 +174,7 @@ export class SyncData {
         if (content !== '[]' && content !== 'null') data[key] = content
         if (usesImages(info)) for (const media of mediaIds(content, id)) {
           const bytes = db.prepare('SELECT bytes FROM images WHERE id=?').get(media)?.bytes as Uint8Array
-          checkImage(bytes)
+          checkImage(bytes, id)
           data['image:' + id + ':' + media] = Buffer.from(bytes).toString('base64')
         }
       } finally { db.close() }
@@ -209,7 +210,7 @@ export class SyncData {
         for (const media of mediaIds(raw, id)) {
           const bytes = Buffer.from(data['image:' + id + ':' + media] || '', 'base64')
           if (!mediaKey.test(media)) throw Error('图片标识无效')
-          checkImage(bytes)
+          checkImage(bytes, id)
           add.run(media, bytes)
         }
       }

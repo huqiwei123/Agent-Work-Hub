@@ -25,6 +25,7 @@ const chinese = computed(() => !original.value && translation.value)
 const article = computed(() => chinese.value || item)
 const content = ref<InstanceType<typeof ArticleText>>()
 const selection = ref('')
+defineExpose({ selection, articleTitle: computed(() => article.value.title) })
 const context = computed(() => ({
   id: item.id, title: article.value.title, version: crypto.randomUUID(),
   pictures: new Set(article.value.blocks.flatMap(b => b.src ? [b.src] : [])).size,

@@ -89,7 +89,7 @@ export async function developApplication(
       ? await chat({ ...c, url: endpoint(c) }, prompt, instructions,
         { active: 'bot', workshop: true, history, tools: [], signal, delta, images, report })
       : await cliChat({ ...c, report }, instructions + '\n' + cliHistory(history, 1200000 - prompt.length - instructions.length) + prompt, folder, undefined,
-        AbortSignal.any([signal, AbortSignal.timeout(240000)]), delta)
+        AbortSignal.any([signal, AbortSignal.timeout(240000)]), delta, [], undefined, undefined, true)
     signal.throwIfAborted()
     report({ type: 'end' })
     if (!('text' in result) || !result.text) throw Error('模型未返回有效内容')

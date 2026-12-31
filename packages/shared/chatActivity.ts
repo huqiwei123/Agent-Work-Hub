@@ -31,7 +31,8 @@ export function recordStep(steps: ChatStep[], event: ChatEvent, offset = 0) {
 export function finishSteps(steps: ChatStep[], state: 'cancelled' | 'failed' = 'cancelled') {
   recordStep(steps, { type: 'end' })
   for (const step of steps)
-    if (step.type === 'tool' && step.state === 'running') step.state = state
+    if (step.type === 'tool' && (step.state === 'running' || (step.state === 'waiting' && state === 'failed')))
+      step.state = state
 }
 
 // Public summaries may refer to temporary attachments. Keep only timings and tool metadata on disk.

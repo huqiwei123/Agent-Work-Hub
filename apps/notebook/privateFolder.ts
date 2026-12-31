@@ -1,6 +1,5 @@
 import { openJSON, passwordKey, sealJSON, type PasswordKey, type Sealed } from '../../packages/shared/sealed.ts'
-import { isNoteImage } from '../../packages/shared/creative.ts'
-import { inlineImage } from '../../packages/sdk/images.ts'
+import { embedNoteImages } from './noteImages.ts'
 import type { Book, Note } from './book'
 
 type FolderContents = Pick<Book, 'notes' | 'templates' | 'recentIds' | 'pinnedIds' | 'emojis'>
@@ -20,20 +19,6 @@ export async function unlockFolder(password: string, saved?: Sealed): Promise<Pr
   }
 }
 
-// A moved note or a pasted block may still refer to public media. Embed each
-// referenced image before sealing so the private snapshot can stand alone.
-async function privateContents(data: FolderContents) {
-  const images = new Map<string, string>()
-  const raw = JSON.stringify(data, (key, value) => {
-    if ((key === 'cover' || key === 'src') && isNoteImage(value)) images.set(value, '')
-    return value
-  })
-  if (!images.size) return data
-  for (const src of images.keys()) images.set(src, await inlineImage(src))
-  return JSON.parse(raw, (key, value) =>
-    key === 'cover' || key === 'src' ? images.get(value) ?? value : value) as FolderContents
-}
-
 // The SDK only ever receives public notes and a sealed snapshot, including during a move.
 export function notebookStorage(book: Book, write: (rows: Book[]) => Promise<boolean>) {
   let encrypted = Promise.resolve(book.encrypted)
@@ -42,7 +27,7 @@ export function notebookStorage(book: Book, write: (rows: Book[]) => Promise<boo
     const current = ++version
     if (folder) {
       const { notes, templates, recentIds, pinnedIds, emojis } = folder
-      encrypted = privateContents({ notes, templates, recentIds, pinnedIds, emojis }).then(data => sealJSON(folder, data))
+      encrypted = embedNoteImages({ notes, templates, recentIds, pinnedIds, emojis }).then(data => sealJSON(folder, data))
     }
     const snapshot = await encrypted
     if (current !== version) return true
@@ -64,7 +49,7 @@ export function notebookStorage(book: Book, write: (rows: Book[]) => Promise<boo
     const ids = new Set(items.map(n => n.id))
     const recentIds = folder.recentIds?.filter(id => !ids.has(id))
     const pinnedIds = folder.pinnedIds?.filter(id => !ids.has(id))
-    const contents = await privateContents({ notes: hidden, templates: folder.templates, recentIds, pinnedIds, emojis: folder.emojis })
+    const contents = await embedNoteImages({ notes: hidden, templates: folder.templates, recentIds, pinnedIds, emojis: folder.emojis })
     const sealed = await sealJSON(folder, contents)
     const current = !incoming && items.length ? items[0].id : book.current && ids.has(book.current) ? '' : book.current
     const next = { ...book, notes, current, encrypted: sealed,
@@ -87,7 +72,7 @@ export function notebookStorage(book: Book, write: (rows: Book[]) => Promise<boo
     const next = { ...book }
     if (folder) {
       const { templates, recentIds, pinnedIds } = folder
-      const contents = await privateContents({ notes, templates, recentIds, pinnedIds })
+      const contents = await embedNoteImages({ notes, templates, recentIds, pinnedIds })
       next.encrypted = await sealJSON(folder, contents)
     } else next.notes = notes
     if (!await write([next])) throw Error('删除失败，所选文档已保留。')

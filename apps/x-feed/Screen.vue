@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import { useAssistantPage } from '../../packages/sdk/assistantPage'
 import { usePageHistory } from '../../packages/sdk/navigation'
 import { useStarDrag } from '../../packages/ui/starDrag'
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
-import ZoomControls from '../../packages/ui/ZoomControls.vue'
+import PhotoViewer from '../../packages/ui/PhotoViewer.vue'
 import I from '../../packages/ui/Icon.vue'
 import type { Author, FeedAI, FeedSource, Media, Post } from '../../packages/shared/feed'
 import { cacheTranslation, clearTranslations, displayTime, kinds, mergePosts, message, seedSubscriptions, type FeedState, type Subscription } from './state'
@@ -57,6 +58,9 @@ const page = ref<Page>('all'),
   group = ref(''),
   postId = ref('')
 const title = computed(() => (page.value === 'group' ? group.value || '未分组' : names[page.value]))
+useAssistantPage(() => ({
+  view: names[page.value], title: page.value === 'author' || page.value === 'post' ? current.value?.name : title.value,
+}))
 const nav = [
   ['all', 'layers'],
   ['recent', 'clock'],
@@ -266,7 +270,6 @@ const options = ref<'filter' | 'mark' | 'media'>(),
   dialog = ref<HTMLDialogElement>()
 const media = ref<Media[]>([]),
   index = ref(0)
-const photo = ref<HTMLImageElement>()
 const checked = ref(data.kinds.slice()),
   mediaOnly = ref(false)
 function popup(mode: typeof options.value) {
@@ -285,7 +288,7 @@ function previewMedia(images: Media[], selected: number) {
   document.querySelectorAll('video').forEach(video => video.pause())
   index.value = selected
   media.value = images
-  popup('media')
+  options.value = 'media'
 }
 function apply() {
   if (options.value === 'filter') {
@@ -781,38 +784,16 @@ onUnmounted(() => {
     @remove="remove"
     @connect="connect"
   />
+  <PhotoViewer v-if="options === 'media'" :start="index"
+    :items="media.map((m, i) => ({ src: m.image, video: m.video, name: '推文配图 ' + (i + 1) }))"
+    @close="options = undefined" />
   <dialog
-    v-if="options"
+    v-else-if="options"
     class="x-dialog"
-    :class="{ 'x-lightbox': options === 'media' }"
-    :data-awh-preview="options === 'media' || undefined"
-    :closedby="options === 'media' ? 'any' : undefined"
     ref="dialog"
     @cancel.prevent="options = undefined"
   >
-    <template v-if="options === 'media'">
-      <div class="r">
-        <span class="sp">{{ index + 1 }} / {{ media.length }}</span>
-        <ZoomControls v-if="!media[index].video" :photo />
-        <button title="关闭预览" @click="options = undefined"><I name="close" /></button>
-      </div>
-      <video
-        v-if="media[index].video"
-        :src="media[index].video"
-        :poster="media[index].image"
-        controls
-        autoplay
-      ></video>
-      <div v-else class="x-photo">
-        <img :key="index" ref="photo" :src="media[index].image" referrerpolicy="no-referrer" alt="推文配图" />
-      </div>
-      <GlassTrack actions v-if="media.length > 1"
-        ><button :disabled="!index" title="上一张" @click="index--"><I name="left" /></button
-        ><button :disabled="index === media.length - 1" title="下一张" @click="index++">
-          <I name="right" /></button
-      ></GlassTrack>
-    </template>
-    <form v-else @submit.prevent="apply">
+    <form @submit.prevent="apply">
       <template v-if="options === 'filter'">
         <h2>内容筛选</h2>
         <label class="r x-gap" v-for="kind in kinds"

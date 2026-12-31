@@ -1,7 +1,45 @@
-.page-area { flex:1; min-height:0; overflow:auto; padding:22px 14px 48px; background:light-dark(#e9edf3,#121823) }
-.manuscript { width:794px; min-height:1123px; margin:auto; box-shadow:0 1px 7px #0d1d3a24; background:white; color:#202538; color-scheme:light; user-select:text }
-.manuscript .tiptap { min-height:1123px; padding:80px 85px; outline:0; font:12pt/1.6 'Microsoft YaHei',sans-serif; overflow-wrap:break-word; white-space:pre-wrap }
+.word-body { flex:1; display:flex; min-height:0; position:relative }
+.word-outline { display:flex; flex-direction:column; width:clamp(186px,22%,290px); border-right:1px solid var(--border); background:var(--paper); padding:8px; gap:8px }
+.word-outline .line { padding-left:8px }
+.heading-list { min-height:0; overflow:auto; display:flex; flex-direction:column; gap:2px }
+.heading-list button { flex:none; min-height:34px; display:block; padding:6px 8px 6px calc(10px + (var(--level) - 1)*14px); text-overflow:ellipsis; white-space:nowrap; overflow:hidden; border-radius:7px; text-align:left }
+.heading-list button:hover { background:var(--soft) }
+.heading-list button[aria-current=true] { background:var(--tint); color:var(--blue); font-weight:600 }
+.heading-list p { padding:6px 8px; color:var(--muted); line-height:1.6 }
+.page-area { flex:1; min-height:0; overflow:auto; padding:20px 14px 48px; background:#e9edf3; overflow-anchor:none }
+.page-stack { width:var(--paper-width); margin-inline:auto; position:relative; box-shadow:0 1px 7px #0d1d3a24 }
+.manuscript { min-height:calc(var(--page-count)*(var(--paper-height) + var(--page-gap)) - var(--page-gap)); background:white; color:#202538; color-scheme:light; user-select:text }
+.manuscript .tiptap { min-height:inherit; padding:var(--margin-top) var(--margin-right) var(--margin-bottom) var(--margin-left); outline:0; font:12pt/1.5 'Microsoft YaHei',sans-serif; overflow-wrap:break-word; white-space:pre-wrap }
+.page-furniture { position:absolute; pointer-events:none; user-select:none; top:calc(var(--page)*(var(--paper-height) + var(--page-gap))); left:0; width:100%; height:var(--paper-height); z-index:2; color:#697583; font:10pt/1.25 'Microsoft YaHei',sans-serif }
+.paper-header,.paper-footer { position:absolute; left:var(--margin-left); right:var(--margin-right); text-align:center; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.paper-header,.paper-footer { pointer-events:auto; cursor:text }
+.paper-header { top:0; height:var(--margin-top); line-height:var(--margin-top) }
+.paper-footer { bottom:0; height:var(--margin-bottom); line-height:var(--margin-bottom) }
+.paper-footer span { margin-inline:6px; font-variant-numeric:tabular-nums }
+.page-gutter { position:absolute; inset:calc(-1*var(--page-gap)) -6px auto; height:var(--page-gap); background:#e9edf3; box-shadow:inset 0 6px 9px -9px #16284770,inset 0 -5px 8px -9px #16284766 }
+.word-page-break { position:relative; height:1px; overflow:visible; white-space:nowrap; user-select:none }
+.show-marks .word-page-break::after { content:'分页符'; position:absolute; top:2px; width:100%; font:11px/16px sans-serif; color:#6b7788; border-top:1px dotted #9facbd; text-align:center }
+.word-page-space:not(tr) { display:block; width:100%; line-height:0; pointer-events:none; user-select:none }
+.manuscript .word-page-space td { border:0; padding:0; background:white }
+.measuring .word-page-space { display:none !important }
+.manuscript .word-match { background:#fff0a1; color:inherit }
+.manuscript .commented { background:#fff2bd; box-shadow:inset 0 -1px #eabc3d }
+.manuscript .commented:hover { background:#ffe893 }
+.manuscript .word-match.current { background:#ffcc66; box-shadow:0 0 0 1px #dd9800 }
+.word-search small { font-variant-numeric:tabular-nums; min-width:42px }
+.manuscript.show-marks :is(p,h1,h2,h3,h4,h5,h6)::after { content:'¶'; position:absolute; color:#98a4b6; font:12px/1.7 Arial; margin-left:2px; user-select:none }
+.manuscript.painting .tiptap { cursor:copy }
+.manuscript.row-edge .tiptap :is(td,th,td *,th *) { cursor:row-resize }
+.image-handle { width:13px; height:13px; position:absolute; border:2px solid white; background:var(--blue); box-shadow:0 0 0 1px var(--blue); cursor:nwse-resize; z-index:4; touch-action:none }
+.word-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
+.word-fields label,.word-fields input,.word-fields select { min-width:0; width:100% }
+.paragraph-preview { border:1px solid var(--border); border-radius:8px; background:white; padding:14px; max-height:150px; overflow:hidden }
+.paragraph-preview div { height:5px; border-radius:2px; background:#edf0f6 }
+.paragraph-preview p { overflow-wrap:anywhere }
+.count-row { display:flex; justify-content:space-between; font-variant-numeric:tabular-nums }
 .manuscript :is(p,ul,ol,blockquote) { margin:0 0 .5em }
+.manuscript [data-keep-next] { break-after:avoid-page }
+.manuscript [data-keep-lines] { break-inside:avoid-page }
 .manuscript :is(h1,h2,h3,h4,h5,h6) { margin:.8em 0 .45em; line-height:1.35; color:#1e3d70; break-after:avoid-page }
 .manuscript .tiptap > :first-child { margin-top:0 }
 .manuscript h1 { font-size:24pt }
@@ -16,13 +54,18 @@
 .manuscript :is(td,th) { position:relative; border:1px solid #aab8ca; padding:6px 9px; min-width:38px; vertical-align:top }
 .manuscript :is(td,th) > :last-child { margin:0 }
 .manuscript th { background:#edf3fc; text-align:left }
-.manuscript .selectedCell { background:#dceaff }
+.manuscript .selectedCell::after { content:''; position:absolute; inset:0; background:#3e85f535; pointer-events:none }
 .manuscript .column-resize-handle { position:absolute; top:0; bottom:0; right:-2px; width:4px; background:#4d86ed; pointer-events:none }
 .manuscript .resize-cursor { cursor:col-resize }
 .word .word-search input { width:170px; padding:5px 9px }
 .word .ribbon select[aria-label=字体] { width:104px }
+@media(max-width:760px) {
+  .word-outline { position:absolute; inset:0 auto 0 0; z-index:6; width:min(260px,75%); box-shadow:3px 0 12px #20305214 }
+}
 @media print {
-  .page-area, .manuscript, .manuscript .tiptap { display:block; padding:0; margin:0; width:auto; height:auto; min-height:0; overflow:visible; background:white; box-shadow:none }
-  .manuscript .selectedCell { background:transparent }
+  .word-body,.page-stack,.page-area, .manuscript, .manuscript .tiptap { display:block; padding:0; margin:0; width:auto; height:auto; min-height:0; overflow:visible; background:white; box-shadow:none; print-color-adjust:exact }
+  .word-outline,.page-furniture,.word-page-space,.image-handle,.office-menu,.manuscript.show-marks ::after,.manuscript .selectedCell::after { display:none !important }
+  .word-page-break { height:0; break-after:page }
+  .manuscript .word-match,.manuscript .word-match.current,.manuscript .commented { background:transparent; box-shadow:none }
   .manuscript .ProseMirror-selectednode { outline:0 }
 }

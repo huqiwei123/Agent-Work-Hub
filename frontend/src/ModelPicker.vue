@@ -6,11 +6,13 @@ import ProviderMark from './ProviderMark.vue'
 import I from '../../packages/ui/Icon.vue'
 import { useHub } from './store'
 import { errorText, useAgent } from './agent'
+import { needsImage, type Feature } from '../../packages/shared/featureModels'
 
 const props = defineProps<{
   compact?: boolean
+  feature?: Feature
   floating?: boolean
-  session?: { connection: string; model: string; effort?: Effort; fast?: boolean; running: string | boolean; messages: unknown[] }
+  session?: { connection: string; model: string; effort?: Effort; fast?: boolean; running: string | boolean; messages: unknown[]; inheritedCount?: number }
   config?: { connection: Connection; models: CliModel[]; loading: boolean; error: string }
 }>()
 const emit = defineEmits<{ choose: [id: string, model: string, effort?: Effort, fast?: boolean]; refresh: [] }>()
@@ -22,10 +24,15 @@ const chat = computed(() => {
   if (!c) return props.session ?? a.selected
   return { connection: c.id, model: c.model, fast: c.defaultFast, effort: undefined, running: false, messages: [] }
 })
-const started = computed(() => !!chat.value.messages.length)
+const started = computed(() => !!chat.value.messages.length ||
+  (props.session ? !!props.session.inheritedCount : !props.config && !!a.selected.inherited?.length))
 const current = computed(() => props.config?.connection ?? s.connections.find(c => c.id === chat.value.connection))
-const providers = computed(() => props.config || started.value ? (current.value ? [current.value] : []) : s.connections)
+const providers = computed(() => {
+  if (props.config || started.value) return current.value ? [current.value] : []
+  return props.feature && needsImage(props.feature) ? s.connections.filter(c => c.kind !== 'claude') : s.connections
+})
 const label = computed(() => {
+  if (props.feature) return current.value ? current.value.name + ' · ' + (chat.value.model || '自动选择') : '选择提供商和模型'
   if (props.floating && selected.value?.label) return selected.value.label
   if (props.config) return selected.value?.label && chat.value.model ? selected.value.label : chat.value.model || '自动选择'
   if (current.value && (props.compact || props.session)) return chat.value.model || '自动选择'
@@ -35,7 +42,7 @@ const label = computed(() => {
 const catalog = ref<CliModel[]>([])
 watch(current, async c => {
   catalog.value = []
-  if (props.config || !c || c.kind === 'api') return
+  if (props.feature || props.config || !c || c.kind === 'api') return
   const rows = await a.catalog(c).catch(() => [])
   if (current.value === c) catalog.value = rows
 }, { immediate: true })
@@ -94,7 +101,9 @@ const options = computed<CliModel[]>(() => {
 function open(event?: ToggleEvent) {
   if (event && event.newState !== 'open') return
   const fallback = !started.value && s.model.id ? s.model : undefined
-  void browse(current.value ?? fallback ?? (props.floating ? providers.value[0] : undefined))
+  const preferred = current.value ?? fallback
+  void browse(props.feature ? providers.value.find(c => c.id === preferred?.id) ?? providers.value[0]
+    : preferred ?? (props.floating ? providers.value[0] : undefined))
   nextTick(() => {
     const active = panel.value?.querySelector<HTMLElement>(started.value ? '.models [aria-pressed="true"]' : '.providers [aria-pressed="true"]')
     const target = active ?? panel.value?.querySelector<HTMLElement>('button:enabled') ?? panel.value
@@ -171,9 +180,9 @@ function move(event: KeyboardEvent) {
     v-else
     class="picker r"
     type="button"
-    :class="{ configured: config }"
+    :class="{ configured: config, feature }"
     :aria-label="config ? '选择模型' : '选择提供商和模型'"
-    :title="config ? label : a.modelLabel(chat)"
+    :title="config || feature ? label : a.modelLabel(chat)"
     :disabled="!!chat.running"
     :popovertarget="id"
   >
@@ -187,7 +196,7 @@ function move(event: KeyboardEvent) {
     :popover="floating ? undefined : 'auto'"
     tabindex="-1"
     class="menu-panel model-menu"
-    :class="{ compact, configured: config, 'float-models': floating }"
+    :class="{ compact, configured: config, feature, 'float-models': floating }"
     @toggle="open"
     @keydown="move"
     @keydown.esc.stop="floating && (sheet = '')"
@@ -195,7 +204,8 @@ function move(event: KeyboardEvent) {
     <div class="columns">
       <div class="column providers scroll">
         <div v-if="!floating" class="heading">提供商</div>
-        <p v-if="compact && !s.connections.length && !a.canSchedule">请先在「设置 → 模型连接」中配置模型。</p>
+        <p v-if="feature && !providers.length">请先添加支持生图的 Codex 或 API 连接。</p>
+        <p v-else-if="compact && !s.connections.length && !a.canSchedule">请先在「设置 → 模型连接」中配置模型。</p>
         <button
           v-for="row in providers"
           :key="row.id"
@@ -261,11 +271,11 @@ function move(event: KeyboardEvent) {
     </div>
     <button v-if="!compact && !config" type="button" class="r" @click="s.show('model')"><I name="settings" :size="16" />管理连接</button>
   </div>
-  <button v-if="!floating && current && (supportsFast || chat.fast)" type="button" class="quick r"
+  <button v-if="!feature && !floating && current && (supportsFast || chat.fast)" type="button" class="quick r"
     :title="speedTitle" :aria-pressed="!!chat.fast" :disabled="!!chat.running" @click="toggleFast">
     <Zap :size="16" aria-hidden="true" />{{ config ? '新对话快速模式' : '快速模式' }}
   </button>
-  <label v-if="!floating && !config && current && (efforts.length || effort)" class="effort r"
+  <label v-if="!feature && !floating && !config && current && (efforts.length || effort)" class="effort r"
     :title="current.kind === 'api' ? '推理强度 · 需接口支持 reasoning_effort' : '推理强度'">
     <Gauge v-if="compact || session" :size="15" aria-hidden="true" />
     <span v-else>强度</span>
@@ -361,6 +371,17 @@ function move(event: KeyboardEvent) {
   right: 12px;
   width: auto;
   max-width: 430px;
+}
+.picker.feature {
+  max-width: 100%;
+  width: 100%;
+  justify-content: space-between;
+  border: 1px solid var(--border);
+}
+.model-menu.feature {
+  width: min(430px, calc(100vw - 32px));
+  left: auto;
+  right: anchor(right);
 }
 .columns {
   display: flex;

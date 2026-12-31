@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
-import { ChevronDown, ChevronsDown, ChevronsLeft, ChevronsRight, ChevronUp, ChevronsUp, History, ListTree, LoaderCircle, Pin, Plus, Square } from 'lucide-vue-next'
+import { ArrowUp, ChevronDown, ChevronsDown, ChevronsLeft, ChevronsRight, ChevronUp, ChevronsUp, History, ListTree, Pin, Plus, Square } from 'lucide-vue-next'
+import { chatInput } from '../../packages/shared/agent'
 import { isFeed } from '../../packages/shared/feed'
 import Assistant from './Assistant.vue'
 import FeedSidebar from './FeedSidebar.vue'
 import ChatHistory from './ChatHistory.vue'
+import BranchButton from '../../packages/ui/BranchButton.vue'
 import ModelPicker from './ModelPicker.vue'
 import { useAgent } from './agent'
 import { call, useHub } from './store'
@@ -14,6 +16,10 @@ const a = useAgent()
 const feed = computed(() => isFeed(s.activeApp))
 const questions = computed(() => feed.value ? s.feed.conversation.map(m => m.question) : a.selected.messages.map(m => m.ask))
 const running = computed(() => feed.value ? s.feed.working : !!a.selected.running)
+const inherited = computed(() => feed.value ? s.feed.inherited : a.selected.inherited?.length)
+const correction = computed(() => running.value && (feed.value
+  ? chatInput(s.feed.draft, s.feed.attachments)
+  : a.selected.messages.at(-1)?.status === 'pending' && chatInput(a.selected.text, a.selected.attachments)))
 const preview = computed(() => {
   const last = a.selected.messages.at(-1)
   const text = feed.value ? s.feed.conversation.at(-1)?.reply : last?.answer || last?.progress
@@ -81,6 +87,11 @@ async function selected() {
   await nextTick()
   box.value?.querySelector<HTMLElement>('.draft textarea, .draft input')?.focus()
   showThread()
+}
+function toggleBranch() {
+  if (feed.value) s.feed.toggleBranch()
+  else a.toggleBranch()
+  void selected()
 }
 function history() {
   if (sheet.value === 'history') return collapse()
@@ -182,21 +193,24 @@ onBeforeUnmount(() => {
       </div>
       <component :is="feed ? FeedSidebar : Assistant" :key="s.active" floating
         v-bind="feed ? { tab: 'assistant' } : { compact: true }">
-        <template #floating-tools>
+        <template #floating-tools="{ branchBusy }">
           <div class="float-start r">
             <button type="button" title="收起悬浮对话框" aria-expanded="true" @click="collapse(); folded = true"><ChevronsLeft :size="16" /></button>
-            <button class="float-history" type="button" title="历史对话" :aria-expanded="sheet === 'history'" @click="history">
+            <button v-if="inherited == null" class="float-history" type="button" title="历史对话" :aria-expanded="sheet === 'history'" @click="history">
               <History :size="16" />
             </button>
+            <BranchButton icon-only :inherited="inherited" :disabled="branchBusy" @click="toggleBranch" />
           </div>
           <div class="float-controls r">
             <ModelPicker compact floating v-model:sheet="sheet"
               :session="feed ? { connection: s.feed.model?.id || '', model: s.feed.model?.model || '', effort: s.feed.choice?.effort,
-                fast: s.feed.choice ? s.feed.choice.fast : s.feed.model?.defaultFast, running: s.feed.working, messages: s.feed.conversation } : undefined"
+                fast: s.feed.choice ? s.feed.choice.fast : s.feed.model?.defaultFast,
+                running: s.feed.working, messages: s.feed.conversation, inheritedCount: s.feed.inherited } : undefined"
               @choose="s.feed.choose" />
-            <button v-if="running" type="button" :disabled="feed || a.selected.running === 'saving'" :title="feed ? '生成中' : '停止生成'" @click="a.stop(a.selected)">
-              <LoaderCircle v-if="feed" :size="15" /><Square v-else :size="13" fill="currentColor" />
+            <button v-if="running" type="button" :disabled="!feed && a.selected.running === 'saving'" title="停止生成" @click="feed ? s.feed.stop() : a.stop(a.selected)">
+              <Square :size="13" fill="currentColor" />
             </button>
+            <button v-if="correction" type="submit" title="立即发送补充或修正" aria-label="发送"><ArrowUp :size="16" /></button>
           </div>
         </template>
       </component>

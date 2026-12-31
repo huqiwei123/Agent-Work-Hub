@@ -55,6 +55,8 @@ async function confirm() {
       <div v-else class="chatcard preview">
         <template v-if="p.id === 'notebook'">
           <strong>{{ action.args.title }}</strong>
+          <div v-if="p.namedAppend?.createIfMissing">追加到笔记末尾，找不到同名笔记时新建</div>
+          <div v-else-if="action.tool === 'notebook_edit'">{{ action.args.operation === 'insertAfter' ? '在「' + action.args.original + '」后插入' : '追加到笔记末尾' }}</div>
           <ChatText class="body scroll" summary notebook :text="noteMarkdown(String(action.args.title), String(action.args.body))" />
         </template>
         <template v-else>
@@ -63,7 +65,7 @@ async function confirm() {
         </template>
         <div class="r">
           <button class="btn" :disabled="p.busy" @click="cancel">取消</button>
-          <button class="btn primary" :disabled="p.busy" @click="confirm">{{ p.id === 'notebook' ? '确认新建笔记' : '确认执行' }}</button>
+          <button class="btn primary" :disabled="p.busy" @click="confirm">{{ p.id === 'notebook' ? action.tool === 'notebook_edit' ? '确认写入' : '确认新建笔记' : '确认执行' }}</button>
         </div>
       </div>
     </template>

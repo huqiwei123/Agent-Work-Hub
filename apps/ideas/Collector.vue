@@ -166,7 +166,7 @@ function paste(e: ClipboardEvent) {
       <button type="button" class="action" @click="copyText(item.snapshot!)"><Clipboard />复制正文</button>
     </template>
   </DeskDialog>
-  <ImagePreview v-if="preview" :src="item.image" :name="titleOf(item)" @close="preview = false" />
+  <ImagePreview v-if="preview" :items="[{ src: item.image, name: titleOf(item) }]" :start="0" @close="preview = false" />
 </template>
 
 <style scoped>

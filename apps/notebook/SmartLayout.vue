@@ -6,6 +6,7 @@ import { closeHistory } from '@tiptap/pm/history'
 import { CheckCheck, LoaderCircle, RefreshCw, WandSparkles, X } from 'lucide-vue-next'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
 import { layoutModes, smartLayout, type LayoutMode } from '../../packages/shared/notebookAI'
+import { modelLabels } from './modelLabels'
 import { layoutResult, layoutTransaction, type LayoutTarget } from './smartLayout'
 
 const props = defineProps<{ editor: Editor; target: LayoutTarget }>()
@@ -117,7 +118,7 @@ function apply(replace: boolean) {
           <button v-if="strict || target.replace" class="btn primary" @click="apply(true)">应用排版</button>
         </template>
         <template v-else>
-          <small class="sp">将把{{ target.scope }}发给默认模型</small>
+          <small class="sp">将把{{ target.scope }}发给「{{ modelLabels.layout || '默认模型' }}」</small>
           <button class="btn primary" :disabled="!!blocked" @click="generate">生成预览</button>
         </template>
       </div>

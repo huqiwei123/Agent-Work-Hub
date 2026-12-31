@@ -10,6 +10,7 @@ import FontSize from '../../apps/notebook/FontSize.vue'
 import { fontSizes } from '../../apps/notebook/book'
 import { systemFonts } from './systemFonts'
 import { appSource, icon, useHub } from './store'
+import FeatureModels from './FeatureModels.vue'
 import BrowserSettings from './BrowserSettings.vue'
 import CalloutSettings from './CalloutSettings.vue'
 import FeedSettings from './FeedSettings.vue'
@@ -77,6 +78,7 @@ onUnmounted(() => { s.configAppId = '' })
         </div>
         <small>已安装</small>
       </div>
+      <FeatureModels v-if="app.builtin" :app="app.id" :disabled="busy" />
       <FeedSettings v-if="isFeed(app)" />
       <BrowserSettings v-if="app.builtin && app.id === 'browser'" />
       <LocalOptions v-if="!app.builtin && app.settings?.length" :app="app" v-model:busy="busy" />
@@ -126,7 +128,7 @@ onUnmounted(() => { s.configAppId = '' })
           @change="setNotebook({ notebookOutlineRuler: ($event.target as HTMLInputElement).checked })" />
       </label>
       <div v-if="app.builtin && app.id === 'notebook'" class="setting">
-        <span>AI 行内补全<small>自动模式会在停笔后将光标附近的文字发送给默认模型。</small></span>
+        <span>AI 行内补全<small>自动模式会在停笔后将光标附近的文字发送给行内补全模型。</small></span>
         <GlassTrack class="segments" aria-label="AI 行内补全">
           <button :aria-pressed="!s.notebookAutoComplete" @click="setNotebook({ notebookAutoComplete: false })">手动</button>
           <button :aria-pressed="s.notebookAutoComplete" @click="setNotebook({ notebookAutoComplete: true })">自动</button>

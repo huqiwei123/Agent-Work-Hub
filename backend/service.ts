@@ -1,4 +1,4 @@
-import { mentions } from '../packages/shared/collaboration'
+import { mentions, pagePrompt, type AssistantPages } from '../packages/shared/collaboration'
 import { collaborate } from './collaboration'
 import { cliHistory, historyKey } from './chatHistory'
 import { activityCalls } from '../packages/shared/chatHistory'
@@ -40,6 +40,7 @@ let library: FileCenter
 let sync: WorkspaceSync
 let cliFolder: string
 const runs = new Map<string, AbortController>()
+const steering = new Map<string, (next: string, input: string) => Promise<boolean>>()
 
 // IPC replies can overtake queued renderer events. Return the complete timeline with the answer too.
 function chatStream(id: string, signal: AbortSignal, channel: 'delta' | 'workshop', building = false) {
@@ -53,18 +54,24 @@ function chatStream(id: string, signal: AbortSignal, channel: 'delta' | 'worksho
     if (chunk && !building) offset += chunk.length
     port.postMessage({ event: channel, data: { id, chunk, stage, steps: event && steps } })
   }
-  return { steps, send }
+  function redirect(next: string) {
+    id = next
+    steps.length = offset = 0
+    send({ event: { type: 'thinking' } })
+  }
+  return { steps, send, redirect }
 }
 
 async function reply(c: Connection, text: string, options: {
   turn?: Turn; testing?: boolean; instructions?: string; articleId?: string; feedHash?: string
+  pages?: AssistantPages
   attachments?: Turn['attachments']; files?: Turn['files']; feedRequest?: string; feedQuestion?: string; feedHistory?: Turn['history']
 } = {}) {
   const { turn, testing, articleId, feedHash } = options
   if (!testing) c = agent.tokens.track(c, turn?.active === 'bot' ? 'chat' : turn || feedHash ? 'app' : 'other')
   const id = articleId ?? turn?.id ?? options.feedRequest ?? crypto.randomUUID()
   const controller = new AbortController()
-  const { steps, send } = chatStream(id, controller.signal, 'delta')
+  const { steps, send, redirect } = chatStream(id, controller.signal, 'delta')
   runs.set(id, controller)
   try {
     const { prompt: appPrompt, tools: available } = ws.assistantContext(
@@ -106,20 +113,22 @@ async function reply(c: Connection, text: string, options: {
     }
     const attachments = turn?.attachments ?? options.attachments
     const files = turn?.files ?? options.files ?? []
-    const temporary = !!requested || !!attachments?.length || !!files.length || pdf || notebook || browser || !!articleId?.startsWith('notebook:')
+    const temporary = !!turn?.temporary || !!options.feedRequest || !!requested || !!attachments?.length || !!files.length || pdf || notebook || browser || !!articleId?.startsWith('notebook:')
     const article = reading ? readingInput(turn) : undefined
     const content = turn || files.length
       ? await library.attach(text, files, c.kind === 'api', article)
       : { text, images: [] }
     const readingLength = article ? article.text.length - text.length : 0
     if (attachments?.length) appendAttachments(content, attachments, content.text.length - readingLength)
-    const { text: prompt, images } = content
+    const source = turn?.active ?? (feedHash ? feedId : 'bot')
+    const prompt = pagePrompt(options.pages?.[source]) + content.text
+    const { images } = content
     const presentation = (result: AssistantReply) => {
       if ('text' in result) return presentReply(result, images)
       const action = result.action
       if (notebook && 'tool' in action && typeof action.args.body === 'string' &&
           (action.tool === 'notebook_create' || action.tool === 'notebook_edit' &&
-            (action.args.operation === 'append' || action.args.operation === 'rewrite')))
+            (action.args.operation === 'append' || action.args.operation === 'insertAfter' || action.args.operation === 'rewrite')))
         return { ...result, noteLayout: packLayout(action.args.body, images) }
       return result
     }
@@ -143,7 +152,6 @@ async function reply(c: Connection, text: string, options: {
     const signature = createHash('sha256').update(JSON.stringify([
       c.id, instructions, ...(appRole ? [turn?.active, turn?.appHash, appRole, normalProtocol, available] : []),
     ])).digest('hex')
-    const source = turn?.active ?? (feedHash ? feedId : 'bot')
     const question = turn?.input ?? options.feedQuestion ?? ''
     const history = turn?.history ?? options.feedHistory ?? []
     if (report && source !== 'bot' && question.includes('@')) {
@@ -152,8 +160,11 @@ async function reply(c: Connection, text: string, options: {
         if (requested) throw Error('请分开发送当前应用的工具指令和跨应用协作请求。')
         const origin = ws.app(source).info
         const revision = origin.policyRevision
+        const previous = turn?.previousNoteImage && !images.length && routes.some(r => r.app.builtin && r.app.id === 'notebook')
+          ? inlineImage(turn.previousNoteImage) : undefined
         const result = await collaborate({
-          connection: c, source: origin, routes, input: question, prompt, images,
+          connection: c, source: origin, routes, input: question, prompt, images, pages: options.pages,
+          hasPreviousImage: !!previous,
           history, cwd: cliFolder, signal: controller.signal, report, skill,
           context: app => app.id === source ? ws.assistantContext(source, turn?.appHash ?? feedHash)
             : ws.assistantContext(app.id, app.hash, true),
@@ -162,9 +173,12 @@ async function reply(c: Connection, text: string, options: {
         if (active.hash !== origin.hash || active.policyRevision !== revision)
           throw Error('发起协作的应用或助手设置已变化，请重新提问。')
         // The next regular turn resumes from saved Q&A, never from the last guest's CLI role.
+        // Resolve the local reference only after all agents have finished. In particular,
+        // never serialize the original pixels into a later guest's prompt.
         for (const proposal of result.proposals)
-          if (proposal.id === 'notebook' && 'tool' in proposal.action) bindNotePictures(proposal.action, images)
-        if (turn && !browser && c.kind !== 'api') agent.set(key, JSON.stringify({ signature }))
+          if (proposal.id === 'notebook' && 'tool' in proposal.action)
+            bindNotePictures(proposal.action, previous ? [previous] : images)
+        if (turn && !turn.temporary && !browser && c.kind !== 'api') agent.set(key, JSON.stringify({ signature }))
         return { ...result, ...presentReply(result, images), steps }
       }
     }
@@ -182,7 +196,7 @@ async function reply(c: Connection, text: string, options: {
       if ('text' in result) return testing ? {} : result.text
       throw Error('此请求不支持工具调用')
     }
-    const saved = turn && JSON.parse(agent.get(key) || 'null')
+    const saved = turn && !temporary && JSON.parse(agent.get(key) || 'null')
     // A CLI session containing a dropped file must never be resumed.
     const session = !temporary && saved?.signature === signature && saved.history === historyKey(history) ? saved.id : undefined
     const acceptImages = !!(turn || options.feedRequest)
@@ -199,7 +213,14 @@ async function reply(c: Connection, text: string, options: {
       instructions, turn && '本地日期：' + today + '。' + mode,
       !session && cliHistory(history, contextLimit - (prompt.length - readingLength)), prompt,
     ].filter(Boolean).join('\n')
-    const result = await cliChat({ ...c, report, acceptImages }, input, cliFolder, session,
+    let redirected = false
+    const result = await cliChat({ ...c, report, acceptImages, onSteer: acceptImages ? steer => {
+      steering.set(id, (next, correction) => steer(correction, () => {
+        redirected = true
+        structured = undefined
+        redirect(next)
+      }))
+    } : undefined }, input, cliFolder, session,
       AbortSignal.any([controller.signal, AbortSignal.timeout(articleId || reading || acceptImages ? 600000 : 120000)]), emit, images, skill, cliRole, temporary)
     controller.signal.throwIfAborted()
     if (testing) return { model: result.model }
@@ -216,7 +237,7 @@ async function reply(c: Connection, text: string, options: {
     }
     const reply = pictures.reply(result.text, images.length)
     if (!turn) return { ...presentReply(reply, images), steps }
-    if (!browser) agent.set(key, JSON.stringify(temporary ? { signature } : {
+    if (!browser && !turn.temporary) agent.set(key, JSON.stringify(temporary || redirected ? { signature } : {
       signature, id: result.session,
       history: historyKey([...history, { ask: turn.input, answer: reply.text, calls: activityCalls(steps) }]),
     }))
@@ -228,6 +249,7 @@ async function reply(c: Connection, text: string, options: {
     return { ...presentation(reply), steps, model: result.model }
   } finally {
     finishSteps(steps)
+    steering.delete(id)
     runs.delete(id)
   }
 }
@@ -300,14 +322,26 @@ function handle(action: string, args: any[]) {
       return sync.importPackage(id)
     case 'files':
       return library.list()
+    case 'libraryFolders':
+      return library.directories()
+    case 'saveLibraryFolder':
+      return library.saveDirectory(id, data, extra)
+    case 'removeLibraryFolder':
+      return library.removeDirectory(id)
+    case 'moveLibraryFile':
+      return library.moveFile(id, data)
     case 'linkFolder':
       return library.folders.link(id)
     case 'unlinkFolder':
       return library.folders.unlink(id)
     case 'linkedFiles':
-      return library.folders.list()
+      return library.folders.list(id === 'open')
     case 'noteMedia':
       return library.mediaChunk(id, data)
+    case 'libraryVideo':
+      return library.videoInfo(id)
+    case 'libraryVideoChunk':
+      return library.videoChunk(id, data, extra)
     case 'fileInfo':
       return library.info(id)
     case 'readChatImage':
@@ -315,7 +349,7 @@ function handle(action: string, args: any[]) {
     case 'readChatFile':
       return library.readChatFile(id)
     case 'uploadFiles':
-      return library.upload(id)
+      return library.upload(id, data)
     case 'renameFile':
       return library.rename(id, data)
     case 'deleteFile':
@@ -350,10 +384,10 @@ function handle(action: string, args: any[]) {
       return reply(id, '连接测试，请回复 OK。', { testing: true })
     case 'assistant':
       agent.checkConnection(data.thread, id.id)
-      return reply(forTurn(id, data.model, data.effort, data.fast), data.input, { turn: data })
+      return reply(forTurn(id, data.model, data.effort, data.fast), data.input, { turn: data, pages: extra })
     case 'feedChat':
       return reply(forTurn(id, data.model, data.effort, data.fast), data.input, {
-        feedHash: extra, feedRequest: data.id, feedQuestion: data.question, feedHistory: data.history, attachments: args[3], files: data.files,
+        feedHash: extra, feedRequest: data.id, feedQuestion: data.question, feedHistory: data.history, attachments: args[3], files: data.files, pages: args[4],
       })
     case 'model':
       return reply(id, data, { instructions: extra, articleId: args[3] })
@@ -365,6 +399,8 @@ function handle(action: string, args: any[]) {
       return generateNotebookImage(agent.tokens.track(id, 'other'), data, extra, cliFolder, signal, args[4] === true)
         .finally(() => runs.delete(requestId))
     }
+    case 'steerChat':
+      return steering.get(id)?.(data, extra) ?? false
     case 'stopChat':
       return runs.get(id)?.abort()
     case 'cancelAll':
@@ -432,7 +468,8 @@ function handle(action: string, args: any[]) {
       return ws.storage(id, true, data)
     case 'confirmAppTool':
       ws.checkExecution(id, extra.tool, extra.tool, args[3] === true, args[4])
-      return ws.confirmAppTool(id, data, extra, args[3] === true)
+      if (args[6]) ws.checkExecution(id, 'notebook_create', 'notebook_create', true, args[4])
+      return ws.confirmAppTool(id, data, extra, args[3] === true, args[5])
     case 'confirmTask':
     case 'confirmSchedule': {
       const tool = action === 'confirmSchedule' ? 'plan_schedule_today' : id.tasks ? 'plan_create_tasks' :
@@ -481,7 +518,8 @@ const mutations = new Set(['put', 'confirmAppTool', 'confirmTask', 'confirmSched
 port.on('message', async ({ data: { seq, action, args } }) => {
   try {
     const data = await handle(action, args)
-    if (mutations.has(action) || (['settings', 'widgets'].includes(action) && args[0] !== undefined) ||
+    const playback = action === 'put' && args[0] === 'video-player' && ws.bundles.get(args[0])?.info.builtin
+    if ((mutations.has(action) && !playback) || (['settings', 'widgets'].includes(action) && args[0] !== undefined) ||
         (action === 'localOptions' && args[2] !== undefined)) sync.dirty()
     port.postMessage({ seq, data })
   } catch (error) {

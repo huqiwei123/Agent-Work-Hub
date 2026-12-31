@@ -2,6 +2,7 @@
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { Check, Copy, FilePlus2, Pencil, Plus, Trash2, Upload } from 'lucide-vue-next'
 import { confirmAction, copyOf, fail, pickFiles, status, uid } from '../../packages/sdk/desk'
+import { onDocument } from '../../packages/sdk/openDocument'
 import { usePageHistory } from '../../packages/sdk/navigation'
 import DeskDialog from '../../packages/ui/DeskDialog.vue'
 import Editor from './Editor.vue'
@@ -49,6 +50,13 @@ async function importFile() {
     add(...importXmind(new Uint8Array(await file.arrayBuffer())))
   } catch (e) { fail(e) }
 }
+onDocument('xmind', ({ bytes, source }) => {
+  const existing = data.sheets.find(sheet => sheet.source === source)
+  if (existing) return open(existing)
+  const sheets = importXmind(bytes)
+  for (const sheet of sheets) sheet.source = source
+  add(...sheets)
+})
 onUnmounted(window.awh.listen(async ({ type, payload }) => {
   if (type !== 'assistant-tool' || payload.tool !== createMapTool) return
   const { id, args } = payload
@@ -75,7 +83,7 @@ onUnmounted(window.awh.listen(async ({ type, payload }) => {
         <b class="cut">{{ sheet.name }}</b><Check v-if="sheet === active" class="accent" /><small>{{ sheet.structure }}</small>
       </button>
       <button type="button" class="icon-btn" title="重命名工作表" @click="rename(sheet)"><Pencil /></button>
-      <button type="button" class="icon-btn" title="复制工作表" @click="add({ ...copyOf(sheet), id: uid(), name: sheet.name + ' 副本' })"><Copy /></button>
+      <button type="button" class="icon-btn" title="复制工作表" @click="add({ ...copyOf(sheet), source: undefined, id: uid(), name: sheet.name + ' 副本' })"><Copy /></button>
       <button type="button" class="icon-btn" title="删除工作表" @click="remove(sheet)"><Trash2 /></button>
     </div>
     <template #footer>

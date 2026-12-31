@@ -3,6 +3,7 @@ import { describe, exportBlocks } from './wiki'
 import { DOMSerializer } from '@tiptap/pm/model'
 import { label, type Note } from './book'
 import { cover } from './art'
+import { embedNoteImages } from './noteImages'
 import { exportMarkdown, exportName } from './exportMarkdown'
 import './print.css'
 import { renderSource, type SourceType } from './richBlocks'
@@ -60,7 +61,7 @@ export async function exportNote(format: 'md' | 'pdf', note: Note, notes: Note[]
   const name = exportName(title, format)
   const body = exportBlocks(editor.getJSON(), notes)
   if (format === 'md') {
-    const text = exportMarkdown(title, body, node => {
+    const text = exportMarkdown(title, await embedNoteImages(body), node => {
       if (node.type === 'wikiLink' || node.type === 'syncBlock') {
         const { title, detail } = describe(notes.find(n => n.id === node.attrs?.id), node.attrs?.blockId)
         return title + (detail ? '#' + detail : '')

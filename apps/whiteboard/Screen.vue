@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { onDocument } from '../../packages/sdk/openDocument'
 import { usePageHistory } from '../../packages/sdk/navigation'
 import { onWidget } from '../../packages/sdk/widget'
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
@@ -67,7 +68,7 @@ function saveBoard() {
   }
 }
 function clone(b: Board) {
-  addBoard({ ...copyOf(b), id: uuid(), name: b.name + ' 副本', updated: Date.now() })
+  addBoard({ ...copyOf(b), source: undefined, id: uuid(), name: b.name + ' 副本', updated: Date.now() })
 }
 async function remove(b: Board) {
   if (!await confirmAction('删除「' + b.name + '」？', '白板和其中的元素将无法恢复。')) return
@@ -77,6 +78,12 @@ async function remove(b: Board) {
   }
   data.boards = data.boards.filter(o => o.id !== b.id)
 }
+onDocument('whiteboard', async ({ name, bytes, source }, current) => {
+  const existing = data.boards.find(board => board.source === source)
+  if (existing) return openBoard(existing)
+  const next = await importBoardFile(new File([bytes.slice()], name))
+  if (current()) addBoard({ ...next, source })
+})
 async function importBoard() {
   const [file] = await pickFiles('.excalidraw,.json')
   if (!file) return
