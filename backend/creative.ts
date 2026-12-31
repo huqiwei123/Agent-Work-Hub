@@ -8,6 +8,7 @@ import { noteCanvas } from './notebookAI.ts'
 
 export function saveAs(win: BaseWindow, info: AppInfo, signal: AbortSignal, { name, content }: BuiltinActions['export']['request']) {
   const formats = info.builtin && info.id === 'word' ? /^\.(docx|txt|pdf)$/i
+    : info.builtin && info.id === 'image-editor' ? /^\.(png|jpe?g|webp)$/i
     : info.builtin && info.id === 'excel' ? /^\.(xlsx|csv|pdf)$/i
     : info.builtin && info.id === 'pdf' ? /^\.pdf$/i : info.builtin && info.id === 'notebook' ? /^\.(md|pdf)$/i : isCreativeApp(info)
     ? /^\.(csv|json|excalidraw|opml|md|txt|xml|sql|yaml|toml|png|webp|jpe?g|gif|avif|svg)$/i

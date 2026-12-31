@@ -55,6 +55,7 @@ async function loadPictures() {
     </template>
     <template v-else>
       <p v-if="rewriting" class="warning">将替换全部正文，原有图片、附件和其他内容也会被移除。</p>
+      <p v-if="draft.operation === 'insertAfter'">在「{{ draft.original }}」后插入</p>
       <ChatText class="article-body" summary notebook :text="preview.htmlSource" />
       <button v-if="preview.pending.size" class="btn" :disabled="busy || loading"
         :title="[...preview.pending].join('\n')" @click="loadPictures">
@@ -66,7 +67,7 @@ async function loadPictures() {
       <button class="btn" :disabled="busy || loading" @click="emit('cancel')">取消</button>
       <button class="btn" :class="removing || rewriting ? 'warning' : 'primary'" :disabled="busy || loading"
         @click="emit('confirm', loaded.size ? preview.body : undefined)">
-        {{ removing ? '移到最近删除' : rewriting ? '确认重写全文' : draft.operation === 'create' ? '确认新建笔记' : draft.operation === 'append' ? '确认写入' : '确认修改' }}
+        {{ removing ? '移到最近删除' : rewriting ? '确认重写全文' : draft.operation === 'create' ? '确认新建笔记' : draft.operation === 'append' || draft.operation === 'insertAfter' ? '确认写入' : '确认修改' }}
       </button>
     </div>
   </section>

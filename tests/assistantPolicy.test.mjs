@@ -71,6 +71,9 @@ test('工具按来源重新校验，关闭邀请不影响本应用，换包重�
   ws.checkExecution('notebook', 'notebook_create', 'notebook_create', true, auto)
   assert.throws(() => ws.checkExecution('notebook', 'notebook_delete', 'notebook_delete', false, auto))
   assert.throws(() => ws.checkExecution('notebook', 'notebook_edit', 'notebook_edit', false, auto))
+  assert.deepEqual(toolsForApp(info, true).map(toolName), ['notebook_create', 'notebook_edit'])
+  policy.tools.notebook_edit.scope = 1
+  save(policy)
   assert.deepEqual(toolsForApp(info, true).map(toolName), ['notebook_create'])
   policy.invitations = false
   save(policy)

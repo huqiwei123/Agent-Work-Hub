@@ -22,7 +22,11 @@ const covers = computed(() => tasks.value.flatMap(({ note, progress }) => progre
 const emojis = inject(emojiTasksKey)!
 const background = computed(() => [...props.tagTasks, ...covers.value, ...emojis.items])
 const heading = computed(() => {
-  if (emojis.items.length) return props.tagTasks.length || covers.value.length ? 'AI 生成任务' : '表情生成任务'
+  if (emojis.items.length) {
+    if (props.tagTasks.length || covers.value.length) return 'AI 生成任务'
+    if (emojis.items.every(task => task.kind === '表情')) return '表情生成任务'
+    return emojis.items.some(task => task.kind === '表情') ? 'AI 生成任务' : '贴图生成任务'
+  }
   return !props.tagTasks.length ? '封面生成任务' : covers.value.length ? 'AI 生成任务' : '标签生成任务'
 })
 const running = computed(() => background.value.filter(task => task.status === '生成中' || task.status === '保存中').length)
@@ -101,7 +105,7 @@ watchEffect(() => {
           <Smile v-else class="blue" :size="17" />
           <span class="details">
             <strong class="cut">{{ label(task.note) }}</strong>
-            <small class="cut">表情 · {{ task.prompt }}</small>
+            <small class="cut">{{ task.kind }} · {{ task.prompt }}</small>
           </span>
           <span class="task-status" :data-status="task.status">
             <component :is="icons[task.status]" :size="15" />{{ task.status === '已完成' ? '待确认' : task.status }}

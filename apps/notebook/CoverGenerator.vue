@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, watchEffect, watchPostEffect } from 'vue'
 import { ArrowRight, ChevronLeft, ChevronRight, CodeXml, Image as ImageIcon, LoaderCircle, Minus, Search, Sparkles, X } from 'lucide-vue-next'
 import { noImageCapability } from '../../packages/shared/notebookAI'
+import { modelLabels } from './modelLabels'
 import { label, type Note } from './book'
 import { coverBrief, coverPreview, coverRequest, type CoverMode } from './coverArt'
 import { renderCoverCode } from './coverCode'
@@ -238,9 +239,12 @@ async function apply() {
           </label>
         </div>
       </details>
-      <p v-if="choice === 'auto'">默认模型会参考全部 {{ all.styles.length }} 种风格的提示词，根据下方摘录和绘制选项选定画风，再{{ mode === 'code' ? '编写 SVG，由笔记本在本机绘制。' : '生成图片。' }}</p>
-      <p v-else-if="mode === 'code'">默认模型根据所选画风、绘制选项和下方摘录编写 SVG，笔记本在本机绘制。仅需模型支持文本输出。</p>
-      <p v-else>默认模型会根据所选画风、绘制选项和下方摘录生成图片。</p>
+      <p v-if="!pending">
+        <template v-if="choice === 'auto'">「{{ modelLabels.coverText || '默认模型' }}」会根据下方摘录和绘制选项，从 {{ all.styles.length }} 种风格中选择画风。</template>
+        <template v-else-if="online && mode === 'model'">识别专有名词时，会将摘录交给「{{ modelLabels.coverText || '默认模型' }}」。</template>
+        <template v-if="mode === 'code'">「{{ modelLabels.coverText || '默认模型' }}」根据画风、绘制选项和摘录编写 SVG，由笔记本在本机绘制。</template>
+        <template v-else>「{{ modelLabels.cover || '默认模型' }}」根据画风、绘制选项和摘录生成图片。</template>
+      </p>
       <div class="r cover-lookup">
         <label class="r"><input v-model="online" type="checkbox" :disabled="!!pending" />联网核对专有名词</label>
         <small>仅向维基百科查询识别出的名称，最多 2 个</small>
@@ -396,7 +400,7 @@ async function apply() {
   .style-grid { grid-template-columns: minmax(0, 1fr) }
   .advanced-art > div { grid-template-columns: 1fr }
 }
-.cover-generator p { font-size: 13px; line-height: 1.65; margin: 12px 0 }
+.cover-generator p { font-size: 13px; line-height: 1.65; margin: 12px 0; overflow-wrap: anywhere }
 .cover-lookup { gap: 4px 12px; flex-wrap: wrap; margin-bottom: 12px; font-size: 13px }
 .cover-lookup label { gap: 7px; cursor: pointer }
 .cover-lookup input { width: 15px; height: 15px; margin: 0; accent-color: var(--blue); cursor: inherit }

@@ -1,18 +1,19 @@
 import type { JSONContent } from '@tiptap/core'
 import type { AppCall } from '../../packages/shared/model'
+import type { NotebookAppend } from '../../packages/shared/collaboration'
 import { label, type Note } from './book.ts'
 import { articleDraft } from './noteMarkdown.ts'
 
 export const noteOperations = {
   create: '新建笔记', append: '追加正文', replace: '替换文字', rename: '修改标题',
-  rewrite: '重写全文', delete: '删除笔记',
+  insertAfter: '在指定位置后写入', rewrite: '重写全文', delete: '删除笔记',
 }
 
 function noteOperation({ tool, args }: AppCall): keyof typeof noteOperations {
   if (tool === 'notebook_create') return 'create'
   if (tool === 'notebook_delete') return 'delete'
   const op = args.operation
-  if (tool === 'notebook_edit' && (op === 'append' || op === 'replace' || op === 'rename' || op === 'rewrite')) return op
+  if (tool === 'notebook_edit' && (op === 'append' || op === 'insertAfter' || op === 'replace' || op === 'rename' || op === 'rewrite')) return op
   throw Error('请选择有效的笔记操作。')
 }
 
@@ -25,6 +26,8 @@ export function noteCommand(call: AppCall, blankNote = false) {
     throw Error('请提供完整的笔记标题，新标题最多 100 字。')
   const original = typeof args.original === 'string' ? args.original : ''
   const body = typeof args.body === 'string' ? args.body : ''
+  if (operation === 'insertAfter' && (!original.trim() || /[\r\n]/.test(original)))
+    throw Error('请提供插入位置的标题、段落或列表项原文。')
   if (operation === 'replace') {
     if (!original.trim() || typeof args.body !== 'string' || /[\r\n]/.test(original + body) || original === body)
       throw Error('请提供段落中需要替换的原文和修改后的文字。')
@@ -52,6 +55,22 @@ export function emptyNoteBody(doc: JSONContent) {
 
 export function appendNoteBody(doc: JSONContent, addition: JSONContent): JSONContent {
   return { ...doc, content: [...(emptyNoteBody(doc) ? [] : doc.content ?? []), ...(addition.content ?? [])] }
+}
+
+// Only an explicitly named destination can fall back to creating a new note.
+// Resolve against the public book at commit time, never the current tab or selection.
+export function appendTarget(title: string, binding: NotebookAppend, notes: Note[]) {
+  const matches = notes.filter(n => !n.deleted && ('id' in binding ? n.id === binding.id : n.title.trim() === title))
+  if (matches.length > 1) throw Error('有多篇同名笔记，请打开目标笔记并指定追加到当前笔记。')
+  const item = matches[0]
+  if (!item) {
+    if ('id' in binding) throw Error('原笔记已不可用，未写入其他笔记。')
+    if (!binding.createIfMissing) throw Error('未找到同名笔记，笔记助手没有协作新建权限。')
+    if (title.length > 100) throw Error('新笔记标题最多 100 字。')
+    return
+  }
+  if (item.readOnly) throw Error('这篇笔记已锁定为只读，请先解锁。')
+  return item
 }
 
 export function noteTarget(command: NoteCommand, scope: Note[], snapshot: NoteScope, single: boolean) {

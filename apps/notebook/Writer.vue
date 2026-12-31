@@ -16,11 +16,11 @@ import { TableKit } from '@tiptap/extension-table'
 import { DragHandle } from '@tiptap/extension-drag-handle'
 import {
   BetweenHorizontalEnd, BetweenHorizontalStart, BetweenVerticalEnd, BetweenVerticalStart, Columns3,
-  Captions, ChevronsLeft, ChevronsRight, Link2, Paperclip, MessageSquarePlus, PanelTop, Rows3, Smile, Table2, TableCellsMerge, TableCellsSplit, Trash2,
+  Captions, ChevronsLeft, ChevronsRight, Link2, Paperclip, MessageSquarePlus, PanelTop, Rows3, Smile, Sticker, Table2, TableCellsMerge, TableCellsSplit, Trash2,
 } from 'lucide-vue-next'
 import { mediaKey, type BoardReference, type NotebookOutline } from '../../packages/shared/creative'
 import BoardCard from './BoardCard.vue'
-import PhotoPreview from './PhotoPreview.vue'
+import PhotoViewer, { type PreviewImage } from '../../packages/ui/PhotoViewer.vue'
 import { localEdition } from './edition'
 import WikiMenu from './WikiMenu.vue'
 import WikiReference from './WikiReference.vue'
@@ -126,11 +126,11 @@ const index = ref(0)
 const blocks = [
   ...paragraphs, ['table', '表格', '▦'], ['line', '分隔线', 'min'],
   ['page', '新建子页面', 'file'], ['card', '链接文档', 'cards'], ['image', '图片', 'image'],
-  ['whiteboard', '引用白板', 'board'],
+  ['sticker', 'AI 贴图', '✦', '贴纸 动态 GIF'], ['whiteboard', '引用白板', 'board'],
   ['inlineMath', '行内公式', '∑', 'latex'], ['blockMath', '独立公式块', '∫', 'latex'],
   ['mermaid', 'Mermaid 图表', '◇', '流程图 时序图 架构图'], ['details', '折叠块', '▸', 'toggle'],
   ['attachment', '附件', '↥', '文件中心 PDF 音频 视频'], ['link', '网页链接', '↗'],
-].filter(([key]) => !localEdition || (key !== 'attachment' && key !== 'whiteboard'))
+].filter(([key]) => !localEdition || !['attachment', 'whiteboard', 'sticker'].includes(key))
 const callouts = computed(() => calloutList([...props.callouts, ...(props.note.calloutStyles ?? [])]))
 const results = computed(() => {
   const query = slash.value?.query.toLowerCase() ?? ''
@@ -156,14 +156,16 @@ const Card = Node.create({
       ['span', title], ['b', { 'aria-hidden': 'true' }, '↗']]
   },
 })
-const gallery = shallowRef<{ sources: string[]; index: number }>()
+const gallery = shallowRef<{ items: PreviewImage[]; start: number }>()
 function previewPhoto(event: MouseEvent) {
   const image = event.target
-  if (!(image instanceof HTMLImageElement) || !image.matches('img.photo')) return
+  if (!(image instanceof HTMLImageElement) || !image.matches('img.photo, img.nv-photo') ||
+      event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
   event.preventDefault()
   // Match the element, not its URL. The same image can occur more than once.
-  const photos = Array.from(root.value!.querySelectorAll<HTMLImageElement>('img.photo'))
-  gallery.value = { sources: photos.map(photo => photo.src), index: photos.indexOf(image) }
+  const photos = Array.from(root.value!.querySelectorAll<HTMLImageElement>('img.photo, img.nv-photo'))
+  const items = photos.map((p, i) => ({ src: p.src, name: p.alt || '正文图片 ' + (i + 1) }))
+  gallery.value = { items, start: photos.indexOf(image) }
 }
 const Photo = Node.create({
   name: 'photo', group: 'block', atom: true, draggable: true,
@@ -574,6 +576,7 @@ function apply(type: string) {
     }
     case 'card': case 'whiteboard': pickReference(type); break
     case 'image': pickedPhoto = undefined; file.value?.click(); break
+    case 'sticker': emojiPicker.value?.openSticker(); break
   }
 }
 async function addPhoto(f: File, choice?: BlockChoice) {
@@ -914,8 +917,8 @@ defineExpose({
 
 <template>
   <div ref="root" class="writing" :class="{ blank: editor?.isEmpty }"
-    @click="selectReadOnlyPhoto" @contextmenu="contextMenu" @dblclick="previewPhoto"></div>
-  <PhotoPreview v-if="gallery" :sources="gallery.sources" :start="gallery.index" @close="gallery = undefined" />
+    @click="selectReadOnlyPhoto($event); previewPhoto($event)" @contextmenu="contextMenu"></div>
+  <PhotoViewer v-if="gallery" v-bind="gallery" @close="gallery = undefined" />
   <template v-if="editor">
     <RichDialog v-if="!note.readOnly" ref="rich" :editor="editor" :encrypted="encrypted" />
     <BlockMenu v-if="!note.readOnly" ref="blockMenu" :editor="editor" :blocks="blocks" :callouts="callouts"
@@ -954,6 +957,7 @@ defineExpose({
       <button title="网页链接" :aria-pressed="editor.isActive('link')" @click="apply('link')"><Link2 :size="18" /></button>
       <button title="任务清单" :aria-pressed="editor.isActive('taskList')" @click="apply('task')"><I name="tasks" /></button>
       <button title="插入表情" popovertarget="body-emoji"><Smile :size="18" /></button>
+      <button v-if="!localEdition" title="AI 贴图" @click="apply('sticker')"><Sticker :size="18" /></button>
       <button v-if="editor.isActive('table')" title="表格操作" popovertarget="table-actions" class="blue"><Table2 :size="18" /></button>
       <button v-else title="插入表格" @click="apply('table')"><Table2 :size="18" /></button>
       <button title="图片" @click="apply('image')"><I name="image" /></button>

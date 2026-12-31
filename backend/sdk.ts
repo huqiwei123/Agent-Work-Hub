@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { SDK } from '../packages/sdk'
 import { imageZoom } from '../packages/ui/imageZoom'
 
@@ -45,7 +45,9 @@ const observer = new MutationObserver(() => {
 function reportDialog() {
   const top = dialogs.at(-1)
   if (!top) observer.disconnect()
-  ipcRenderer.send('app-action', 'navigation-dialog', top ? top.hasAttribute('data-awh-preview') ? 'preview' : 'blocked' : null)
+  const state = !top ? null : top.hasAttribute('data-awh-gallery') ? 'gallery'
+    : top.hasAttribute('data-awh-preview') ? 'preview' : 'blocked'
+  ipcRenderer.send('app-action', 'navigation-dialog', state)
 }
 window.addEventListener('toggle', event => {
   const dialog = event.target
@@ -71,7 +73,13 @@ ipcRenderer.on('awh-theme', (_, theme, reduce) => {
   }
 })
 const bridge: SDK = {
-  builtin: (action, data) => ipcRenderer.invoke('builtin', action, data),
+  builtin: (action, data) => {
+    if (action === 'pdfReference') {
+      const { file, digest } = data as { file: File; digest: string }
+      return ipcRenderer.invoke('builtin', action, { path: webUtils.getPathForFile(file), digest })
+    }
+    return ipcRenderer.invoke('builtin', action, data)
+  },
   feed: (action, data) => ipcRenderer.invoke('feed', action, data),
   exportFile: async (name, content) => {
     if (!navigator.userActivation.isActive) throw Error('请点击按钮导出文件')

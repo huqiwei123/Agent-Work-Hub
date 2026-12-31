@@ -104,6 +104,7 @@ watch([() => s.notebookFont, () => s.notebookFontSize, () => s.notebookAutoCompl
 })
 async function openApp(id: string) {
   await call('open', id)
+  if (id === 'pdf' && s.find(id)?.builtin) await s.restorePdf()
   if (id === 'notebook' && s.find(id)?.builtin) await sendNotebookSettings()
   if (id === 'plan' && s.find(id)?.builtin) {
     await call('tell', id, 'plan-settings', {
@@ -264,7 +265,9 @@ function place() {
   if (!s.pair) return call('place', s.active, measure(el))
   const panes = el.querySelectorAll('.split-pane')
   const index = s.pair.ids.indexOf(s.active)
-  return call('place', s.active, measure(panes[index]), { id: s.companion, rect: measure(panes[1 - index]) })
+  return call('place', s.active, measure(panes[index]), {
+    id: s.companion, rect: measure(panes[1 - index]), pinnedAssistant: s.rightOpen && s.sidebarId === s.companion,
+  })
 }
 const observer = new ResizeObserver(() => {
   if (s.pair) resizePair(s.pair.ratio)
@@ -278,6 +281,7 @@ watch(
     () => s.active,
     () => s.find(s.active)?.hash,
     () => s.pair?.ids,
+    () => s.sidebarId,
     () => s.companion && s.find(s.companion)?.hash,
     hostOverlay,
     menuOverApp,

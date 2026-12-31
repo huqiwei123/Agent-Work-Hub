@@ -1,0 +1,87 @@
+:root[data-desk=image-editor] { --accent: #3166ed; --bright: #a5bfff; color-scheme: light }
+:root[data-desk=image-editor][data-awh-theme=dark] { color-scheme: dark }
+.studio { height: 100%; display: flex; flex-direction: column; background: var(--paper); container-type: inline-size; user-select: none }
+.studio button svg { pointer-events: none }
+.studio :is(header, footer, .tools) .rail-link { width: auto; justify-content: center }
+.studio .rail-link[aria-pressed=true], .floatbar button[aria-pressed=true]:not(.swatch) { color: var(--blue); background: var(--tint); font-weight: 600 }
+.studio button:not(:disabled):hover { color: var(--blue) }
+.studio button.action.solid:hover { color: white }
+.start { flex: 1 }
+.welcome { margin: auto; max-width: 960px; padding: 52px 32px }
+.welcome h1 svg, .drop > svg { color: var(--blue); width: 28px; height: 28px }
+.welcome .drop { border: 1.5px dashed color-mix(in srgb,var(--blue) 36%, var(--paper)); background: color-mix(in srgb,var(--blue) 4%,var(--paper)); border-radius: 18px; margin: 24px 0 35px; padding: 50px 15px; align-items: center; text-align: center }
+.drop > svg { width: 58px; height: 58px; stroke-width: 1.35 }
+.drop .line { justify-content: center; margin-top: 10px }
+.draft { border-bottom: 1px solid var(--border); padding: 12px 5px }
+.draft img { width: 92px; height: 56px; object-fit: contain; background: var(--soft); border-radius: 6px }
+.draft small { display: block; color: var(--muted) }
+.draft b, .filename { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.studio .bar { flex: none; height: 58px; padding: 0 18px; border-bottom: 1px solid var(--border) }
+.bar > *:not(.filename):not(.grow) { flex: none; white-space: nowrap }
+.filename { font-size: 15px; min-width: 40px }
+.bar .action, .drop .action { height: 36px; padding-inline: 14px; font-size: 14px }
+.bar small svg { width: 15px; height: 15px }
+.bar .lucide-circle-check { color: var(--positive) }
+.sep { width: 1px; height: 17px; margin: 0 5px; background: var(--border); flex: none }
+.editing { background: var(--chrome); background-image: radial-gradient(var(--hair) 0.9px, transparent 1px); background-size: 16px 16px }
+.bar, footer, .toolwrap { background: var(--paper) }
+.toolwrap { border-bottom: 1px solid var(--border); overflow-x: auto; flex: none }
+.studio .tools { flex-wrap: nowrap; margin: 0; width: max-content; min-width: 100%; justify-content: center; min-height: 53px; gap: 6px; padding: 0 8px }
+.tools .rail-link { font-size: 14px; gap: 7px; height: 36px }
+.tools svg.lucide { width: 19px; height: 19px }
+.settings { padding: 13px 8px 1px; overflow-x: auto; flex: none }
+.settings .floatbar { width: max-content; margin: 1px auto 3px; padding: 7px 12px; background: var(--paper); border-radius: 13px; border: 1px solid var(--border); box-shadow: var(--shadow); gap: 6px; font-size: 13px }
+.floatbar button { display: inline-flex; align-items: center; justify-content: center; padding: 0 8px; gap: 5px; height: 30px; border-radius: 8px }
+.floatbar button:hover { background: var(--soft) }
+.floatbar .swatch { border-radius: 50%; padding: 0; width: 21px; height: 21px; box-shadow: inset 0 0 0 1px #10233e25; margin: 0 2px }
+.floatbar .swatch[aria-pressed=true] { outline: 1.6px solid var(--blue); outline-offset: 2px }
+.floatbar input[type=color] { width: 27px; height: 28px; padding: 1px; border: none; background: transparent; cursor: pointer }
+.floatbar input[type=range] { width: 91px; padding: 0 }
+.floatbar input[type=number], .image-dialog input[type=number] { width: 76px; padding: 5px 6px; background: var(--ground); border-color: var(--border) }
+.studio .stage { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; grid-template: minmax(0,1fr) / minmax(0,1fr); overflow: hidden; background-color: var(--chrome) }
+.studio.editing .stage { background-color: transparent }
+.studio .sheet { position: relative; touch-action: none; cursor: grab; background: repeating-conic-gradient(var(--soft) 0 25%,var(--paper) 0 50%) 0 0/18px 18px; box-shadow: 0 5px 18px #1423481c, 0 1px 3px #15234a10 }
+.sheet.drawing { cursor: crosshair }
+.sheet.moving { cursor: grabbing }
+.sheet > :is(img,canvas) { width: 100%; height: 100%; display: block; pointer-events: none; max-width: none; max-height: none; color-scheme: light }
+.stage .prev, .stage .next { position: absolute; background: var(--paper); border: 1px solid var(--border); color: var(--muted); border-radius: 50%; box-shadow: var(--shadow); width: 39px; height: 39px; display: grid; place-items: center; top: calc(50% - 20px) }
+.stage .prev { left: 14px }
+.stage .next { right: 14px }
+.sheet .selected, .sheet .crop { position: absolute; outline: 2px solid #346efa; box-shadow: 0 0 0 3px #ffffff9d; pointer-events: none }
+.sheet .crop { outline-color: white; box-shadow: 0 0 0 30000px #070d21a3; cursor: move; pointer-events: auto; background: linear-gradient(to right, transparent calc(100% - 1px), #fffb 0) 0 0 / 33.333% 100%, linear-gradient(to bottom, transparent calc(100% - 1px), #fffb 0) 0 0 / 100% 33.333% }
+.crop span { position: absolute; left: 50%; top: 5%; transform: translateX(-50%); white-space: nowrap; background: #101629bc; border-radius: 7px; color: white; padding: 4px 10px; font-size: 13px }
+.sheet [data-handle] { position: absolute; width: 12px; height: 12px; background: white; border-radius: 3px; border: 1.5px solid #3066ed; pointer-events: auto; cursor: nwse-resize }
+.sheet .tl { top: -6px; left: -6px }
+.sheet .tr { top: -6px; right: -6px; cursor: nesw-resize }
+.sheet .bl { bottom: -6px; left: -6px; cursor: nesw-resize }
+.sheet .br { bottom: -6px; right: -6px }
+.sheet b[data-handle] { display: grid; place-items: center; cursor: grab; top: -41px; left: calc(50% - 13px); height: 26px; width: 26px; border-radius: 50%; color: #2252c6 }
+.sheet b[data-handle]::after { content: ''; width: 2px; height: 14px; background: #3166ed; position: absolute; top: 100%; pointer-events: none }
+.studio footer { padding: 0 18px; height: 44px; flex: none; justify-content: space-between; border-top: 1px solid var(--border); font-size: 13px; color: var(--muted) }
+.meta { white-space: nowrap }
+.zoom { position: absolute; left: 50%; transform: translateX(-50%); color: var(--ink); gap: 4px }
+.percent { min-width: 52px; text-align: center }
+.studio .loading { position: absolute; inset: 0; display: grid; place-items: center; background: color-mix(in srgb,var(--ground) 78%,transparent) }
+dialog.image-dialog { width: min(450px,94vw); padding: 21px; border-radius: 18px; background: var(--paper); color: var(--ink); border: 1px solid var(--border); box-shadow: 0 20px 60px #09163140 }
+.image-dialog::backdrop { background: #14244a45; backdrop-filter: blur(4px) }
+.image-dialog .sample { align-self: center; max-width: 100%; max-height: 30vh; object-fit: contain }
+.sample.white { background: white }
+.image-dialog input:not([type=range]) { background: var(--ground); border-color: var(--border) }
+@container (width < 1090px) {
+  .studio .tools { gap: 1px }
+  .tools .rail-link { padding: 0 8px; gap: 4px; font-size: 13px }
+  .bar { gap: 5px }
+  .bar .optional { display: none }
+}
+@container (width < 820px) {
+  .meta, .bar .secondary span, .bar .rail-link span, .bar .sep, .zoom .rail-link span { display: none }
+  .bar .action, .bar .rail-link { padding: 0 8px }
+  .studio footer { justify-content: end }
+  .zoom { left: 8px; transform: none }
+}
+@container (width < 610px) {
+  .bar small, .bar .grow, .bar .lucide-clock-3, .zoom .sep, .zoom button[title=实际尺寸] { display: none }
+  .filename { flex: 1 }
+  .studio .bar, .studio footer { padding-inline: 5px; overflow-x: auto }
+  .welcome { padding: 20px 12px }
+}

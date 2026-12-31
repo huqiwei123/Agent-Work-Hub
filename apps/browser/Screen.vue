@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAssistantPage } from '../../packages/sdk/assistantPage'
 import { useNavigation } from '../../packages/sdk/navigation'
 import { ref, watch } from 'vue'
 import { ArrowLeft, ArrowRight, ArrowRightCircle, Bookmark, Eraser, Globe, History, House, KeyRound, LockKeyhole, Plus, RefreshCw, Search, Sparkles, TriangleAlert, X } from 'lucide-vue-next'
@@ -10,6 +11,7 @@ import DeskStatus from '../../packages/ui/DeskStatus.vue'
 
 const { awh } = window
 const state = ref<BrowserState>({ tabs: [], active: 0, url: '', loading: false, back: false, forward: false, canBookmark: false, error: '' })
+useAssistantPage(() => ({ view: '当前网页', title: state.value.tabs.find(t => t.id === state.value.active)?.title }))
 const address = ref('')
 const editing = ref(false)
 const query = ref('')

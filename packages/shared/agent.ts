@@ -53,9 +53,10 @@ export function endpoint(c: Connection) {
   url.pathname = base.endsWith('/chat/completions') ? base : base + '/chat/completions'
   return url.href
 }
-export type LibraryFile = { id: string; name: string; size: number; created: number; folder?: string }
+export type LibraryFile = { id: string; name: string; size: number; created: number; folder?: string; directory?: string }
+export type LibraryFolder = { id: string; name: string; parent: string }
 export type LinkedFolder = { id: string; name: string; path: string; warning?: string }
-export type LinkedFiles = { folders: LinkedFolder[]; files: LibraryFile[] }
+export type LinkedFiles = { folders: LinkedFolder[]; files: LibraryFile[]; directories: LibraryFolder[] }
 export type ChatAttachment = { name: string; text: string; image: string }
 export function chatInput(text: string, attachments: ChatAttachment[]) {
   return text.trim() || (attachments.some(file => file.image) ? '请解读所附图片。' : '')
@@ -116,6 +117,7 @@ export type SavedMessage = Pick<HistoryPair, 'ask' | 'answer'> & {
   fast?: boolean
   files: Source[]
   status: 'chat' | 'local' | 'pending' | 'stopped' | 'error'
+  redirected?: boolean
   tool?: string
   toolText?: string
   toolState?: ToolState
@@ -143,6 +145,8 @@ export type Turn = {
   reading?: ReadingContent
   noteReferences?: NoteReference[]
   thread: string
+  temporary?: boolean
+  replaces?: string
   model: string
   effort?: Effort
   fast?: boolean
@@ -152,6 +156,8 @@ export type Turn = {
   instructions: string
   files: Source[]
   attachments?: ChatAttachment[]
+  /** Local-only source for a referenced picture. Never append this to model inputs or history. */
+  previousNoteImage?: string
   history: HistoryPair[]
   tools: boolean
 }

@@ -93,7 +93,7 @@ defineExpose({ busy, events: { dragenter: drag, dragover: drag, dragleave, drop,
   <div class="chat-attachments scroll" aria-live="polite">
     <slot />
     <template v-for="(file, i) in files" :key="i">
-      <ChatImageTag v-if="file.image" class="attachment" :file :disabled="!!confirmation"
+      <ChatImageTag v-if="file.image" class="attachment" :file :files :disabled="!!confirmation"
         @remove="files = files.filter((_, index) => index !== i)" />
       <span v-else class="chat-reference attachment" :title="file.name">
         <I name="file" :size="16" />

@@ -3,7 +3,11 @@ import type { PageViewport, PDFDocumentProxy } from 'pdfjs-dist'
 // Store marks in PDF points so they remain anchored through zoom, rotation and export.
 export type Box = { x: number; y: number; width: number; height: number }
 export type Mark = { page: number; boxes: Box[]; quote: string; note: string }
-export type Progress = { page: number; continuous?: boolean; bookmarks: number[]; marks: Mark[] }
+export type Progress = {
+  page: number; continuous?: boolean; bookmarks: number[]; marks: Mark[]
+  zoom?: number | 'width'; rotation?: number; panel?: boolean
+  position?: { page: number; offset: number; left: number }
+}
 
 export function box(x: number, y: number, x2: number, y2: number): Box {
   return { x: Math.min(x, x2), y: Math.min(y, y2), width: Math.abs(x2 - x), height: Math.abs(y2 - y) }

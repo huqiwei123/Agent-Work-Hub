@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAssistantPage } from '../../packages/sdk/assistantPage'
 import { usePageHistory } from '../../packages/sdk/navigation'
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { dayKey, weekdays, type Item } from '../../packages/shared/model'
@@ -15,6 +16,7 @@ const p = defineProps<{
 const emit = defineEmits<{ edit: [task: Item]; toggle: [task: Item] }>()
 const date = defineModel<string>({ required: true })
 const view = ref<View>('周')
+useAssistantPage(() => ({ view: view.value + '视图', selection: '选中日期 ' + date.value }))
 const folded = ref(false)
 function setFolded(value: boolean) {
   folded.value = value

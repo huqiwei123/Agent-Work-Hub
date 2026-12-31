@@ -17,8 +17,9 @@ import Collector from './Collector.vue'
 import MemoInput from './MemoInput.vue'
 import IdeaText from './IdeaText.vue'
 import IdeaPreview from './IdeaPreview.vue'
+import ImagePreview from '../../packages/ui/ImagePreview.vue'
 import {
-  colors, findIdeas, inSection, linkKey, memoContent, newIdea, renameTag, tagCounts, types,
+  colors, findIdeas, inSection, linkKey, memoContent, newIdea, renameTag, tagCounts, titleOf, types,
   type Folder as Group, type Idea, type Kind, type Library,
 } from './library'
 import { backup, readLibrary } from './transfer'
@@ -32,6 +33,12 @@ const search = ref<HTMLInputElement>()
 const page = ref(60)
 const edit = ref<Idea>()
 const preview = ref<Idea>()
+const gallery = ref<{ items: { src: string; name: string }[]; start: number }>()
+function openPicture(item: Idea) {
+  if (multiselect.value || trash.value) return toggle(item)
+  const group = filtered.value.filter(i => i.image)
+  gallery.value = { items: group.map(i => ({ src: i.image, name: titleOf(i) })), start: group.indexOf(item) }
+}
 const memo = ref('')
 const input = ref<InstanceType<typeof MemoInput>>()
 const attachment = ref<File>()
@@ -438,7 +445,8 @@ onWidget(({ action, id }) => {
               @dragend="dragged = targetFolder = ''" @click="clickCard(i)" @keydown.enter.self.prevent="clickCard(i)"
               @keydown.space.self.prevent="clickCard(i)">
               <time v-if="timeline" class="num">{{ data.order === '标题' ? shortDate(i.created) : clock }}</time>
-              <div v-if="i.image" class="thumbnail"><img loading="lazy" :src="i.image" :alt="i.title" draggable="false" /></div>
+              <button v-if="i.image" type="button" class="thumbnail" :title="multiselect || trash ? '选择灵感' : '预览图片'"
+                @click.stop="openPicture(i)"><img loading="lazy" :src="i.image" :alt="i.title" draggable="false" /></button>
               <div class="idea-body stack grow">
                 <h3 v-if="i.title">{{ i.title }}</h3>
                 <IdeaText :item="i" @tag="multiselect ? toggle(i) : show('#' + $event)" />
@@ -476,7 +484,9 @@ onWidget(({ action, id }) => {
     </div>
     <div v-if="dropping" class="drop-shade"><Image />松开以收集</div>
   </Desk>
+  <ImagePreview v-if="gallery" v-bind="gallery" @close="gallery = undefined" />
   <IdeaPreview v-if="preview" :key="preview.id" :item="preview" :multiple="filtered.length > 1 && filtered.includes(preview)"
+    :pictures="filtered.includes(preview) ? filtered.filter(i => i.image) : [preview]"
     @tag="show('#' + $event)" @close="preview = undefined" @step="browse" @edit="edit = copyOf(preview); preview = undefined" />
   <Collector v-if="edit" :key="edit.id" :item="edit" :library="data" :tag-names="suggestions" @save="save" @close="edit = undefined"
     @duplicate="edit = copyOf($event)" @folder="group()" @remove="mark([edit], 'deleted', true)" @archive="mark([edit], 'archived', !edit.archived)" />

@@ -11,7 +11,7 @@ const bridge: Desktop = {
     }
     if (action === 'readChatFile') return ipcRenderer.invoke('host', action, await source(args[0] as File))
     const files = await Promise.all(Array.from(args[0] as File[], source))
-    return ipcRenderer.invoke('host', action, files)
+    return ipcRenderer.invoke('host', action, files, args[1])
   },
   listen: (callback) => {
     const handle = (_: unknown, message: any) => callback(message)

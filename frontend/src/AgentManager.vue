@@ -46,7 +46,9 @@ const model = computed(() => {
 })
 const context: Record<string, string> = {
   notebook: '当前笔记、选区或指定范围的相关笔记', reader: '当前文章和选区',
-  pdf: '当前 PDF 或选区', browser: '当前网页和本轮引用', 'x-feed': '经确认的推文内容',
+  pdf: '当前 PDF、页码或选区', browser: '当前网页和本轮引用', 'x-feed': '当前视图及经确认的推文内容',
+  plan: '日历视图和选中日期', routine: '当前栏目、日期或选中的习惯',
+  whiteboard: '当前白板名称、所选元素数量和类型', xmind: '当前工作表和选中主题',
 }
 const examples: Record<string, string> = {
   reader: '用三条要点概括这篇文章，并标出作者的主要依据。',
@@ -142,7 +144,7 @@ async function save(policy: AssistantPolicy) {
           <h4><AtSign :size="17" /> 跨应用协作</h4>
           <p v-if="current.policy.enabled && current.policy.invitations">@{{ current.name }} 根据前面整理的内容，列出仍需核实的细节。</p>
           <p v-else>当前不接受其他应用的邀请。</p>
-          <small>协作使用发送方提供的内容，不会自动读取目标应用的当前页面。</small>
+          <small>受邀助手可参考自己应用的可见页面、标题和选区。笔记助手还会参考当前笔记的部分段落和列表项。</small>
         </div>
         <AssistantPrompt v-if="editor === 'prompt'" :error="error" :app="current.app" :prompt="current.policy.prompt" :busy="busy"
           @save="save({ ...current.policy, prompt: $event })" @close="editor = undefined" />

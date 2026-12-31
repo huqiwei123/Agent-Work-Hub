@@ -1,0 +1,9 @@
+{
+  "id": "codex",
+  "name": "Codex",
+  "description": "在本机项目中新建对话，继续 Codex 的历史聊天，查看代码改动和命令执行结果。",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "main.js",
+  "permissions": ["storage.read", "storage.write"]
+}

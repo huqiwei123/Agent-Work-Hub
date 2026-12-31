@@ -34,7 +34,7 @@ export const names = {
 }
 export function cover(key?: string) {
   if (isNoteImage(key)) return key
-  if (key && /^data:image\/(?:webp|jpeg|png);base64,/.test(key)) return key
+  if (key && /^data:image\/(?:webp|jpeg|png|gif);base64,/.test(key)) return key
   return covers[key as keyof typeof covers]
 }
 
@@ -97,6 +97,11 @@ export async function readPhoto(file: File | HTMLImageElement) {
 // Private notes keep the bytes inside their encrypted snapshot. Only the built-in
 // notebook can use its own media store, separate from whiteboard previews.
 export async function storePhoto(source: File | string, inline: boolean) {
+  // Never round-trip a generated GIF through a single-frame canvas.
+  if (typeof source === 'string' && source.startsWith('data:image/gif;base64,')) {
+    if (inline) return source
+    return window.awh.builtin('image', new Uint8Array(await pictureFile(source).arrayBuffer()))
+  }
   const webp = typeof source === 'string' && source.startsWith('data:image/webp;base64,') && source.length <= 8 * 1024 * 1024
     ? source : await readPhoto(typeof source === 'string' ? pictureFile(source) : source)
   return inline ? webp : unpackImage(webp)

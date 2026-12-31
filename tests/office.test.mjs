@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { strFromU8, unzipSync } from 'fflate'
-import { documentApp } from '../packages/shared/office.ts'
+import { devTool, documentApp } from '../packages/shared/office.ts'
+import { legacyDoc } from './legacy-word.mjs'
+import { legacyText } from '../apps/word/legacy.ts'
 import { toDocx } from '../apps/word/export.ts'
 import { blank, openFile, xlsx, csv } from '../apps/excel/files.ts'
 import { address, changeStructure, letters, parse, relocate, renameReferences, sheet, write } from '../apps/excel/grid.ts'
@@ -10,10 +12,31 @@ import { calculator } from '../apps/excel/formulas.ts'
 
 test('文件中心按扩展名区分办公应用和普通文件', () => {
   assert.equal(documentApp('A.DoCx'), 'word')
+  assert.equal(documentApp('旧版.DoC'), 'word')
   for (const type of ['XLSX','csv','tsv']) assert.equal(documentApp('a.'+type),'excel')
   assert.equal(documentApp('A.pdf'),'pdf')
+  assert.equal(documentApp('正文.TXT'),'word')
+  assert.equal(documentApp('导图.xmind'),'xmind')
+  assert.equal(documentApp('白板.excalidraw'),'whiteboard')
+  for (const ext of ['PNG','jpg','jpeg','gif','webp','avif','bmp','svg'])
+    assert.equal(documentApp('文件.'+ext),'image-editor')
+  for (const ext of ['md','markdown','json','yml','yaml','toml','xml','html','sql','py','ts','log'])
+    assert.equal(documentApp('文件.'+ext),'devtools')
+  assert.equal(devTool('说明.MD'),'markdown')
+  assert.equal(devTool('照片.JPEG'),'image')
+  assert.equal(devTool('配置.YML'),'yaml')
+  for (const name of ['.env','table.xls','draft.pptx','archive.zip','unknown','file.','json'])
+    assert.equal(documentApp(name),undefined)
   assert.equal(documentApp('foo.xlsx.exe'),undefined)
   assert.equal(documentApp('archive.docm'),undefined)
+})
+test('DOC 读取两种表流的主文档，保留中英文段落，拒绝加密或损坏的内容', () => {
+  for (const flags of [0, 0x200]) {
+    assert.equal(legacyText(legacyDoc({flags})), 'AWH Legacy 97-2003\n旧版文档中文测试\n第三段 Office 12345。')
+  }
+  assert.throws(() => legacyText(legacyDoc({flags:0x100})), /密码/)
+  assert.throws(() => legacyText(legacyDoc({corrupt:true})), /损坏/)
+  assert.throws(() => legacyText(new Uint8Array(5)), /无法读取/)
 })
 test('Word 导出的 DOCX 保留正文、标题、标记、表格与链接', async () => {
   const bytes = await toDocx({ type:'doc', content:[

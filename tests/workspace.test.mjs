@@ -88,6 +88,11 @@ test('sidebar roles follow the approved app version and keep reading and X text-
       }
       assert.throws(() => w.confirmAppTool(id, 'stale', call, true), /接入/)
       assert.deepEqual(w.confirmAppTool(id, info.hash, call, true), call)
+      const edit = { tool: 'notebook_edit', args: { title: '立库项目', operation: 'insertAfter', original: '1. 支持智能库', body: '摘要' } }
+      assert.deepEqual(w.confirmAppTool(id, info.hash, edit, true, '立库项目'), edit)
+      assert.throws(() => w.confirmAppTool(id, info.hash, edit, true, '另一篇'), /工具不可用/)
+      for (const operation of ['rewrite', 'replace', 'rename'])
+        assert.throws(() => w.confirmAppTool(id, info.hash, { ...edit, args: { ...edit.args, operation } }, true, '立库项目'), /工具不可用/)
       assert.throws(() => w.confirmAppTool(id, info.hash, { ...call, tool: 'whiteboard_create' }, true), /工具不可用/)
     }
     prompts.add(prompt)
@@ -244,6 +249,10 @@ test('large notebooks and their images survive reopen and backup without lifting
   const cover = w.addImage('notebook', bytes)
   const photoBytes = Buffer.from('RIFF0000WEBPbody')
   const photo = w.addImage('notebook', photoBytes)
+  const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64')
+  const sticker = w.addImage('notebook', gif)
+  assert.equal(w.addImage('notebook', gif), sticker)
+  assert.throws(() => w.addImage('notebook', gif.subarray(0, -1)), /图片无效/)
   const orphan = w.addImage('notebook', Buffer.from('RIFF0000WEBPgone'))
   assert.notEqual(photo, cover)
   assert.equal(w.addImage('notebook', new Uint8Array(bytes)), cover)
@@ -252,6 +261,7 @@ test('large notebooks and their images survive reopen and backup without lifting
     id: 'page', title: '封面', cover, body: { type: 'doc', content: [
       { type: 'paragraph', content: [{ type: 'text', text }] },
       { type: 'photo', attrs: { src: photo } },
+      { type: 'photo', attrs: { src: sticker, width: 208 } },
     ] },
   }], templates: [{ id: 'template', cover }], encrypted: { ciphertext: 'preserved' } }]
   w.storage('notebook', true, book)
@@ -263,6 +273,7 @@ test('large notebooks and their images survive reopen and backup without lifting
   assert.deepEqual(dest.w.storage('notebook', false), book)
   assert.deepEqual(Buffer.from(dest.w.getImage('notebook', key(cover))), bytes)
   assert.deepEqual(Buffer.from(dest.w.getImage('notebook', key(photo))), photoBytes)
+  assert.deepEqual(Buffer.from(dest.w.getImage('notebook', key(sticker))), gif)
   assert.equal(dest.w.addImage('notebook', bytes), cover)
   // Moving the only note into the private folder leaves only the template's cover public.
   w.storage('notebook', true, [{ ...book[0], notes: [], encrypted: { iv: 'new', ciphertext: 'sealed' } }])

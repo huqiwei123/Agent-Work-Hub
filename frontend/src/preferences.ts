@@ -30,7 +30,7 @@ export const habitsDefaults = {
 }
 export const alertDefaults = { enabled: false, lead: 10, quiet: false }
 export const deviceDefaults = {
-  startup: '工作台首页',
+  startup: '上次打开的标签页',
   collapsed: false,
   assistant: false,
   floatingAssistant: false,

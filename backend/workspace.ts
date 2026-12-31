@@ -23,7 +23,7 @@ import {
 import { cleanVideos, importVideo, videoTable } from './appVideo.ts'
 import { appHash } from './appHash.ts'
 import { appToolSchema, modelAppTool, validateAppCall } from './appTools.ts'
-import { creativeApps, isCreativeApp, mediaKey, mediaPrefix, noteImagePrefix, usesImages, type BoardReference } from '../packages/shared/creative.ts'
+import { creativeApps, isCreativeApp, isStickerGif, mediaKey, mediaPrefix, noteImagePrefix, usesImages, type BoardReference } from '../packages/shared/creative.ts'
 import type { Boards } from '../apps/whiteboard/scene.ts'
 import { feedId } from '../packages/shared/feed.ts'
 import { policyFor, policyKey, type SavedPolicy } from './assistantSettings.ts'
@@ -215,7 +215,7 @@ export const formerLocalApps = ['daily-weekly-report', 'fitness', 'mosaic-pomodo
 
 export function storageLimit(info: AppInfo) {
   if (info.builtin && info.id === 'notebook') return Infinity
-  return isCreativeApp(info) || (info.builtin && ['bookmarks', 'word', 'excel'].includes(info.id)) ? 32 * 1024 * 1024 : 2000000
+  return isCreativeApp(info) || (info.builtin && ['bookmarks', 'word', 'excel', 'image-editor'].includes(info.id)) ? 32 * 1024 * 1024 : 2000000
 }
 
 export function mediaIds(content: string, app?: string) {
@@ -225,9 +225,10 @@ export function mediaIds(content: string, app?: string) {
   return new Set(Array.from(content.matchAll(pattern), m => m[1]))
 }
 
-export function checkImage(bytes: Uint8Array) {
-  if (!(bytes instanceof Uint8Array) || bytes.length > 6 * 1024 * 1024 ||
-      Buffer.from(bytes.subarray(0, 4)).toString() !== 'RIFF' ||
+export function checkImage(bytes: Uint8Array, app?: string) {
+  if (!(bytes instanceof Uint8Array) || bytes.length > 6 * 1024 * 1024) throw Error('图片无效或超过 6 MB')
+  if (app === 'notebook' && isStickerGif(bytes)) return
+  if (Buffer.from(bytes.subarray(0, 4)).toString() !== 'RIFF' ||
       Buffer.from(bytes.subarray(8, 12)).toString() !== 'WEBP') throw Error('图片无效或超过 6 MB')
 }
 
@@ -427,7 +428,7 @@ export class Workspace {
     this.bundles = next
     const apps = Array.from(next.values(), (b) => b.info)
     // Keep 工作规划 first in the sidebar and app settings as built-ins are added.
-    const order = ['plan', 'routine', 'notebook', ...creativeApps, feedId, 'browser', 'bookmarks', 'vault', ...formerLocalApps, 'pdf', 'word', 'excel']
+    const order = ['plan', 'routine', 'notebook', 'image-editor', 'video-player', ...creativeApps, feedId, 'browser', 'bookmarks', 'vault', ...formerLocalApps, 'pdf', 'word', 'excel', 'codex']
     const rank = (app: AppInfo) => app.builtin && order.includes(app.id) ? order.indexOf(app.id) : order.length
     apps.sort((a, b) => rank(a) - rank(b))
     if (enabled === null) {
@@ -479,8 +480,14 @@ export class Workspace {
   assistantTools(id: string, hash?: string) {
     return this.assistantContext(id, hash).tools
   }
-  confirmAppTool(id: string, hash: string, call: { tool: string; args: unknown }, delegated = false) {
-    return validateAppCall(this.assistantContext(id, hash, delegated).tools, call.tool, call.args)
+  confirmAppTool(id: string, hash: string, call: { tool: string; args: unknown }, delegated = false, boundTitle?: string) {
+    const action = validateAppCall(this.assistantContext(id, hash, delegated).tools, call.tool, call.args)
+    if (delegated && id === 'notebook' && action.tool === 'notebook_edit') {
+      const { title, operation, documentTitle } = action.args
+      if (!boundTitle || title !== boundTitle || documentTitle || (operation !== 'append' && operation !== 'insertAfter'))
+        throw Error('协作工具不可用，请打开目标笔记后重新提问。')
+    }
+    return action
   }
   confirmTask(change: TaskChange, delegated = false) {
     const name = 'tasks' in change ? 'plan_create_tasks' :
@@ -665,7 +672,7 @@ export class Workspace {
   addImage(id: string, bytes: Uint8Array) {
     const { info } = this.app(id)
     if (!usesImages(info) || !info.permissions.includes('storage.write')) throw Error('不允许保存图片')
-    checkImage(bytes)
+    checkImage(bytes, id)
     const db = this.database(this.dataBucket(info))
     try {
       if (id === 'notebook') {

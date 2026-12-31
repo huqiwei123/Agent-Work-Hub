@@ -50,6 +50,7 @@ export function tagRequest(note: Note, notes: Note[]) {
     }))
   return {
     action: custom,
+    purpose: 'tags' as const,
     instruction: '只为本文 current 生成文档标签。先从本文标题和正文提炼具体主题，优先输出这些标签。' +
       'related 中的关联文章仅供参考。relation 标明引用方向，outgoing 是本文引用该文的位置，incoming 是该文引用本文的位置，section 是引用所在的小节标题。' +
       '结合标题、正文和引用位置判断主干与分支。引用方向、文档卡片或双向链接本身都不能证明主从关系。' +

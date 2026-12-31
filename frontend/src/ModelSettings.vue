@@ -11,6 +11,7 @@ import {
 } from '../../packages/shared/agent'
 import I from '../../packages/ui/Icon.vue'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
+import FeatureModels from './FeatureModels.vue'
 import ModelPicker from './ModelPicker.vue'
 import { call, useHub } from './store'
 import { errorText, useAgent } from './agent'
@@ -190,6 +191,7 @@ async function run(action: 'detect' | 'browse' | 'test') {
         <span v-if="row.primary" class="default">默认</span>
       </button>
     </div>
+    <FeatureModels :disabled="busy || dirty" :title="dirty ? '请先保存或取消连接更改' : undefined" />
     <div class="between">
       <h2>{{ c.id ? providerName[c.kind] + ' · 连接详情' : '新增连接' }}</h2>
       <button

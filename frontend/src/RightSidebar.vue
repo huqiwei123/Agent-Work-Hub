@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { assistantEnabled } from '../../packages/shared/assistantPolicy'
-import { computed, nextTick, onUnmounted, reactive, shallowReactive, shallowRef, watch } from 'vue'
+import { Pin } from 'lucide-vue-next'
+import { computed, nextTick, onUnmounted, shallowReactive, shallowRef, watch } from 'vue'
 import GlassTrack from '../../packages/ui/GlassTrack.vue'
 import I from '../../packages/ui/Icon.vue'
 import { useAgent } from './agent'
@@ -19,7 +20,7 @@ import { useHub } from './store'
 
 const s = useHub()
 const agent = useAgent()
-const app = computed(() => s.activeApp)
+const app = computed(() => s.sidebarApp)
 const timers = shallowReactive<Record<string, Pomodoro>>({})
 const notes = shallowRef<ReaderNotes>()
 const outline = shallowRef<NotebookOutline>()
@@ -37,7 +38,7 @@ onUnmounted(window.desktop.listen(({ type, payload }) => {
     if (payload.type === 'notebook-outline') outline.value = payload.data ?? undefined
     if (payload.type === 'notebook-annotations') annotations.value = payload.data ?? undefined
     if (payload.type === 'notebook-show-annotations' && s.active === 'notebook' && payload.data.noteId === annotations.value?.noteId) {
-      selected.notebook = 'annotations'
+      selectTab('annotations', 'notebook')
       s.rightOpen = true
       nextTick(() => document.getElementById('annotation-' + payload.data.id)?.scrollIntoView({ block: 'nearest' }))
     }
@@ -45,7 +46,7 @@ onUnmounted(window.desktop.listen(({ type, payload }) => {
   if (type !== 'action' || payload.id !== 'reader' || !s.find('reader')?.builtin) return
   if (payload.type === 'reader-notes') notes.value = payload.data ?? undefined
   if (payload.type === 'reader-show-notes' && s.active === 'reader' && payload.data.articleId === notes.value?.articleId) {
-    selected.reader = 'notes'
+    selectTab('notes', 'reader')
     s.rightOpen = true
     if (payload.data.id) nextTick(() => document.getElementById('reader-note-' + payload.data.id)?.scrollIntoView({ block: 'nearest' }))
   }
@@ -62,20 +63,19 @@ type Tab = keyof typeof labels | 'assistant'
 const tabs = computed<Tab[]>(() => {
   const result: Tab[] = []
   if (isFeed(app.value)) result.push('profile')
-  else if (s.active === 'plan' && app.value?.builtin) result.push('backlog')
-  else if (s.active === 'reader' && app.value?.builtin) result.push('notes')
-  else if (s.active === 'notebook' && app.value?.builtin) result.push('outline', 'annotations')
+  else if (s.sidebarId === 'plan' && app.value?.builtin) result.push('backlog')
+  else if (s.sidebarId === 'reader' && app.value?.builtin) result.push('notes')
+  else if (s.sidebarId === 'notebook' && app.value?.builtin) result.push('outline', 'annotations')
   else if (app.value && timers[app.value.hash]) result.push('pomodoro')
   if (assistantEnabled(app.value)) result.push('assistant')
   return result
 })
 defineExpose({ hasTabs: computed(() => tabs.value.length > 0), toggle })
-const selected = reactive<Record<string, Tab>>({})
 function toggle() {
-  if (s.floatingAssistant) selected[s.active] = 'assistant'
+  if (s.floatingAssistant) s.sidebarTabs[s.active] = 'assistant'
   s.rightOpen = !s.rightOpen
 }
-const current = computed(() => tabs.value.includes(selected[s.active]) ? selected[s.active] : tabs.value[0])
+const current = computed(() => tabs.value.find(tab => tab === s.sidebarTabs[s.sidebarId]) ?? tabs.value[0])
 
 const drawer = shallowRef<HTMLElement>()
 const widthKey = computed(() => s.pair ? 'awh:splitSidebarWidth' : 'awh:rightSidebarWidth:' + s.active)
@@ -129,16 +129,34 @@ const splitAgents = computed(() => {
   const [first, second] = s.pair.ids.map(id => s.find(id))
   if (first && second && assistantEnabled(first) && assistantEnabled(second)) return [first, second]
 })
-function selectAgent(id: string) {
-  if (id === s.active) return
-  s.navigate(id)
-  selected[id] = 'assistant'
+const pinned = computed(() => !!s.pair?.pinnedAgent)
+watch(splitAgents, agents => {
+  if (!agents && s.pair) s.pair.pinnedAgent = undefined
+})
+function togglePin() {
+  if (!s.pair) return
+  s.pair.pinnedAgent = pinned.value ? undefined : s.active
+  s.sidebarTabs[s.sidebarId] = 'assistant'
   s.rightOpen = true
 }
-watch(() => s.token, () => { if (app.value) selected[s.active] = 'assistant' })
+function selectAgent(id: string) {
+  if (id === s.sidebarId) return
+  if (s.pair?.pinnedAgent) s.pair.pinnedAgent = id
+  else s.navigate(id)
+  s.sidebarTabs[id] = 'assistant'
+  s.rightOpen = true
+}
+function selectTab(tab: Tab, id = s.sidebarId) {
+  if (tab !== 'assistant' && s.pair?.pinnedAgent) {
+    if (id !== s.active) s.navigate(id)
+    s.pair.pinnedAgent = undefined
+  }
+  s.sidebarTabs[id] = tab
+}
+watch(() => s.token, () => { if (app.value) s.sidebarTabs[s.sidebarId] = 'assistant' })
 watch(() => s.feed.panel, tab => {
   if (tab && isFeed(app.value)) {
-    selected[s.active] = tab
+    selectTab(tab)
     s.feed.panel = undefined
   }
 })
@@ -154,8 +172,8 @@ function moveTab(event: KeyboardEvent) {
   }[event.key]
   if (target === undefined) return
   event.preventDefault()
-  selected[s.active] = tabs.value[target]
-  document.getElementById('right-tab-' + selected[s.active])?.focus()
+  selectTab(tabs.value[target])
+  document.getElementById('right-tab-' + current.value)?.focus()
 }
 </script>
 
@@ -196,7 +214,7 @@ function moveTab(event: KeyboardEvent) {
           :aria-selected="current === tab"
           :aria-controls="'right-panel-' + tab"
           :tabindex="current === tab ? 0 : -1"
-          @click="selected[s.active] = tab"
+          @click="selectTab(tab)"
         >
           <AssistantBadge v-if="tab === 'assistant'" :app="app" :size="18" />
           <template v-else>
@@ -208,20 +226,27 @@ function moveTab(event: KeyboardEvent) {
         </button>
       </GlassTrack>
     </div>
-    <GlassTrack
-      v-if="s.rightOpen && current === 'assistant' && splitAgents"
-      class="split-agents segments"
-      aria-label="选择分屏智能体"
-    >
+    <div v-if="s.rightOpen && current === 'assistant' && splitAgents" class="agent-switcher">
+      <GlassTrack class="split-agents segments" aria-label="选择分屏智能体">
+        <button
+          v-for="item in splitAgents"
+          :key="item.id"
+          :aria-pressed="s.sidebarId === item.id"
+          @click="selectAgent(item.id)"
+        >
+          <AssistantBadge :app="item" :size="18" />
+        </button>
+      </GlassTrack>
       <button
-        v-for="item in splitAgents"
-        :key="item.id"
-        :aria-pressed="s.active === item.id"
-        @click="selectAgent(item.id)"
+        class="agent-pin"
+        aria-label="固定当前助手"
+        :aria-pressed="pinned"
+        :title="pinned ? '取消固定，跟随聚焦的应用' : '固定当前助手，切换应用焦点时保持不变'"
+        @click="togglePin"
       >
-        <AssistantBadge :app="item" :size="18" />
+        <Pin :size="16" :fill="pinned ? 'currentColor' : 'none'" />
       </button>
-    </GlassTrack>
+    </div>
     <div
       v-for="tab in tabs"
       v-show="current === tab"
@@ -261,9 +286,30 @@ function moveTab(event: KeyboardEvent) {
 .tools:has(#right-tab-outline) { flex-wrap: nowrap }
 .tools:has(#right-tab-outline) > button { padding-inline: 9px }
 #right-panel-outline, #right-panel-annotations { flex: 1; min-height: 0 }
-.split-agents {
+.agent-switcher {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   flex: none;
   margin: 10px 16px 0;
+}
+.agent-pin {
+  display: grid;
+  place-items: center;
+  flex: 0 0 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 10px;
+  color: var(--secondary);
+}
+.agent-pin:hover { background: color-mix(in srgb, var(--secondary) 10%, transparent) }
+.agent-pin[aria-pressed='true'] {
+  color: var(--blue);
+  background: color-mix(in srgb, var(--blue) 14%, transparent);
+}
+.split-agents {
+  min-width: 0;
+  flex: 1;
   padding: 3px;
   border-radius: 14px;
   background: color-mix(in srgb, var(--secondary) 9%, transparent);

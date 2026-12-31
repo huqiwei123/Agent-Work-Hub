@@ -32,7 +32,7 @@ export async function executeProposal(p: CollaborationPreview, automatic = false
     return
   }
   const data = JSON.parse(JSON.stringify(p.change ?? p.schedule ?? p.action))
-  const result = await call('confirmCollaboration', s.active, p.ticket, data, automatic ? { revision: p.revision } : undefined)
+  const result = await call('confirmCollaboration', s.sidebarId, p.ticket, data, automatic ? { revision: p.revision } : undefined)
   if (p.change || p.schedule) {
     s.items.plan = result
     p.result = '已更新工作规划。'
@@ -40,11 +40,12 @@ export async function executeProposal(p: CollaborationPreview, automatic = false
 }
 
 // Process exactly once at receipt, never when mounting a card or revisiting a conversation.
-export async function prepareProposals(source: string, proposals: CollaborationPreview[], steps?: ChatStep[]) {
+export async function prepareProposals(source: string, proposals: CollaborationPreview[], steps?: ChatStep[], current = () => true) {
   const s = useHub()
   for (const [index, p] of proposals.entries()) {
+    if (!current()) return
     try {
-      if (s.active !== source || s.page) throw Error('来源应用已变化，请重新提问。')
+      if (!p.ticket) throw Error('未收到协作确认凭据，请重新提问。')
       const { app, name } = check(p)
       const { action } = p
       if ('tool' in action) {
@@ -55,11 +56,12 @@ export async function prepareProposals(source: string, proposals: CollaborationP
         if (!draft.length) p.result = '今天没有可安排的任务或空闲时间。'
         else p.schedule = { hash: p.hash, day: s.today, before: JSON.parse(JSON.stringify(s.items.plan)), draft }
       } else if (action.name !== 'plan_find_tasks') p.change = proposeChange(s.items.plan, action, p.hash)
-      if (!p.result && !requiresApproval(app, name, p.change?.operation?.name)) {
+      const resolved = p.namedAppend?.createIfMissing ? 'notebook_create' : p.change?.operation?.name
+      if (!p.result && s.sidebarId === source && !s.page && !requiresApproval(app, name, resolved)) {
         proposalState(steps, index, 'running')
         await executeProposal(p, true)
       }
-      if (p.result) proposalState(steps, index, 'done')
+      proposalState(steps, index, p.result ? 'done' : 'waiting')
     } catch (e) {
       p.result = errorText(e)
       proposalState(steps, index, 'failed')

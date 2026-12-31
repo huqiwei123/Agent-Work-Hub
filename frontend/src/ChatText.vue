@@ -28,10 +28,9 @@ Object.assign(note.renderer.rules, md.renderer.rules, {
 </script>
 
 <script setup lang="ts">
-import { computed, nextTick, reactive, ref, shallowRef, watch } from 'vue'
-import { ChevronLeft, ChevronRight, X } from 'lucide-vue-next'
+import { computed, reactive, shallowRef, watch } from 'vue'
 import { call, useHub } from './store'
-import ChatPicture from './ChatPicture.vue'
+import ChatImagePreview from './ChatImagePreview.vue'
 import { mapNotePictures } from '../../apps/notebook/noteMarkdown'
 
 defineOptions({ inheritAttrs: false })
@@ -39,36 +38,21 @@ const props = defineProps<{ text: string; plain?: boolean; summary?: boolean; no
 const emit = defineEmits<{ imageLoad: []; picture: [url: string, src: string] }>()
 const s = useHub()
 const local = reactive(new Map<string, string>())
-const preview = ref<HTMLDialogElement>()
-const photos = shallowRef<HTMLImageElement[]>([])
-const current = ref(0)
+const photo = shallowRef<HTMLImageElement>()
 const html = computed(() => {
   if (props.plain) return ''
   const source = local.size ? mapNotePictures(props.text, ref => local.get(String(ref))) : props.text
   return (props.notebook ? note : md).render(source, { chat: !props.summary, pending: props.pending })
 })
 watch(() => props.text, () => {
-  preview.value?.close()
+  photo.value = undefined
   local.clear()
 })
-function step(by: number) {
-  current.value = (current.value + by + photos.value.length) % photos.value.length
-}
 async function interact(event: MouseEvent | KeyboardEvent) {
   const el = event.target as HTMLElement
   if (el instanceof HTMLImageElement && el.matches('img.nv-photo[role=button]')) {
     event.preventDefault()
-    photos.value = Array.from(el.closest('.markdown')!.querySelectorAll('img.nv-photo'))
-    current.value = photos.value.indexOf(el)
-    await nextTick()
-    const dialog = preview.value
-    if (!dialog) return
-    const side = el.closest('.agent.small, .feedchat')?.getBoundingClientRect()
-    if (side) {
-      dialog.style.width = Math.max(0, side.width - 20) + 'px'
-      dialog.style.marginRight = window.innerWidth - side.right + 10 + 'px'
-    }
-    dialog.showModal()
+    photo.value = el
     return
   }
   if (event instanceof KeyboardEvent) return
@@ -101,19 +85,7 @@ async function interact(event: MouseEvent | KeyboardEvent) {
   <div v-if="plain" v-bind="$attrs" class="answer" role="status">{{ text }}</div>
   <div v-else v-bind="$attrs" class="markdown" :class="{ answer: !summary }" @click="interact" @keydown.enter="interact"
     @keydown.space="interact" @load.capture="emit('imageLoad')" v-html="html" />
-  <dialog v-if="photos.length" ref="preview" class="inline-viewer" aria-label="图片预览" @click.self="preview?.close()"
-    @close="photos = []" @keydown.left.prevent="step(-1)" @keydown.right.prevent="step(1)" @keydown.stop>
-    <div class="image-tools">
-      <template v-if="photos.length > 1">
-        <button aria-label="上一张" @click="step(-1)"><ChevronLeft :size="18" /></button>
-        <span>{{ current + 1 }} / {{ photos.length }}</span>
-        <button aria-label="下一张" @click="step(1)"><ChevronRight :size="18" /></button>
-      </template>
-      <button aria-label="关闭图片预览" @click="preview?.close()"><X :size="18" /></button>
-    </div>
-    <ChatPicture :key="current" :src="photos[current].src" :index="current" />
-    <strong v-if="photos[current].alt">{{ photos[current].alt }}</strong>
-  </dialog>
+  <ChatImagePreview v-if="photo" :photo @close="photo = undefined" />
 </template>
 
 <style scoped>
@@ -122,14 +94,6 @@ async function interact(event: MouseEvent | KeyboardEvent) {
 .markdown :deep(.nv-pending) { color: var(--secondary); padding: .75em; background: var(--bar); border-radius: 10px }
 .markdown :deep(button.nv-missing) { padding: .6em; overflow-wrap: anywhere; white-space: normal; font-size: .86em }
 .markdown :deep(button.nv-missing:hover) { color: var(--blue); background: var(--tint) }
-.inline-viewer { width: min(90vw, 980px); padding: 12px; border: 1px solid var(--border); background: var(--paper);
-  color: inherit; border-radius: 16px; text-align: center; margin: auto; max-height: 90vh; overflow: auto }
-.inline-viewer::backdrop { background: #090d1899 }
-.inline-viewer .image-tools { display: flex; align-items: center; justify-content: end; gap: 6px; font-size: 13px }
-.inline-viewer .image-tools button { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px }
-.inline-viewer .image-tools button:hover { background: var(--menu-hover) }
-.inline-viewer :deep(.chat-picture) { margin: 10px auto; max-width: 100% }
-.inline-viewer :deep(.chat-picture img) { max-height: 68vh }
 .markdown :deep(.note-link) { color: var(--accent); text-decoration: underline }
 .markdown :deep(p) { margin: 0 0 8px }
 .markdown :deep(:is(ul, ol)) { padding-inline-start: 20px; margin: 8px 0 }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAssistantPage } from '../../packages/sdk/assistantPage'
 import { usePageHistory } from '../../packages/sdk/navigation'
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { dayKey, offset, week, weekdays, type AppCall } from '../../packages/shared/model'
@@ -32,6 +33,10 @@ const message = ref('')
 const search = ref('')
 const state = ref<Habit['state']>('进行中')
 const states = ['进行中', '已暂停', '已归档'] as const
+useAssistantPage(() => ({
+  view: tab.value, title: p.items.find(h => h.id === selected.value)?.title,
+  selection: tab.value === '管理' ? state.value : tab.value === '统计' ? undefined : date.value,
+}))
 const active = computed(() => p.items.filter(h => h.state === state.value && h.title.includes(search.value.trim())))
 const day = computed(() => due(p.items, date.value))
 const groups = computed(() => ['待完成', '已完成'].map((name, i) => ({

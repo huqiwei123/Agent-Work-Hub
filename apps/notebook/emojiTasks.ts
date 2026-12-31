@@ -3,17 +3,22 @@ import type { Editor } from '@tiptap/core'
 import type { Transaction } from '@tiptap/pm/state'
 import { closeHistory } from '@tiptap/pm/history'
 import { pictureFile } from '../../packages/sdk/images'
-import { emojiAction } from '../../packages/shared/notebookAI'
+import { emojiAction, gifStickerAction, stickerAction } from '../../packages/shared/notebookAI'
 import { storePhoto } from './art'
 import type { CustomEmoji, Note } from './book'
 import { coverPreview } from './coverArt'
 import { emojiPreview } from './emoji'
+import { stickerPreview } from './sticker'
+
+const actions = { 表情: emojiAction, 静态贴图: stickerAction, '动态 GIF': gifStickerAction }
+export type Artwork = keyof typeof actions
 
 export type EmojiTask = {
   id: string
   note: Note
   encrypted: boolean
   prompt: string
+  kind: Artwork
   pos: number
   right: number
   status: '生成中' | '已完成' | '生成失败' | '保存中'
@@ -66,18 +71,22 @@ export function useEmojiTasks(
     task.image = undefined
     task.error = undefined
     try {
-      const raw = await window.awh.builtin('notebookAI', { id: task.id, action: emojiAction, text: task.prompt })
+      const raw = await window.awh.builtin('notebookAI', { id: task.id, action: actions[task.kind], text: task.prompt })
       if (!items.includes(task)) return
-      task.image = await emojiPreview(pictureFile(await coverPreview(raw)))
+      const source = await coverPreview(raw)
+      if (!items.includes(task)) return
+      task.image = task.kind === '表情'
+        ? await emojiPreview(pictureFile(source))
+        : await stickerPreview(source, task.kind === '动态 GIF')
       task.status = '已完成'
     } catch (e) {
       task.error = (e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
       task.status = '生成失败'
     }
   }
-  function start(note: Note, encrypted: boolean, prompt: string, pos: number, background: boolean) {
+  function start(note: Note, encrypted: boolean, prompt: string, pos: number, background: boolean, kind: Artwork) {
     const task = reactive<EmojiTask>({
-      id: crypto.randomUUID(), note, encrypted, prompt, pos, right: pos, status: '生成中', remember: false,
+      id: crypto.randomUUID(), note, encrypted, prompt, kind, pos, right: pos, status: '生成中', remember: false,
     })
     items.unshift(task)
     if (!background) show(task)
@@ -130,16 +139,27 @@ export function useEmojiTasks(
       const src = await storePhoto(task.image, task.encrypted)
       const item = { src, name: task.prompt }
       target(task)
-      if (task.remember) await remember(item)
+      if (task.kind === '表情' && task.remember) await remember(item)
       const e = target(task)
       const pos = task.pos
       const parent = e.state.doc.resolve(pos).parent
       if (!parent.inlineContent || parent.type.name === 'codeBlock') {
         task.pos = -1
-        throw Error('请将光标放到可插入表情的正文中。')
+        throw Error('请将光标放到可插入' + task.kind + '的正文中。')
       }
-      const node = e.schema.nodes.inlineEmoji.create(item)
-      e.view.dispatch(closeHistory(e.state.tr).insert(pos, node))
+      const tr = closeHistory(e.state.tr)
+      if (task.kind === '表情') tr.insert(pos, e.schema.nodes.inlineEmoji.create(item))
+      else {
+        // Insert a real resizable photo block, splitting at the tracked gap without replacing later typing.
+        const photo = e.schema.nodes.photo.create({ src, width: 208 })
+        if (parent.type.name === 'paragraph' && !parent.content.size) tr.replaceRangeWith(pos - 1, pos + 1, photo)
+        else tr.replaceRangeWith(pos, pos, photo)
+        if (!tr.docChanged) {
+          task.pos = -1
+          throw Error('此处无法插入贴图，请重新选择位置。')
+        }
+      }
+      e.view.dispatch(tr)
       e.view.dispatch(closeHistory(e.state.tr))
       remove(task)
     } catch (e) {

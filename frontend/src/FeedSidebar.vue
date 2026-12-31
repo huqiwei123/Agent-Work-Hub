@@ -17,9 +17,16 @@ import { errorText, fileReference } from './agent'
 import { referenceToken } from './noteReferences'
 import ConfirmDialog from './ConfirmDialog.vue'
 import AssistantBadge from './AssistantBadge.vue'
+import ConversationRail from '../../packages/ui/ConversationRail.vue'
+import BranchButton from '../../packages/ui/BranchButton.vue'
 
 defineProps<{ tab: string; floating?: boolean }>()
 const s = useHub()
+const area = ref<HTMLElement>()
+const session = computed(() => s.feed.conversation && crypto.randomUUID())
+const railEntries = computed(() => s.feed.conversation.map((message, i) => ({
+  id: String(i), title: message.question, preview: message.reply?.slice(0, 400) || '',
+})))
 const a = computed(() => s.feed.preview?.author)
 const input = toRef(s.feed, 'draft')
 const field = ref<HTMLInputElement>()
@@ -29,6 +36,8 @@ const files = toRef(s.feed, 'files')
 const attaching = ref(false)
 const confirmation = ref<InstanceType<typeof ConfirmDialog>>()
 const drops = ref<InstanceType<typeof ChatAttachments>>()
+const branchBusy = computed(() => dictating.value || attaching.value || drops.value?.busy ||
+  (s.feed.inherited == null && s.feed.working))
 const menu = ref<InstanceType<typeof ComposerMenu>>()
 const token = ref<string>()
 function change() {
@@ -68,7 +77,7 @@ async function send() {
   if (dictating.value || attaching.value || drops.value?.busy) return
   const provider = s.feed.model
   const question = chatInput(input.value, attachments.value)
-  if (!provider?.id || !question || s.feed.working) return
+  if (!provider?.id || !question) return
   const rows = s.feed.conversation
   const dropped = attachments.value.map(file => ({ ...file }))
   const references = files.value
@@ -76,19 +85,17 @@ async function send() {
   files.value = []
   input.value = ''
   rows.push({ question, reply: '', posts: [], files: references })
-  s.feed.working = true
+  const row = rows.at(-1)!
   try {
-    rows.at(-1)!.reply = await s.feed.chat(question, dropped, question)
+    await s.feed.chat(question, dropped, question)
   } catch (e) {
-    rows.at(-1)!.reply = String(e)
+    row.reply = String(e)
     if ((dropped.length || references.length) && rows === s.feed.conversation &&
         !input.value && !attachments.value.length && !files.value.length) {
       input.value = question
       attachments.value = dropped
       files.value = references
     }
-  } finally {
-    if (rows === s.feed.conversation) s.feed.working = false
   }
 }
 </script>
@@ -113,21 +120,23 @@ async function send() {
       <button class="btn" @click="s.openFeed('add')">添加订阅</button></template
     >
   </section>
-  <section v-else class="feedchat" v-on="drops?.events ?? {}">
+  <section v-else :key="session" class="feedchat" v-on="drops?.events ?? {}">
     <ConfirmDialog ref="confirmation" />
     <div v-if="!floating" class="r fields">
-        <button class="sm" :disabled="s.feed.working || dictating || attaching || drops?.busy" @click="s.feed.conversation = []">
+      <button v-if="s.feed.inherited == null" class="sm" :disabled="s.feed.working || dictating || attaching || drops?.busy" @click="s.feed.conversation = []">
         <I name="edit" :size="15" />新对话
       </button>
+      <BranchButton :inherited="s.feed.inherited" :disabled="branchBusy" @click="token = undefined; s.feed.toggleBranch()" />
+      <small v-if="s.feed.inherited != null" class="muted cut">已继承 {{ s.feed.inherited }} 轮 · 关闭后丢弃</small>
     </div>
-    <div class="scroll sp" role="log">
-      <div v-if="!s.feed.conversation.length && s.activeApp" class="greeting">
-        <AssistantBadge :app="s.activeApp" :size="42" icon-only />
+    <div ref="area" class="scroll sp" role="log">
+      <div v-if="!s.feed.conversation.length && s.sidebarApp" class="greeting">
+        <AssistantBadge :app="s.sidebarApp" :size="42" icon-only />
         <h2>想了解哪些动态？</h2>
         <button class="btn" @click="s.openFeed('summary')">今日摘要</button>
       </div>
-      <section v-for="(msg, index) in s.feed.conversation" :key="index">
-        <strong v-if="!index && s.activeApp"><AssistantBadge :app="s.activeApp" /></strong>
+      <section v-for="(msg, index) in s.feed.conversation" :key="index" data-rail-row>
+        <strong v-if="!index && s.sidebarApp"><AssistantBadge :app="s.sidebarApp" /></strong>
         <div class="chat-question">
           <div v-if="msg.files?.length" class="r refs">
             <span v-for="file in msg.files" :key="file.id" class="chat-reference" :title="file.path">
@@ -137,6 +146,7 @@ async function send() {
           <ComposerText :text="msg.question" source="x-feed" />
         </div>
           <ChatReply :images="msg.images" :live-images="msg.liveImages" :steps="msg.steps" :pending-since="msg.pendingSince" :text="msg.reply" />
+        <span v-if="msg.stopped" class="muted">{{ msg.stopped === 'redirected' ? '已收到后续指示' : '已停止' }}</span>
         <CollaborationCard v-for="(p, i) in msg.proposals" :key="p.ticket" :proposal="p" @state="proposalState(msg.steps, i, $event)" />
         <button
           class="src"
@@ -148,7 +158,9 @@ async function send() {
         </button>
       </section>
     </div>
-    <small v-if="!floating && !s.feed.model?.id" class="muted">{{ s.activeApp?.policy?.model ? '指定连接已失效，请在智能体管理中重新选择。' : '请先在「设置 → 模型连接」中配置模型。' }}</small>
+    <small v-if="!floating && !s.feed.model?.id" class="muted">{{ s.sidebarApp?.policy?.model ? '指定连接已失效，请在智能体管理中重新选择。' : '请先在「设置 → 模型连接」中配置模型。' }}</small>
+    <ConversationRail v-if="!floating && s.feed.conversation.length" :area="area" :entries="railEntries"
+      :scope="session" compact ephemeral />
     <form class="compose" @submit.prevent="send">
       <ComposerMenu v-if="token && !dictating" ref="menu" :key="token[0]" source="x-feed" :files="files" :assistants-only="!floating" :token="token" @choose="choose" @dismiss="token = undefined" />
       <ChatAttachments ref="drops" v-model="attachments" @ready="field?.focus()">
@@ -158,21 +170,24 @@ async function send() {
             @click="files = files.filter(f => f !== file)"><I name="close" :size="14" /></button>
         </span>
       </ChatAttachments>
-      <slot name="floating-tools" />
+      <slot name="floating-tools" :branch-busy="branchBusy" />
       <div class="r fields">
         <ComposerText v-show="!dictating" draft single-line class="sp" :text="input" source="x-feed">
           <input ref="field" @input="change" @keydown="menu?.handleKey($event)" @blur="menu?.leave($event)" @click="token = undefined"
-            aria-autocomplete="list" :aria-controls="menu?.id" :aria-activedescendant="menu?.activeId" v-model="input" :readonly="attaching" :placeholder="floating ? '提出问题、@ 提及文件' : '继续提问，$ 引用文件'" aria-label="继续提问" />
+            aria-autocomplete="list" :aria-controls="menu?.id" :aria-activedescendant="menu?.activeId" v-model="input" :readonly="attaching"
+            :placeholder="s.feed.working ? '输入补充或修正，按 Enter 立即发送' : floating ? '提出问题、@ 提及文件' : '继续提问，$ 引用文件'" aria-label="继续提问" />
         </ComposerText>
         <VoiceInput v-if="!floating && !s.feed.working && !attaching" v-model="dictating" :field="field" />
-        <button v-show="!dictating && !floating" class="btn primary" :disabled="!s.feed.model?.id || s.feed.working || attaching || drops?.busy || !chatInput(input, attachments)" title="发送">
+        <button v-if="!floating && s.feed.working" type="button" class="btn" title="停止生成" @click="s.feed.stop()">停止</button>
+        <button v-show="!dictating && !floating" class="btn primary" :disabled="!s.feed.model?.id || attaching || drops?.busy || !chatInput(input, attachments)"
+          :title="s.feed.working ? '立即发送补充或修正' : '发送'" aria-label="发送">
           <I name="arrow" />
         </button>
       </div>
       <div v-if="!floating && !dictating && s.feed.model?.id" class="r choices">
         <ModelPicker compact :session="{ connection: s.feed.model.id, model: s.feed.model.model, effort: s.feed.choice?.effort,
           fast: s.feed.choice ? s.feed.choice.fast : s.feed.model.defaultFast,
-          running: s.feed.working, messages: s.feed.conversation }"
+          running: s.feed.working, messages: s.feed.conversation, inheritedCount: s.feed.inherited }"
           @choose="s.feed.choose" />
       </div>
     </form>
@@ -231,6 +246,8 @@ async function send() {
   flex-direction: column;
   gap: 18px;
 }
+.feedchat > .conversation-rail { --rail-left: 4px; }
+.feedchat > [role=log]:has(~ .conversation-rail) { margin-left: 16px; }
 .greeting {
   min-height: 100%;
   display: flex;

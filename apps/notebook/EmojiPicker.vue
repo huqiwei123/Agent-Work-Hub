@@ -2,10 +2,11 @@
 import { computed, inject, nextTick, onBeforeUnmount, ref } from 'vue'
 import type { Editor } from '@tiptap/core'
 import { TextSelection } from '@tiptap/pm/state'
-import { Check, LoaderCircle, Plus, Smile, Sparkles, Upload, X } from 'lucide-vue-next'
+import { Check, Clapperboard, LoaderCircle, Plus, Smile, Sparkles, Sticker, Upload, X } from 'lucide-vue-next'
 import { imageTypes } from '../../packages/sdk/images'
 import { emojiTasksKey } from './emojiTasks'
 import { localEdition } from './edition'
+import { modelLabels } from './modelLabels'
 import { closeHistory } from '@tiptap/pm/history'
 import { storePhoto } from './art'
 import type { CustomEmoji, Note } from './book'
@@ -18,9 +19,13 @@ const library = inject(emojiLibrary)!
 const saved = computed(() => library.items.filter(item => emojiSource(item.src)))
 const panel = ref<HTMLElement>()
 const file = ref<HTMLInputElement>()
-const description = ref<HTMLInputElement>()
-const tabs = ['常用', '自定义', 'AI 生成'] as const
+const description = ref<HTMLInputElement | HTMLTextAreaElement>()
+const tabs = ['常用', '自定义', 'AI 生成', 'AI 贴图'] as const
+const icons = { 常用: Smile, 自定义: Plus, 'AI 生成': Sparkles, 'AI 贴图': Sticker }
 const tab = ref<typeof tabs[number]>('常用')
+const sticker = computed(() => tab.value === 'AI 贴图')
+const modes = ['静态贴图', '动态 GIF'] as const
+const mode = ref<typeof modes[number]>('静态贴图')
 const draft = ref('')
 const prompt = ref('')
 const managing = ref(false)
@@ -56,6 +61,7 @@ function toggle(event: ToggleEvent) {
   if (event.newState === 'closed') return stop()
   draft.value = error.value = ''
   tab.value = '常用'
+  mode.value = '静态贴图'
   managing.value = false
   position()
   window.addEventListener('resize', position)
@@ -115,7 +121,12 @@ function editorKey(event: KeyboardEvent) {
   if (!['Shift', 'Control', 'Meta', 'Alt'].includes(event.key)) dismiss()
   return false
 }
-defineExpose({ trigger, editorKey, dismiss })
+function openSticker() {
+  if (localEdition || !props.editor.isEditable || !panel.value) return
+  panel.value.showPopover()
+  switchTo('AI 贴图')
+}
+defineExpose({ trigger, editorKey, dismiss, openSticker })
 
 function pick(value: string | CustomEmoji) {
   const replaceColon = triggered
@@ -134,7 +145,7 @@ function switchTo(next: typeof tabs[number]) {
   tab.value = next
   error.value = ''
   managing.value = false
-  if (next === 'AI 生成') nextTick(() => description.value?.focus())
+  if (next === 'AI 生成' || next === 'AI 贴图') nextTick(() => description.value?.focus())
 }
 function message(e: unknown) {
   return e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : '无法处理表情，请重试。'
@@ -143,6 +154,11 @@ function generate(background: boolean) {
   const text = prompt.value.trim()
   const e = props.editor
   if (!text || !e.isEditable || props.note.readOnly) return
+  if (sticker.value && (!e.state.selection.$from.parent.inlineContent || e.isActive('codeBlock'))) {
+    error.value = '请先将光标放在正文中。'
+    return
+  }
+  const kind = sticker.value ? mode.value : '表情'
   const pos = e.state.selection.from - (triggered ? 1 : 0)
   const removeColon = triggered
   if (removeColon && (pos < 0 || !/^[:：]$/.test(e.state.doc.textBetween(pos, pos + 1)))) {
@@ -152,7 +168,7 @@ function generate(background: boolean) {
   dismiss()
   if (removeColon) e.view.dispatch(closeHistory(e.state.tr).delete(pos, pos + 1))
   e.view.focus()
-  tasks.start(props.note, props.inline, text, pos, background)
+  tasks.start(props.note, props.inline, text, pos, background, kind)
 }
 async function save(task: () => Promise<void>) {
   if (saving.value) return
@@ -189,9 +205,9 @@ function useSaved(item: CustomEmoji) {
   <div ref="panel" popover class="menu-panel emoji-picker" role="group" aria-label="选择表情"
     @beforetoggle="toggle" @keydown.esc="escape">
     <div class="emoji-tabs">
-      <button v-for="name in tabs" v-show="name !== 'AI 生成' || !localEdition" :key="name"
+      <button v-for="name in tabs" v-show="!name.startsWith('AI') || !localEdition" :key="name"
         :aria-pressed="name === tab" :disabled="saving" @click="switchTo(name)">
-        <component :is="name === '常用' ? Smile : name === '自定义' ? Plus : Sparkles" :size="14" />{{ name }}
+        <component :is="icons[name]" :size="14" />{{ name }}
       </button>
     </div>
     <template v-if="tab === '常用'">
@@ -222,9 +238,22 @@ function useSaved(item: CustomEmoji) {
       </div>
     </template>
     <form v-else class="create-emoji" @submit.prevent="generate(false)">
-      <label for="emoji-description">描述想要的表情</label>
-      <input id="emoji-description" ref="description" v-model="prompt" maxlength="500" placeholder="例如，抱着咖啡打瞌睡的小熊猫" />
-      <small>仅将描述发送给默认模型，确认后插入原位置。</small>
+      <template v-if="sticker">
+        <div class="sticker-modes" role="group" aria-label="贴图类型">
+          <button v-for="name in modes" :key="name" type="button" :aria-pressed="mode === name" @click="mode = name">
+            <component :is="name === '静态贴图' ? Sticker : Clapperboard" :size="16" />{{ name }}
+          </button>
+        </div>
+        <label for="sticker-description">描述想要的贴图</label>
+        <textarea id="sticker-description" ref="description" v-model="prompt" rows="3" maxlength="500"
+          :placeholder="mode === '动态 GIF' ? '戴墨镜的海鸥站在黄色行李箱上，红围巾迎风飘动' : '戴墨镜、系红围巾的海鸥站在黄色行李箱上'" />
+        <small>仅将描述发送给「{{ modelLabels[mode === '动态 GIF' ? 'gifSticker' : 'sticker'] || '默认模型' }}」。{{ mode === '动态 GIF' ? 'AI 绘制连续动作，在本机合成循环 GIF。' : '默认生成带暖白描边的手绘贴图。' }}</small>
+      </template>
+      <template v-else>
+        <label for="emoji-description">描述想要的表情</label>
+        <input id="emoji-description" ref="description" v-model="prompt" maxlength="500" placeholder="例如，抱着咖啡打瞌睡的小熊猫" />
+        <small>仅将描述发送给「{{ modelLabels.emoji || '默认模型' }}」，确认后插入原位置。</small>
+      </template>
       <div class="r actions">
         <button type="button" class="btn" :disabled="!prompt.trim()" @click="generate(true)">后台生成</button>
         <button class="btn primary" :disabled="!prompt.trim()"><Sparkles :size="14" />生成预览</button>
@@ -243,7 +272,8 @@ function useSaved(item: CustomEmoji) {
 }
 .emoji-tabs { display: flex; gap: 3px; padding: 3px; background: var(--hover); border-radius: 10px; margin-bottom: 8px }
 .emoji-tabs button, .actions .btn { display: flex; gap: 5px; align-items: center; justify-content: center; font-size: 13px }
-.emoji-tabs button { flex: 1; height: 30px; border-radius: 7px; color: var(--muted) }
+.emoji-tabs button { flex: 1 0 auto; height: 30px; border-radius: 7px; color: var(--muted); padding: 0 2px; white-space: nowrap }
+@media (max-width: 342px) { .emoji-tabs button svg { display: none } }
 .emoji-tabs [aria-pressed=true] { color: var(--blue); background: var(--paper); box-shadow: 0 1px 4px var(--shade); font-weight: 600 }
 .emoji-grid { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); max-height: min(222px, 28vh); overflow-y: auto; overscroll-behavior: contain }
 .emoji-grid button { position: relative; display: grid; place-items: center; height: 37px; border-radius: 8px; font: 22px 'Apple Color Emoji', 'Segoe UI Emoji', system-ui }
@@ -252,9 +282,13 @@ function useSaved(item: CustomEmoji) {
 .remove { position: absolute; top: 0; right: 0; background: var(--paper); color: var(--ink); border-radius: 50% }
 .empty-library { display: grid; justify-items: center; gap: 9px; padding: 24px 0; color: var(--muted) }
 .pasted, .actions { justify-content: flex-end; gap: 6px; padding-top: 9px; margin-top: 7px; border-top: 1px solid var(--border) }
-form input { width: 100%; min-width: 0; color: var(--ink); background: var(--hover); border: 0; padding: 9px 10px; border-radius: 8px; font-size: 13px }
+form input, form textarea { width: 100%; min-width: 0; color: var(--ink); background: var(--hover); border: 0; padding: 9px 10px; border-radius: 8px; font-size: 13px }
+.create-emoji textarea { resize: vertical; font: inherit; line-height: 1.6; min-height: 72px }
+.sticker-modes { display: flex; gap: 8px; margin-bottom: 4px }
+.sticker-modes button { flex: 1; display: flex; gap: 6px; align-items: center; justify-content: center; height: 36px; border: 1px solid var(--border); border-radius: 9px; font: inherit }
+.sticker-modes button[aria-pressed=true] { color: var(--blue); border-color: currentColor; background: color-mix(in srgb, var(--blue) 9%, transparent) }
 .create-emoji { display: grid; gap: 9px; padding: 7px 2px 1px }
-.create-emoji small { line-height: 1.6 }
+.create-emoji small { line-height: 1.6; overflow-wrap: anywhere }
 .create-emoji .actions { margin: 0 }
 [role=alert] { color: light-dark(#b22323, #ff9999); margin-top: 8px }
 </style>

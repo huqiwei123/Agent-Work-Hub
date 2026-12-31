@@ -1,4 +1,5 @@
 import { newConnection, type Connection } from '../../packages/shared/agent'
+import type { FeatureModels } from '../../packages/shared/featureModels'
 import { assistantEnabled, type AssistantPolicy } from '../../packages/shared/assistantPolicy'
 import { feedSession } from './feed'
 import { feedId, isFeed } from '../../packages/shared/feed'
@@ -27,6 +28,7 @@ import {
 } from './preferences'
 import { dayKey, type AppInfo, type Catalog, type Item, type PlanCategory, type UninstallOptions } from '../../packages/shared/model'
 import type { SplitEdge } from '../../packages/ui/splitEdge'
+import { restoreLayout, type SplitLayout } from './sessionLayout'
 const pages = ['home', 'widgetBoard', 'market', 'bot', 'folder', 'agentManager']
 export const call = window.desktop.call
 export const signedOut = localStorage.getItem('awh:signedOut') === '1'
@@ -39,10 +41,11 @@ export function appSource(app: AppInfo) {
   return app.builtin ? '官方应用' : '本地应用'
 }
 export function icon(id: string): string {
-  return useHub().find(id)?.iconImage ?? (id === 'plan' ? './plan.png' : './code.svg')
+  return useHub().find(id)?.iconImage ?? (id === 'plan' ? './plan.png' : id === 'codex' ? './codex.svg' : './code.svg')
 }
 export const useHub = defineStore('hub', () => {
   const connections = ref<Connection[]>([])
+  const featureModels = ref<FeatureModels>({})
   const model = computed<Connection>(() => connections.value.find(c => c.primary) ?? newConnection())
   const apps = ref<AppInfo[]>([]),
     issues = ref<string[]>([]),
@@ -61,9 +64,23 @@ export const useHub = defineStore('hub', () => {
     noteFileId = ref(''),
     otherOpen = ref(false),
     mini = ref(false)
-  const split = ref<{ ids: [string, string]; axis: 'x' | 'y'; ratio: number }>()
+  const split = ref<SplitLayout>()
+  const sidebarTabs = ref<Record<string, string>>({})
+  const pdfSession = ref('')
+  let pendingPdf = ''
+  async function restorePdf() {
+    if (!pendingPdf) return
+    const reference = pendingPdf
+    pendingPdf = ''
+    await call('tell', 'pdf', 'pdf-restore', reference)
+  }
+  watch(() => tabs.value.includes('pdf'), open => {
+    if (!open) pendingPdf = pdfSession.value = ''
+  })
   const pair = computed(() => split.value?.ids.includes(active.value) ? split.value : undefined)
   const companion = computed(() => pair.value?.ids.find(id => id !== active.value))
+  // Native focus still belongs to the clicked pane. Only the sidebar follows the pin.
+  const sidebarId = computed(() => pair.value?.pinnedAgent ?? active.value)
   function tabGroup(id: string) {
     return split.value?.ids.includes(id) ? split.value.ids : [id]
   }
@@ -91,14 +108,17 @@ export const useHub = defineStore('hub', () => {
   watch(() => active.value === feedId || companion.value === feedId, visible => {
     if (!visible && !detached.value.has(feedId) && isFeed(find(feedId))) void feed.tell('hidden')
   })
+  function sidebarOpenFor(id: string) {
+    return id === 'plan' ? planOpen : id === 'reader' ? readerOpen : id === 'notebook' ? notebookOpen : otherOpen
+  }
   const rightOpen = computed({
-    get: () => active.value === 'plan' ? planOpen.value : active.value === 'reader' ? readerOpen.value
-      : active.value === 'notebook' ? notebookOpen.value : otherOpen.value,
+    get: () => sidebarOpenFor(sidebarId.value).value,
     set(open: boolean) {
-      if (active.value === 'plan') planOpen.value = open
-      else if (active.value === 'reader') readerOpen.value = open
-      else if (active.value === 'notebook') notebookOpen.value = open
-      else otherOpen.value = open
+      sidebarOpenFor(sidebarId.value).value = open
+      if (!open && pair.value?.pinnedAgent) {
+        pair.value.pinnedAgent = undefined
+        sidebarOpenFor(active.value).value = false
+      }
     },
   })
   const status = ref(''),
@@ -189,6 +209,7 @@ export const useHub = defineStore('hub', () => {
     token = ref(0)
   const loaded = computed(() => apps.value.filter((a) => a.enabled))
   const activeApp = computed(() => loaded.value.find((app) => app.id === active.value))
+  const sidebarApp = computed(() => loaded.value.find(app => app.id === sidebarId.value))
   const floatingAssistant = computed(() => device.general.value.floatingAssistant && !rightOpen.value &&
     assistantEnabled(activeApp.value) && !page.value && !modal.value && !diagramId.value && !detached.value.has(active.value))
   function instructionsFor(connection: string) {
@@ -336,13 +357,14 @@ export const useHub = defineStore('hub', () => {
     if (Array.isArray(settings.pinnedTabs))
       pinnedTabs.value = [...new Set<string>(settings.pinnedTabs)]
     if (!syncOnly) await applyCatalog(await call('scan'))
-    tabs.value = [...tabs.value.filter(id => !pinnedTabs.value.includes(id)), ...pinnedTabs.value]
+    tabs.value = [...new Set([...tabs.value, ...pinnedTabs.value.filter(enabled)])]
     if (Array.isArray(settings.sidebarOrder))
       sidebarOrder.value = [...new Set<string>(settings.sidebarOrder.filter(enabled))]
     if (Array.isArray(settings.favorites))
       favoriteIds.value = [...new Set<string>(settings.favorites.filter(enabled))]
     if (syncOnly) return
     connections.value = await call('connections')
+    featureModels.value = await call('featureModels')
     await loadWidgets()
     try {
       usage.value = loadUsage(root.value)
@@ -352,17 +374,41 @@ export const useHub = defineStore('hub', () => {
     }
     const prefs = device.general.value
     mini.value = prefs.collapsed
-    if (prefs.startup === '应用市场') navigate('market')
-    if (
-      prefs.startup === '上次打开的标签页' ||
-      (import.meta.env.DEV && !localStorage.getItem('awh:general'))
-    ) {
-      const previous = localStorage.getItem('awh:last:' + root.value)
-      if (previous && (pages.includes(previous) || enabled(previous))) navigate(previous)
-    }
     readerOpen.value = otherOpen.value = prefs.assistant
+    try {
+      const saved = restoreLayout(localStorage.getItem('awh:layout:' + root.value), enabled,
+        id => assistantEnabled(find(id)), pages, pinnedTabs.value)
+      if (saved) {
+        tabs.value = saved.tabs
+        split.value = saved.split
+        sidebarTabs.value = saved.sidebarTabs
+        pendingPdf = pdfSession.value = saved.pdf
+        for (const [id, open] of saved.right) sidebarOpenFor(id).value = open
+        if (saved.split?.pinnedAgent) sidebarOpenFor(saved.split.pinnedAgent).value = true
+      }
+      if (prefs.startup === '上次打开的标签页') {
+        const previous = saved?.active ?? localStorage.getItem('awh:last:' + root.value)
+        if (previous && (pages.includes(previous) || enabled(previous))) navigate(previous)
+        mini.value = saved?.mini ?? prefs.collapsed
+      }
+    } catch {
+      toast('无法读取上次的标签页布局')
+    }
+    if (prefs.startup === '应用市场') navigate('market')
     ready.value = true
   }
+  watch(() => ready.value && JSON.stringify({
+    tabs: tabs.value, active: active.value, split: split.value, mini: mini.value,
+    right: Object.fromEntries(tabs.value.map(id => [id, sidebarOpenFor(id).value])),
+    sidebarTabs: sidebarTabs.value, pdf: pdfSession.value,
+  }), layout => {
+    if (!layout || !root.value) return
+    try {
+      localStorage.setItem('awh:layout:' + root.value, layout)
+    } catch {
+      toast('本机存储空间不足，无法记住标签页布局')
+    }
+  })
   function navigate(id: string) {
     if (!pages.includes(id)) {
       if (!enabled(id)) {
@@ -433,6 +479,7 @@ export const useHub = defineStore('hub', () => {
       navigate(keep ?? neighbor(remaining.filter(id => !detached.value.has(id))))
     }
     tabs.value = remaining
+    if (closing.includes(feedId) && feed.inherited.value != null) feed.toggleBranch()
     for (const id of closing) {
       if (!isFeed(find(id)) && !pinnedTimers.value.has(id)) void call('close', id)
     }
@@ -519,6 +566,7 @@ export const useHub = defineStore('hub', () => {
   }
   function ask(text = '') {
     if (activeApp.value && !assistantEnabled(activeApp.value)) return toast('该应用未接入 AWH 智能体。')
+    if (pair.value?.pinnedAgent) pair.value.pinnedAgent = active.value
     request.value = text.trim()
     token.value++
     if (activeApp.value) {
@@ -532,6 +580,24 @@ export const useHub = defineStore('hub', () => {
       if (modal.value) modal.value = ''
       else if (activeApp.value) rightOpen.value = false
     } else if (key.toLowerCase() === 'k') show('search')
+  }
+  // Hold the image order in the host. The application receives only the active file's one-use ID.
+  let imageIds: string[] = []
+  let imageIndex = 0
+  const mediaReturn = ref<{
+    query: string; filter: string; category: string; sort: 'created' | 'size' | 'type' | 'name'
+    ascending: boolean; visible: number; top: number; id: string
+  }>()
+  async function showImage(index: number) {
+    const id = imageIds[index]
+    if (!id) return
+    imageIndex = index
+    await call('tell', 'image-editor', 'image-position', { index, count: imageIds.length })
+    if (imageIndex === index && imageIds[index] === id) await call('tell', 'image-editor', 'image-editor-open', id)
+  }
+  function openImages(ids: string[], id: string) {
+    imageIds = ids.includes(id) ? ids : [id]
+    return showImage(imageIds.indexOf(id))
   }
   let syncNotice = ''
   window.desktop.listen(async ({ type, payload }) => {
@@ -591,9 +657,21 @@ export const useHub = defineStore('hub', () => {
             !tabs.value.includes(id) && !(page.value === 'apps' && configAppId.value === id))
           await call('close', id)
         if (detached.value.has(id) && (modal.value || page.value) &&
-            ['edit', 'newTodo', 'timelineTask', 'open-bookmarks', 'open-vault', 'open-whiteboard', 'open-note-file'].includes(action))
+            ['edit', 'newTodo', 'timelineTask', 'open-bookmarks', 'open-vault', 'open-whiteboard', 'open-note-file', 'video-library'].includes(action))
           return toast('请先完成主窗口中的操作')
         const visible = active.value === id || companion.value === id || detached.value.has(id)
+        if (id === 'pdf' && action === 'pdf-session' && find(id)?.builtin && tabs.value.includes(id) && typeof data === 'string') {
+          pendingPdf = ''
+          pdfSession.value = data
+        }
+        if (id === 'video-player' && action === 'video-library' && visible && find(id)?.builtin && !modal.value && !page.value) {
+          mediaReturn.value ??= { query: '', filter: '', category: '视频', sort: 'created', ascending: false, visible: 200, top: 0, id: '' }
+          navigate('folder')
+        }
+        if (id === 'image-editor' && visible && find(id)?.builtin && !modal.value && !page.value) {
+          if (action === 'image-library') navigate('folder')
+          if (action === 'image-step' && (data === 1 || data === -1)) await showImage(imageIndex + data)
+        }
         if (id === 'notebook' && action === 'open-note-file' && visible && find(id)?.builtin &&
             typeof data === 'string' && /^[a-f0-9-]{36}$/.test(data)) {
           noteFileId.value = data
@@ -636,6 +714,7 @@ export const useHub = defineStore('hub', () => {
             show('feed')
           }
           if (action === 'feed-panel') {
+            if (pair.value) pair.value.pinnedAgent = undefined
             rightOpen.value = true
             feed.panel.value = 'profile'
           }
@@ -685,6 +764,10 @@ export const useHub = defineStore('hub', () => {
     tabGroups,
     pair,
     companion,
+    sidebarId,
+    sidebarApp,
+    sidebarTabs,
+    restorePdf,
     canSplitTab,
     splitTab,
     endSplit,
@@ -704,6 +787,8 @@ export const useHub = defineStore('hub', () => {
     notebookOutlineRuler,
     notebookCover,
     noteFileId,
+    openImages,
+    mediaReturn,
     notebookFont,
     notebookFontSize,
     notebookCallouts,
@@ -714,6 +799,7 @@ export const useHub = defineStore('hub', () => {
     editId,
     query,
     connections,
+    featureModels,
     model,
     request,
     token,

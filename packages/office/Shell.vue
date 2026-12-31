@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue'
-import { ArrowLeft, Check, Download, FilePlus2, FileSpreadsheet, FileText, FolderOpen, Printer, Save, Search, Trash2 } from 'lucide-vue-next'
+import { ArrowLeft, Check, Copy, Download, FilePlus2, FileSpreadsheet, FileText, FolderOpen, Pin, PinOff, Printer, Save, Search, Trash2 } from 'lucide-vue-next'
 import type { Draft, EditorApi, Office } from './index'
-import { confirmAction, fail, notify, status, uid } from '../sdk/desk'
+import { confirmAction, copyOf, fail, notify, status, uid } from '../sdk/desk'
 import type { LibraryFile } from '../shared/agent'
 import { checkSize, documentApp } from '../shared/office'
+import { documentSource } from '../sdk/openDocument'
 import GlassTrack from '../ui/GlassTrack.vue'
+import DeskDialog from '../ui/DeskDialog.vue'
 
 const { office, data } = defineProps<{ office: Office; data: { drafts: Draft[] } }>()
 const word = office.id === 'word'
@@ -17,12 +19,14 @@ const fileInput = ref<HTMLInputElement>()
 const editor = shallowRef<EditorApi>()
 const current = shallowRef<Draft>()
 const title = ref('')
+const duplicate = shallowRef<Draft>()
+const copyTitle = ref('')
 const library = ref<LibraryFile[]>([])
 const listing = ref('工作空间')
 const query = ref('')
 const busy = ref(false)
 const saved = computed(() => data.drafts.some(d => d.id === current.value?.id))
-const drafts = computed(() => data.drafts.filter(d => match(d.title)).sort((a,b) => b.modified - a.modified))
+const drafts = computed(() => data.drafts.filter(d => match(d.title)).sort((a,b) => Number(!!b.pinned)-Number(!!a.pinned) || b.modified - a.modified))
 const files = computed(() => library.value.filter(f => match(f.name)))
 function match(name: string) {
   return name.toLowerCase().includes(query.value.trim().toLowerCase())
@@ -42,7 +46,8 @@ function store(model?: object) {
   current.value = item
 }
 function select(doc?: Draft) {
-  editor.value?.commit()
+  if (editor.value?.commit() === false) return false
+  duplicate.value = undefined
   current.value = doc
   title.value = doc?.title ?? ''
   query.value = ''
@@ -50,12 +55,29 @@ function select(doc?: Draft) {
     listing.value = '工作空间'
     void refresh()
   }
+  return true
+}
+function copyDialog(doc?: Draft) {
+  if (editor.value?.commit() === false) return
+  const source = doc ?? current.value
+  if (!source) return
+  const base = source.title.slice(0,88)+' - 副本'
+  let i = 1
+  let name = base
+  while (data.drafts.some(d => d.title === name)) name = base+' '+ ++i
+  copyTitle.value = name
+  duplicate.value = source
+}
+function makeCopy() {
+  const source = duplicate.value
+  if (!source || !copyTitle.value.trim()) return
+  const doc = { id:uid(), title:copyTitle.value.trim(), modified:Date.now(), model:copyOf(source.model) }
+  if (select(doc)) store()
 }
 function create() {
   let i = 1
   while (data.drafts.some(d => d.title === kind + i)) i++
-  select({ id: uid(), title: kind + i, model: office.blank(), modified: Date.now() })
-  store()
+  if (select({ id: uid(), title: kind + i, model: office.blank(), modified: Date.now() })) store()
 }
 async function remove(doc: Draft) {
   if (await confirmAction('删除' + kind, '从工作空间删除「' + doc.title + '」？原文件不受影响。'))
@@ -65,15 +87,15 @@ let visible = false
 let pending = ''
 let run = 0
 async function open(input: File | string) {
+  if (editor.value?.commit() === false) return
   const token = ++run
   busy.value = true
   try {
     if (input instanceof File) checkSize(input.size)
     const { name, bytes } = typeof input === 'string' ? await window.awh.builtin('officeFile', input) :
       { name: input.name, bytes: new Uint8Array(await input.arrayBuffer()) }
-    if (documentApp(name) !== office.id && !(word && /\.txt$/i.test(name))) throw Error('请选择支持的文件格式')
-    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes.slice()))
-    const source = (typeof input === 'string' ? input : name) + ':' + Array.from(hash, n => n.toString(16).padStart(2, '0')).join('')
+    if (documentApp(name) !== office.id) throw Error('请选择支持的文件格式')
+    const source = await documentSource(typeof input === 'string' ? input : name, bytes)
     const existing = data.drafts.find(d => d.source === source)
     const doc = existing ?? {
       id: uid(), source, title: name.replace(/\.[^.]+$/, '') || kind,
@@ -81,8 +103,9 @@ async function open(input: File | string) {
     }
     if (run !== token) return
     if (!existing && JSON.stringify(doc).length > 30 * 1024 ** 2) throw Error('文档内容过大，请拆分文件后再打开。')
-    select(doc)
+    if (!select(doc)) return
     if (existing) notify('已打开工作空间中的编辑副本')
+    else if (word && /\.doc$/i.test(name)) notify('已打开 DOC，复杂排版可能有变化。编辑后可另存为 DOCX。')
   } catch (e) { if (token === run) fail(e) }
   finally { if (token === run) busy.value = false }
 }
@@ -102,7 +125,7 @@ async function output(ext: string) {
   const api = editor.value
   const printing = ext === 'pdf' || ext === 'print'
   try {
-    api.commit()
+    if (api.commit() === false) return
     busy.value = true
     if (printing) {
       api.prepare(true)
@@ -122,13 +145,12 @@ async function output(ext: string) {
   }
 }
 function save() {
-  editor.value?.commit()
-  store()
+  if (editor.value?.commit() !== false) store()
 }
 function keys(e: KeyboardEvent) {
-  if (!(e.ctrlKey || e.metaKey) || e.isComposing || document.querySelector('dialog[open]')) return
+  if (e.defaultPrevented || !(e.ctrlKey || e.metaKey) || e.altKey || e.isComposing || e.keyCode===229 || document.querySelector('dialog[open]')) return
   const key = e.key.toLowerCase()
-  if (!['s','p','o','n'].includes(key)) return
+  if (!['s','p','o','n'].includes(key) || (e.shiftKey && key!=='s')) return
   e.preventDefault()
   if (busy.value) return
   if (key === 's' && current.value) e.shiftKey ? void output(format) : save()
@@ -151,12 +173,12 @@ onUnmounted(window.awh.listen(({ type, payload }) => {
 </script>
 <template>
   <main class="office" :class="office.id" @dragover.prevent @drop="drop">
-    <input ref="fileInput" hidden type="file" :accept="word ? '.docx,.txt' : '.xlsx,.csv,.tsv'" @change="pick" />
+    <input ref="fileInput" hidden type="file" :accept="word ? '.doc,.docx,.txt' : '.xlsx,.csv,.tsv'" @change="pick" />
     <section v-if="!current" class="office-home">
       <div class="home-body">
         <div class="home-head">
           <div class="office-logo">{{ word ? 'W' : 'X' }}</div>
-          <div><h1>{{ word ? 'Word' : 'Excel' }}</h1><small>{{ word ? 'DOCX · TXT' : 'XLSX · CSV · TSV' }}</small></div>
+          <div><h1>{{ word ? 'Word' : 'Excel' }}</h1><small>{{ word ? 'DOC · DOCX · TXT' : 'XLSX · CSV · TSV' }}</small></div>
           <span class="grow"></span>
           <button class="action" @click="fileInput?.click()"><FolderOpen />打开本机文件</button>
           <button class="action solid" @click="create"><FilePlus2 />新建{{ kind }}</button>
@@ -171,6 +193,8 @@ onUnmounted(window.awh.listen(({ type, payload }) => {
         <template v-if="listing === '工作空间'">
           <div v-for="d of drafts" :key="d.id" class="office-entry">
             <button @click="select(d)"><component :is="icon"/><b>{{ d.title }}</b><small>{{ new Date(d.modified).toLocaleString() }}</small></button>
+            <button class="icon-btn" :title="d.pinned ? '取消置顶' : '置顶'" :aria-pressed="!!d.pinned" @click="d.pinned = !d.pinned"><PinOff v-if="d.pinned"/><Pin v-else /></button>
+            <button class="icon-btn" title="创建工作空间副本" @click="copyDialog(d)"><Copy /></button>
             <button class="icon-btn" :title="'删除' + kind" @click="remove(d)"><Trash2 /></button>
           </div>
           <p v-if="!drafts.length" class="office-empty">{{ query ? '没有匹配的文件' : '暂无' + kind + '，可将文件拖到这里打开' }}</p>
@@ -194,8 +218,9 @@ onUnmounted(window.awh.listen(({ type, payload }) => {
         <button class="icon-btn" title="打开 (Ctrl+O)" @click="fileInput?.click()"><FolderOpen /></button>
         <button class="icon-btn" title="保存到工作空间 (Ctrl+S)" @click="save"><Save /></button>
         <button class="icon-btn" title="打印 (Ctrl+P)" @click="output('print')"><Printer /></button>
-        <button class="action solid" popovertarget="exports"><Download />另存为</button>
-        <div id="exports" popover @click="($event.currentTarget as HTMLElement).hidePopover()">
+        <button class="action solid" title="另存为 (Ctrl+Shift+S)" popovertarget="exports"><Download />另存为</button>
+        <div id="exports" popover @click="($event.currentTarget as HTMLElement).matches(':popover-open') && ($event.currentTarget as HTMLElement).hidePopover()">
+          <button @click="copyDialog()">创建工作空间副本</button>
           <button @click="output(format)">{{ word ? 'Word 文档 (.docx)' : 'Excel 工作簿 (.xlsx)' }}</button>
           <button @click="output(plain)">{{ word ? '纯文本 (.txt)' : '当前表格 (.csv)' }}</button>
           <button @click="output('pdf')">{{ word ? 'PDF 文档' : '当前表格 PDF' }}</button>
@@ -203,6 +228,10 @@ onUnmounted(window.awh.listen(({ type, payload }) => {
       </header>
       <component :is="office.editor" :key="current.id" ref="editor" :model="current.model" @change="store" />
     </template>
+    <DeskDialog v-if="duplicate" title="创建工作空间副本" :width="380" submit="创建副本" :disabled="!copyTitle.trim()"
+      @submit="makeCopy" @close="duplicate=undefined">
+      <label>副本名称<input v-model="copyTitle" autofocus required maxlength="100" @focus="($event.target as HTMLInputElement).select()" /></label>
+    </DeskDialog>
     <div v-if="busy" class="office-busy" role="status">正在处理文件…</div>
   </main>
 </template>

@@ -37,6 +37,7 @@ export interface Scene {
   snap?: boolean
 }
 export interface Board {
+  source?: string
   scene?: Scene
   id: string; name: string; elements: Element[]; center: Point; zoom: number; updated: number
 }

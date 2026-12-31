@@ -16,6 +16,13 @@ export const mediaKey = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}
 export function isNoteImage(value: unknown): value is `${typeof noteImagePrefix}${string}` {
   return typeof value === 'string' && value.startsWith(noteImagePrefix) && mediaKey.test(value.slice(noteImagePrefix.length))
 }
+// Generated stickers use GIF89a with a small logical screen. Other apps still accept WebP only.
+export function isStickerGif(bytes: Uint8Array) {
+  if (bytes.length < 32 || bytes.at(-1) !== 0x3b || String.fromCharCode(...bytes.subarray(0, 6)) !== 'GIF89a') return false
+  const width = bytes[6] | (bytes[7] << 8)
+  const height = bytes[8] | (bytes[9] << 8)
+  return width > 0 && width <= 512 && height > 0 && height <= 512
+}
 export type Source = { url: string; text: string }
 export type ReaderTranslation = { id: string; title: string; texts: string[] }
 export type NotebookOutline = {

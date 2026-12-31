@@ -1,0 +1,9 @@
+{
+  "id": "video-player",
+  "name": "视频播放器",
+  "description": "播放文件中心和本机视频，支持列表切换、断点续播、倍速和外挂字幕。",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "main.js",
+  "permissions": ["storage.read", "storage.write"]
+}

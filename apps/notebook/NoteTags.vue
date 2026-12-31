@@ -35,7 +35,7 @@ function add(value: string) {
         <button type="submit" class="square" aria-label="确认添加标签" :disabled="!name"><Plus :size="16" /></button>
       </div>
       <button v-if="ai" type="button" class="r generate" :disabled="pending"
-        title="将本文、已有标签和关联文章摘录发给默认模型，在后台生成标签" @click="emit('generate')">
+        title="将本文、已有标签和关联文章摘录发给标签生成模型，在后台生成标签" @click="emit('generate')">
         <Sparkles :size="14" aria-hidden="true" />{{ pending ? task?.status : 'AI生成' }}
       </button>
     </form>

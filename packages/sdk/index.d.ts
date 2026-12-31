@@ -1,13 +1,18 @@
 import type { BuiltinActions as CreativeActions, Source } from '../shared/creative'
 import type { BrowserCommand } from '../shared/browser'
 import type { AutoCoverRequest, WritingRequest } from '../shared/notebookAI'
+import type { VideoSelection, VideoSource } from '../shared/video'
 type BuiltinActions = CreativeActions & {
+  codex: { request: import('../shared/codex').CodexRequest; result: unknown }
+  videoSource: { request: VideoSelection; result: VideoSource }
+  copyPicture: { request: Uint8Array; result: void }
   copyNoteImage: { request: { png: string; html: string }; result: void }
   officeFile: { request: string; result: { name: string; bytes: Uint8Array } }
   officeList: { request: null; result: import('../shared/agent').LibraryFile[] }
   print: { request: null; result: boolean }
   pdfPrint: { request: null; result: boolean }
   pdfFile: { request: string; result: { name: string; bytes: Uint8Array } }
+  pdfReference: { request: { file: File; digest: string }; result: string }
   pdfList: { request: null; result: import('../shared/agent').LibraryFile[] }
   noteFiles: { request: 'list' | 'upload'; result: import('../shared/agent').LibraryFile[] }
   notebookAI: { request: WritingRequest | { cancel: string }; result: string }

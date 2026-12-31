@@ -1,0 +1,9 @@
+{
+  "id": "image-editor",
+  "name": "图像处理",
+  "description": "查看本机和文件中心的图片，标注、贴图、裁剪、旋转，复制或导出副本。",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "main.js",
+  "permissions": ["storage.read", "storage.write", "file.export"]
+}

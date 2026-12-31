@@ -174,6 +174,27 @@ async function dropPhotos() {
     block.querySelector('img.photo') ? '图片' : block.textContent)), ['上文', '图片', '图片', '下文'])
   const sources = await photos().evaluateAll(images => images.map(img => img.src))
   for (const src of sources) assert.ok(src.startsWith('awh://app/note-image/'))
+  const priorWidth = await view.evaluate(() => innerWidth)
+  await photos().first().click()
+  const gallery = view.locator('dialog.photo-preview')
+  const picture = gallery.locator('.stage img')
+  await picture.waitFor()
+  await view.waitForFunction(width => innerWidth === width, await page.evaluate(() => innerWidth))
+  assert.equal(await gallery.locator('.picture-actions button').count(), 11)
+  assert.equal(await gallery.locator('.film button').count(), 2)
+  const initial = await picture.boundingBox()
+  await view.keyboard.press('ArrowRight')
+  assert.ok(Math.abs((await picture.boundingBox()).x - initial.x - 10) < 1)
+  await view.keyboard.press('Control+ArrowRight')
+  await gallery.locator('.film button:nth-child(2)[aria-current=true]').waitFor()
+  assert.equal(await picture.getAttribute('src'), sources[1])
+  await picture.dblclick()
+  await gallery.locator('.picture-actions').waitFor({ state: 'hidden' })
+  await view.keyboard.press('Escape')
+  await gallery.locator('.picture-actions').waitFor()
+  await view.keyboard.press('Escape')
+  await gallery.waitFor({ state: 'detached' })
+  await view.waitForFunction(width => innerWidth === width, priorWidth)
   await view.keyboard.press('ControlOrMeta+z')
   await target().waitFor()
   assert.equal(await photos().count(), 0)
@@ -2237,7 +2258,122 @@ async function backgroundEmoji(emojiReady) {
   await view.keyboard.press('Escape')
 }
 
+async function stickerFixtures() {
+  // Mock the image provider with a flat matte and a moving test swatch.
+  return view.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 360
+    const ctx = canvas.getContext('2d')
+    ctx.fillStyle = '#ff00ff'
+    ctx.fillRect(0, 0, 360, 360)
+    ctx.fillStyle = '#143b76'
+    ctx.fillRect(60, 60, 240, 240)
+    const single = canvas.toDataURL()
+    ctx.clearRect(0, 0, 360, 360)
+    for (let i = 0; i < 9; i++)
+      ctx.fillRect(i % 3 * 120 + 12 + i * 4, Math.floor(i / 3) * 120 + 30, 60, 60)
+    return { single, sheet: canvas.toDataURL() }
+  })
+}
+
+async function aiStickers() {
+  await click('新建文档')
+  await title().fill('贴图测试')
+  await title().press('Enter')
+  const picker = view.getByRole('group', { name: '选择表情' })
+  const dialog = view.getByRole('dialog', { name: /AI 贴图/ })
+  const photos = () => body().locator('img.photo')
+  await view.keyboard.insertText('/贴图')
+  await view.getByRole('option', { name: 'AI 贴图' }).click()
+  assert.equal(await button(picker, '静态贴图').getAttribute('aria-pressed'), 'true')
+  await picker.getByLabel('描述想要的贴图').fill('海鸥和行李箱')
+  await button(picker, '生成预览').click()
+  await dialog.locator('img').waitFor()
+  assert.equal(await photos().count(), 0)
+  await button(dialog, '确认插入').click()
+  await photos().first().waitFor()
+  assert.deepEqual(await photos().first().evaluate(async img => {
+    await img.decode()
+    const ctx = document.createElement('canvas').getContext('2d')
+    ctx.drawImage(img, 0, 0)
+    return [ctx.getImageData(0, 0, 1, 1).data[3], ctx.getImageData(90, 90, 1, 1).data[3]]
+  }), [0, 255])
+
+  await body().locator('p').last().click()
+  await click('AI 贴图')
+  await button(picker, '动态 GIF').click()
+  await picker.getByLabel('描述想要的贴图').fill('分镜不完整')
+  await button(picker, '生成预览').click()
+  await dialog.getByRole('alert').filter({ hasText: /九帧/ }).waitFor()
+  await dialog.getByLabel('修改贴图描述').fill('红围巾迎风飘动')
+  await button(dialog, '重新生成').click()
+  await dialog.locator('img').waitFor()
+  await button(dialog, '放弃').click()
+  assert.equal(await photos().count(), 1)
+
+  await body().locator('p').last().click()
+  await view.keyboard.insertText('左边')
+  await view.keyboard.insertText(':')
+  await button(picker, 'AI 贴图').click()
+  await button(picker, '动态 GIF').click()
+  await picker.getByLabel('描述想要的贴图').fill('红围巾迎风飘动')
+  await button(picker, '后台生成').click()
+  await view.keyboard.insertText('继续写')
+  await view.locator('.cover-task').click()
+  await view.locator('#cover-tasks').getByTitle('红围巾迎风飘动').getByText('待确认').click()
+  const preview = await dialog.locator('img').getAttribute('src')
+  assert.ok(preview.startsWith('data:image/gif;base64,'))
+  await button(dialog, '确认插入').click()
+  await photos().nth(1).waitFor()
+  await reopen()
+  await photos().nth(1).waitFor()
+  const gif = await photos().nth(1).evaluate(async img => {
+    await img.decode()
+    const block = img.closest('[data-node=photo]')
+    const response = await fetch(img.src)
+    const blob = await response.blob()
+    const url = await new Promise(resolve => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(reader.result)
+      reader.readAsDataURL(blob)
+    })
+    const decoder = new ImageDecoder({ type: blob.type, data: await blob.arrayBuffer() })
+    await decoder.tracks.ready
+    const frames = decoder.tracks.selectedTrack.frameCount
+    const pixels = []
+    for (const frameIndex of [0, 8]) {
+      const { image } = await decoder.decode({ frameIndex })
+      const ctx = document.createElement('canvas').getContext('2d')
+      ctx.drawImage(image, 0, 0)
+      pixels.push(ctx.getImageData(20, 50, 1, 1).data[3])
+      image.close()
+    }
+    decoder.close()
+    return { url, frames, pixels, before: block.previousElementSibling.textContent, after: block.nextElementSibling.textContent }
+  })
+  assert.ok(gif.url === preview)
+  assert.equal(gif.frames, 9)
+  assert.deepEqual(gif.pixels, [255, 0])
+  assert.equal(gif.before, '左边')
+  assert.equal(gif.after, '继续写')
+  const path = resolve(root, 'stickers.md')
+  await app.evaluate(({ dialog }, filePath) => {
+    globalThis.originalNotebookSave = dialog.showSaveDialog
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath })
+  }, path)
+  try {
+    await click('更多操作')
+    await click('导出为 Markdown')
+    const until = Date.now() + 5000
+    while (!existsSync(path) && Date.now() < until) await view.waitForTimeout(50)
+    assert.ok(readFileSync(path, 'utf8').includes(preview))
+  } finally {
+    await app.evaluate(({ dialog }) => { dialog.showSaveDialog = globalThis.originalNotebookSave })
+  }
+}
+
 async function notebookAssistant() {
+  const stickers = await stickerFixtures()
   const calls = []
   let proposedNote
   const coverReady = Promise.withResolvers()
@@ -2258,6 +2394,11 @@ async function notebookAssistant() {
       proposedNote = undefined
       const message = { tool_calls: [{ type: 'function', function: { name, arguments: JSON.stringify(args) } }] }
       res.end(JSON.stringify({ choices: [{ message }] }))
+      return
+    }
+    if (request.messages[0].content.includes('原创贴图')) {
+      const url = JSON.parse(prompt).text === '红围巾迎风飘动' ? stickers.sheet : stickers.single
+      res.end(JSON.stringify({ choices: [{ message: { images: [{ type: 'image_url', image_url: { url } }] } }] }))
       return
     }
     if (request.messages[0].content.includes('为笔记封面选择画风')) {
@@ -2826,6 +2967,10 @@ async function notebookAssistant() {
     await body().getByText('日出前出发').waitFor()
     await backgroundEmoji(emojiReady)
     assert.deepEqual(calls.slice(-2).map(call => JSON.parse(call.messages.at(-1).content)), [{ text: '小猫' }, { text: '小狗' }])
+    await aiStickers()
+    assert.deepEqual(calls.slice(-4).map(call => JSON.parse(call.messages.at(-1).content)), [
+      { text: '海鸥和行李箱' }, { text: '分镜不完整' }, { text: '红围巾迎风飘动' }, { text: '红围巾迎风飘动' },
+    ])
   } finally {
     server.closeAllConnections()
     server.close()

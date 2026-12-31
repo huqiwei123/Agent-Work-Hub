@@ -51,7 +51,7 @@ export function mapNotePictures(body: string, resolve: (ref: string | number) =>
 
 export function bindNotePictures(action: AppCall, input: string[], output: string[] = []) {
   if (action.tool !== 'notebook_create' && !(action.tool === 'notebook_edit' &&
-      (action.args.operation === 'append' || action.args.operation === 'rewrite'))) return
+      (action.args.operation === 'append' || action.args.operation === 'insertAfter' || action.args.operation === 'rewrite'))) return
   if (typeof action.args.body === 'string' && (input.length || output.length))
     action.args.body = noteReplyBody(action.args.body, input, output)
 }

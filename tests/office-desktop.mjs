@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { extractText } from 'unpdf'
 import { toDocx } from '../apps/word/export.ts'
 import { blank, xlsx, openFile } from '../apps/excel/files.ts'
+import { excelEditing,wordEditing } from './office-interactions.mjs'
 
 mkdirSync('test-results',{recursive:true})
 const root = mkdtempSync(resolve('test-results/office-'))
@@ -87,7 +88,10 @@ try {
   }
   async function capture(name) {
     if (!process.env.AWH_OFFICE_CAPTURE) return
-    await view.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+    await view.evaluate(async () => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+      await Promise.allSettled(document.getAnimations().filter(a=>a.effect?.getTiming().iterations===1).map(a=>a.finished))
+    })
     const web = await app.browserWindow(host)
     const bytes = await web.evaluate(async win => {
       const active = win.contentView.children.find(v => v.getVisible() && v.webContents)
@@ -133,6 +137,7 @@ try {
   await click('新建文档')
   await body.waitFor()
   assert.equal((await body.innerText()).trim(),'')
+  await wordEditing({view,save,capture})
   console.log('Word import, editing, replacement, table, saving and new document passed')
   await library()
   await open('预算.xlsx')
@@ -189,6 +194,7 @@ try {
   await library()
   await host.getByTitle('预算.xlsx',{exact:true}).click()
   await cell('C2').getByText('200.00',{exact:true}).waitFor()
+  await excelEditing({view,save,capture})
   assert.deepEqual(errors,[])
   console.log('Excel routing, formula recalculation, undo, sheets, filter, persistence and XLSX export passed')
 } catch (e) {

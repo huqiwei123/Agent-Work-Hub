@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useNavigation } from '../../packages/sdk/navigation'
 import { localEdition } from './edition'
+import { modelLabels } from './modelLabels'
 import { onWidget } from '../../packages/sdk/widget'
 import { computed, nextTick, onMounted, onUnmounted, provide, reactive, ref, watch } from 'vue'
 import { closeHistory } from '@tiptap/pm/history'
@@ -26,7 +27,10 @@ import CoverTasks from './CoverTasks.vue'
 import { customCover, notebookContent, pictureCount, referencedNotes } from './context'
 import { assistantNote } from './assistantNote'
 import { saveVisualPictures } from './noteVisualNode'
-import { appendNoteBody, emptyNoteBody, noteCommand, noteTarget, replaceNoteText, type NoteCommand, type NoteScope } from './assistantTools'
+import { appendNoteBody, appendTarget, emptyNoteBody, noteCommand, noteTarget, replaceNoteText, type NoteCommand, type NoteScope } from './assistantTools'
+import type { NotebookAppend } from '../../packages/shared/collaboration'
+import { useAssistantPage } from '../../packages/sdk/assistantPage'
+import { insertAfterBlock, noteBlocks } from './noteInsertion'
 import { forgetPosition } from './readingPosition'
 import { titlePageSize, type NotebookQuery, type ReadingPreview } from '../../packages/shared/agent'
 import I from './NoteIcon.vue'
@@ -158,6 +162,7 @@ onUnmounted(window.awh.listen(({ type, payload }) => {
   if (type === 'exit-fullscreen') focusMode.value = false
   if (type === 'notebook-find') openSearch(payload === true)
   if (type === 'notebook-fonts') fonts.value = payload
+  if (type === 'notebook-models') modelLabels.value = payload
   if (type === (localEdition ? 'app-settings' : 'notebook-settings')) {
     spellcheck.value = payload.spellcheck === true
     outlineRuler.value = payload.outlineRuler === true
@@ -503,6 +508,19 @@ const reading = computed<ReadingPreview | null>(() => {
 })
 // Keep target IDs and revisions local. A model can only name a note read in this turn.
 const questions = new Map<string, NoteScope>()
+function rememberQuestion(id: string, version: string, targets: Note[]) {
+  questions.set(id, { version, revisions: new Map(targets.map(n => [n.id, n.changed])) })
+  if (questions.size > 64) questions.delete(questions.keys().next().value!)
+}
+useAssistantPage((id, request) => {
+  if (busy.value || unlocked.value || section.value === 'private') return { view: '当前笔记不可访问' }
+  const preview = reading.value
+  const item = note.value
+  if (!item || !preview) return { view: heading.value }
+  rememberQuestion(id, preview.version, [item])
+  return { view: '当前笔记', title: label(item), selection: preview.selection,
+    note: { id: item.id, readOnly: !!item.readOnly, blocks: noteBlocks(item.body, request) } }
+})
 watch(reading, value => {
   questions.clear()
   window.awh.request('notebook-context', value)
@@ -541,8 +559,7 @@ onUnmounted(window.awh.listen(async ({ type, payload }) => {
     if (refs && referencedNotes(live.value, refs, note.value?.id).some((n, i) => n !== linked[i])) return reply()
     const sources = new Set(data.sources?.map(source => source.id))
     const targets = note.value ? [note.value] : scope.value.filter(n => sources.has(n.id))
-    questions.set(turnId, { version, revisions: new Map(targets.map(n => [n.id, n.changed])) })
-    if (questions.size > 64) questions.delete(questions.keys().next().value!)
+    rememberQuestion(turnId, version, targets)
     reply(data)
   } catch {
     reply()
@@ -562,8 +579,9 @@ function save(changed?: Note) {
   return result
 }
 
-async function applyNoteCommand(command: NoteCommand, turnId?: string) {
+async function applyNoteCommand(command: NoteCommand, turnId?: string, append?: NotebookAppend) {
   const { title, body, operation, documentTitle } = command
+  if (append && (operation !== 'append' || documentTitle || turnId !== undefined)) throw Error('只能向指定笔记追加正文。')
   if (!await pending || busy.value || unlocked.value) throw Error('请先完成笔记本中的操作并退出加密文件夹。')
   const snapshot = turnId ? questions.get(turnId) : undefined
   if (turnId !== undefined) {
@@ -577,11 +595,11 @@ async function applyNoteCommand(command: NoteCommand, turnId?: string) {
       throw Error('笔记本状态已变化，请重新提问。')
     return content
   }
-  if (operation === 'create') {
+  async function createNote(content: Note['body']) {
     const destination = snapshot && !archiveRoot.value ? note.value?.folder ?? folder.value?.id : ''
     const item = newNote(destination, undefined, defaultCover.value)
     item.title = title
-    item.body = await preparedBody()
+    item.body = content
     book.notes.push(item)
     if (!await save(item)) {
       book.notes = book.notes.filter(n => n.id !== item.id)
@@ -589,14 +607,17 @@ async function applyNoteCommand(command: NoteCommand, turnId?: string) {
     }
     return '已新建笔记「' + title + '」'
   }
-  if (!snapshot) throw Error('请在笔记助手侧栏中修改或删除笔记。')
+  if (operation === 'create') return createNote(await preparedBody())
+  if (!snapshot && !append) throw Error('请在笔记助手侧栏中修改或删除笔记。')
   // Check permissions before importing any media and recheck revisions after asynchronous writes.
   let content
-  if (operation === 'append' || operation === 'rewrite') {
-    noteTarget(command, scope.value, snapshot, !!note.value)
+  if (operation === 'append' || operation === 'insertAfter' || operation === 'rewrite') {
+    if (append) appendTarget(title, append, book.notes)
+    else noteTarget(command, scope.value, snapshot!, !!note.value)
     content = await preparedBody()
   }
-  const item = noteTarget(command, scope.value, snapshot, !!note.value)
+  const item = append ? appendTarget(title, append, book.notes) : noteTarget(command, scope.value, snapshot!, !!note.value)
+  if (!item) return createNote(content!)
   if (operation === 'delete') {
     if (!await trash(item)) throw Error('未能删除笔记。')
     return '已将「' + title + '」移到最近删除。'
@@ -606,7 +627,8 @@ async function applyNoteCommand(command: NoteCommand, turnId?: string) {
   if (operation === 'rename') update(item, { title: body })
   else {
     let next = operation === 'replace' ? replaceNoteText(item.body, command.original, body) : content!
-    if (operation === 'append') next = appendNoteBody(item.body, next)
+    if (operation === 'append') next = appendNoteBody(editor?.getJSON() ?? item.body, next)
+    if (operation === 'insertAfter') next = insertAfterBlock(item.body, command.original, next)
     if (editor) {
       // Keep an assistant change separate from typing immediately before or after it.
       const previous = pending
@@ -638,7 +660,7 @@ onUnmounted(window.awh.listen(async ({ type, payload }) => {
   if (type !== 'assistant-tool') return
   const { id } = payload
   try {
-    const text = await applyNoteCommand(noteCommand(payload, reading.value?.blankNote), payload.turnId)
+    const text = await applyNoteCommand(noteCommand(payload, !payload.append && reading.value?.blankNote), payload.turnId, payload.append)
     window.awh.request('assistant-result', { id, text })
   } catch (error) {
     window.awh.request('assistant-result', { id, error: (error as Error).message })

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAssistantPage } from '../../packages/sdk/assistantPage'
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowReactive, shallowRef, watch } from 'vue'
 import {
   ArrowLeft, Bookmark, ChevronLeft, ChevronRight, Download, FolderOpen, Highlighter, Maximize,
@@ -9,7 +10,7 @@ import GlassTrack from '../../packages/ui/GlassTrack.vue'
 import { fail, notify, uid } from '../../packages/sdk/desk'
 import { annotated, fromPdf, fullText, pageText, type Progress } from './document'
 import type { Excerpt } from './selection'
-import { arrange, at, type Size } from './layout'
+import { arrange, at, type Frame, type Size } from './layout'
 import Page from './Page.vue'
 import Thumbnail from './Thumbnail.vue'
 
@@ -23,9 +24,13 @@ const record = props.record
 const total = pdf.numPages
 const text = pageText(pdf)
 const page = computed(() => record.page)
-const rotation = ref(0)
-const zoom = ref<number | 'width'>(1)
-const panel = ref(innerWidth > 850)
+const rotation = ref([90, 180, 270].includes(record.rotation ?? 0) ? record.rotation! : 0)
+const zoom = ref<number | 'width'>(record.zoom === 'width' ||
+  (typeof record.zoom === 'number' && record.zoom >= .25 && record.zoom <= 6) ? record.zoom : 1)
+const panel = ref(record.panel ?? innerWidth > 850)
+watch(zoom, value => { record.zoom = value })
+watch(rotation, value => { record.rotation = value })
+watch(panel, value => { record.panel = value })
 const tab = ref('页面')
 const rail = ref<HTMLElement>()
 const scroller = ref<HTMLElement>()
@@ -33,6 +38,7 @@ const continuous = computed({
   get: () => record.continuous !== false,
   set: value => { record.continuous = value },
 })
+useAssistantPage(() => ({ view: '第 ' + page.value + ' / ' + total + ' 页', title: name, selection: selection.value?.text.slice(0, 300) }))
 const rendered = ref<InstanceType<typeof Page>[]>([])
 const space = ref({ width: 1, height: 1 })
 const sizes = shallowReactive(new Map<number, Size>())
@@ -74,12 +80,32 @@ function scroll() {
   const index = at(layout.value.frames, top.value + space.value.height / 2)
   record.page = el.scrollTop > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 1 ? total : index + 1
 }
+// Narrow split panes can show several pages at once. Align short pages with the
+// same viewport centre that scroll() uses to decide which page is current.
+function pageStart(frame: Frame, height: number) {
+  return frame.top + Math.min(0, frame.inset + (frame.height - height) / 2)
+}
+function savePosition() {
+  const el = scroller.value
+  if (!el || space.value.width <= 1) return
+  const frame = current.value
+  record.position = {
+    page: page.value, offset: (el.scrollTop - (continuous.value ? pageStart(frame, space.value.height) : 0)) / frame.height,
+    left: el.scrollLeft / el.scrollWidth,
+  }
+}
 // Preserve the location within the page as dimensions arrive or the reader resizes.
-watch([layout, continuous], ([next, multi], [prior, wasMulti]) => {
+watch([layout, continuous, space], ([next, multi], [prior, wasMulti, previousSpace]) => {
+  if (space.value.width <= 1) return
   const prev = prior.frames[page.value - 1]
-  const offset = prior.width <= 1 ? 0 : (top.value - (wasMulti ? prev.top : 0)) / prev.height
+  const saved = record.position
+  const initial = previousSpace.width <= 1
+  const restoring = initial && saved && saved.page === page.value
+  const offset = initial ? (restoring && Number.isFinite(saved.offset) ? saved.offset : 0)
+    : (top.value - (wasMulti ? pageStart(prev, previousSpace.height) : 0)) / prev.height
   const frame = next.frames[page.value - 1]
-  position((multi ? frame.top : 0) + (multi === wasMulti ? offset * frame.height : 0))
+  position((multi ? pageStart(frame, space.value.height) : 0) + (multi === wasMulti ? offset * frame.height : 0))
+  if (restoring && Number.isFinite(saved.left)) scroller.value!.scrollLeft = saved.left * next.width
 }, { flush: 'post' })
 watch(page, () => {
   rail.value?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest' })
@@ -134,7 +160,7 @@ function go(n: number) {
   record.page = n
   nextTick(() => {
     if (closed) return
-    position(continuous.value ? current.value.top : 0)
+    position(continuous.value ? pageStart(current.value, space.value.height) : 0)
     scroller.value!.scrollLeft = 0
   })
 }
@@ -368,7 +394,7 @@ onUnmounted(() => {
       </div>
     </aside>
     <div class="stage">
-      <div ref="scroller" class="scroller" @wheel="wheel" @scroll="scroll" @mouseup="selectedText" @keyup="selectedText">
+      <div ref="scroller" class="scroller" @wheel="wheel" @scroll="scroll" @scrollend="savePosition" @mouseup="selectedText" @keyup="selectedText">
         <div class="stack" :style="stack">
           <Page v-for="frame in visible" :key="frame.page" ref="rendered" :frame="frame" :pdf="pdf"
             :style="{top: (continuous ? frame.top : 0) + frame.inset + 'px'}"

@@ -1,3 +1,4 @@
+import { supportsReference } from '../packages/shared/office.ts'
 import { isUtf8 } from 'node:buffer'
 import { extname } from 'node:path'
 import { DOMParser } from '@xmldom/xmldom'
@@ -7,13 +8,6 @@ import { extractText } from 'unpdf'
 import type { FileLayout } from '../packages/shared/agent.ts'
 
 const MiB = 1024 ** 2
-const textType =
-  /^\.(md|markdown|txt|csv|tsv|json|jsonl|log|xml|html|css|scss|js|jsx|ts|tsx|vue|mjs|cjs|py|rb|go|rs|java|cs|c|cpp|h|swift|sql|sh|toml|ya?ml|ini|env|tex|rst|srt|vtt|diff|kt|php|bat|ps1)$/i
-
-export function supportsReference(name: string) {
-  const ext = extname(name)
-  return textType.test(ext) || /^\.env(\..+)?$/i.test(name) || /^\.(pdf|docx|xlsx|pptx|png|jpe?g|webp)$/i.test(ext)
-}
 
 export function fileLayout(name: string, size: number, read: () => Buffer): FileLayout | undefined {
   const ext = extname(name).slice(1).toLowerCase()

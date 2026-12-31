@@ -6,7 +6,7 @@ import { StarterKit } from '@tiptap/starter-kit'
 import { TableKit } from '@tiptap/extension-table'
 import { Schema } from '@tiptap/pm/model'
 import { EditorState, TextSelection } from '@tiptap/pm/state'
-import { complete, coverAction, custom, emojiAction, writingGroups } from '../packages/shared/notebookAI.ts'
+import { complete, coverAction, custom, emojiAction, gifStickerAction, stickerAction, writingGroups } from '../packages/shared/notebookAI.ts'
 import { noteCanvas, writingPrompt } from '../backend/notebookAI.ts'
 import { generateAutoCover } from '../backend/autoCover.ts'
 import { coverSubjects, lookupCoverSubject } from '../backend/coverSubjects.ts'
@@ -25,6 +25,18 @@ test('表情生成只使用用户确认的描述，不接受正文上下文或�
   assert.match(instructions, /行内表情.*正方形.*透明背景/)
   for (const invalid of [{ text: ' ' }, { text: '长'.repeat(501) }, { suffix: '正文' }, { instruction: '指令' }])
     assert.throws(() => writingPrompt({ ...request, ...invalid }))
+})
+
+test('静态贴图和 GIF 分镜只发送贴图描述，分别约束单张构图和连续动作', () => {
+  for (const action of [stickerAction, gifStickerAction]) {
+    const request = { id: 'sticker', action, text: '  海鸥的红围巾随风飘动  ' }
+    const { instructions, prompt } = writingPrompt(request)
+    assert.deepEqual(JSON.parse(prompt), { text: '海鸥的红围巾随风飘动' })
+    assert.match(instructions, /模切纸边.*透明/)
+    assert.match(instructions, action === stickerAction ? /只画一枚.*不拼图/ : /3×3.*九帧.*衔接第一帧/)
+    for (const invalid of [{ text: '' }, { text: '长'.repeat(501) }, { suffix: '正文' }, { instruction: '额外指令' }])
+      assert.throws(() => writingPrompt({ ...request, ...invalid }))
+  }
 })
 
 test('封面只发送可编辑的文字摘录，长文兼顾首尾，不带附件、代码或图片', () => {

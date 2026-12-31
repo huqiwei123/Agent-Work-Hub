@@ -11,9 +11,9 @@ export type Office = {
   openFile: (name: string, bytes: Uint8Array) => Promise<object>
 }
 
-export type Draft = { id: string; title: string; modified: number; source?: string; model: object }
+export type Draft = { id: string; title: string; modified: number; source?: string; pinned?: boolean; model: object }
 export type EditorApi = {
-  commit: () => void
+  commit: () => boolean | void
   output: (plain: boolean) => Promise<Uint8Array | string>
   prepare: (printing: boolean) => void
 }
